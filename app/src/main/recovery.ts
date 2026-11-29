@@ -6,7 +6,7 @@ import { readdir, readFile, rm, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { MAX_PROJECT_BYTES } from '../shared/engine-protocol'
+import { MAX_SAVED_PROJECT_BYTES } from '../shared/engine-protocol'
 
 /** `paths.data_dir()/recovery`; `SIMPLECAD_RECOVERY_DIR` moves it, for the tests. */
 export function recoveryDir(env = process.env, platform = process.platform, home = os.homedir()) {
@@ -50,7 +50,7 @@ export function describeAge(modified: number, now = Date.now()) {
 
 export async function readRecovered(file: string) {
   const { size } = await stat(file)
-  if (size > MAX_PROJECT_BYTES) throw new Error('The recovered work is too large for this build to open.')
+  if (size > MAX_SAVED_PROJECT_BYTES) throw new Error('The recovered work is too large for this build to open.')
   return new Uint8Array(await readFile(file))
 }
 

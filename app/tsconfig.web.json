@@ -21,6 +21,7 @@
     "playwright.config.mts"
   ],
   "exclude": [
-    "tests/unit/main/**/*"
+    "tests/unit/main/**/*",
+    "tests/e2e/history.spec.ts"
   ]
 }

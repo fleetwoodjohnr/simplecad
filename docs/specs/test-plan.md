@@ -13,7 +13,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | open |
 | 7 | Contextual panels sized to content | fixed width, leftover height caps | open |
 | 8 | Edit, replace and remove face textures | parameters editable only | open |
-| 9 | No history limit | 100 edits per session | open |
+| 9 | No history limit | 100 edits per session | partial: limit removed; crash recovery still replays every edit, and memory still grows about 2 MB per edit on Atlas Box |
 | 10 | Threads on shelled cylinders | reported broken | open |
 | 11 | Hole placement | planar faces only | open |
 | 12 | Move and edit existing holes | position and face fixed | open |
@@ -25,7 +25,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 18 | Reliable, atomic deletion | reported inconsistent | open |
 | 19 | Simpler workflows | | open |
 | 20 | Real parametric features, shared infrastructure | | open |
-| 21 | Performance, measured | | open |
+| 21 | Performance, measured | | partial: history memory and save time (below) |
 | 22 | Tests for every requirement | | open |
 | 23 | Builds and workflows | Linux x86_64, Windows x86_64, macOS arm64 and x86_64 | open |
 
@@ -39,7 +39,7 @@ ARM64 for Linux and Windows is **not supported**: it is neither built nor valida
 | Remove version folders | no active functionality lost | 24 worktrees archived and removed; Desktop projects match 0.6.0 (`oracle.mjs`); packaged window suite | done |
 | Source references | none to removed paths | `release.test.ts` | done |
 | Versions | synchronized | `release.test.ts` | done |
-| Clean checkout build | builds from canonical source | | open |
+| Clean checkout build | builds from canonical source | fresh clone: `npm ci`, engine, app build, 61 vitest, 109 cargo (2026-11-29, Linux) | done |
 | Copy/paste complex objects | independent, geometry and appearance kept | | open |
 | Stack onto an object | contact faces determined or picked in the view | | open |
 | Align several objects | 0.2.0-style flow | | open |
@@ -51,7 +51,7 @@ ARM64 for Linux and Windows is **not supported**: it is neither built nor valida
 | Several connectors | placement and spacing correct | | open |
 | Resize panels | nothing clipped or wasted | | open |
 | Edit / remove a texture | updates / face restored | | open |
-| Thousands of operations | no history limit | | open |
+| Thousands of operations | no history limit | `engine.test.ts` (250 edits, all undone and redone), `history.spec.ts` (real engine, released states). The 3,000-operation run is still to do | partial |
 | Thread a shelled cylinder | internal and external valid | | open |
 | Hole on a circular face | defaults to its centre | | open |
 | Move a hole; move several | regenerates; spacing kept | | open |
@@ -126,3 +126,39 @@ Reproduced:
 
 Not verified: Windows and macOS builds, installers, upgrade drills and `release.yml` itself. They need the branch
 pushed.
+
+### Phase 3, history, 2026-11-29
+
+Cause of the reported failure: `MAX_EDITS = 100`. Removing it alone was not enough: each session state held its own
+copy of the model. The engine process now keeps whole only the states within 25 of the shown one (plus the first and
+newest), and rebuilds the others from the project's undo patches when they are reached. It records each state's undo
+depth, because one session step can be several engine steps.
+
+That also fixes a 0.6.0 bug: `save` counted session steps as engine steps, so undoing a move of several parts and
+saving wrote some of them still moved.
+
+Measured on a scratch copy of Atlas Box (558 steps), moving one body:
+
+| | 0.6.0 | now |
+|---|---|---|
+| Edit 101 | refused | 600 of 600 made |
+| Resident memory per edit | about 9.4 MB | about 2.1 MB |
+| Step time, p50 at 300 edits | 264 ms | 132 ms |
+| Saving, nothing changed | 8,037 ms | 249 ms |
+| Saving after 300 edits | 27.9 s | not measured at 300 now; 6.3 s after 600 |
+
+Saving now copies unchanged zip entries without recompressing them. The file grows about 166 KB per move, so the
+cap for opening and recovering a saved project is raised from 256 MiB to 2 GiB (imports keep 256 MiB).
+
+| Check | Result |
+|---|---|
+| `cargo fmt`, `clippy`, `cargo test` | clean, 109 pass |
+| `npm run typecheck`, `npm test` | clean, 62/62 |
+| `oracle.mjs check`, 15 projects | all match 0.6.0 |
+| Window tests, window 25 (default) | 120/120 |
+| Window tests with `SIMPLECAD_HISTORY_WINDOW=1` (before the cap change) | 120/120 |
+| `history.spec.ts` against a one-entry-per-step version | fails, as it should |
+
+Still to do for §9: recovery from the autosave plus the edits since it; the remaining memory and file growth per
+move; the 3,000-operation run under a memory limit; the Undo timing gate on Wayland.
+

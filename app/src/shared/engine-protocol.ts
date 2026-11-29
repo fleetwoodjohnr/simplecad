@@ -407,9 +407,12 @@ export type EngineResponse =
   | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] }
   | { id: number; ok: false; error: string }
 
-export const MAX_EDITS = 100
 export const MAX_BODIES = 10_000
+/** Imported source files and exports. */
 export const MAX_PROJECT_BYTES = 256 * 1024 * 1024
+/** A saved or recovered project: what Node can read in one piece. A project grows with its history, so this must
+ * stay above anything a session can save, or a file would save and then not open. */
+export const MAX_SAVED_PROJECT_BYTES = 2 ** 31 - 1
 
 function isIndex(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
@@ -428,6 +431,8 @@ function isSource(value: unknown): value is Source {
 function isData(value: unknown): value is Uint8Array {
   return value instanceof Uint8Array && value.byteLength <= MAX_PROJECT_BYTES
 }
+const isProjectData = (value: unknown): value is Uint8Array =>
+  value instanceof Uint8Array && value.byteLength <= MAX_SAVED_PROJECT_BYTES
 
 function isEdit(value: unknown): value is PullEdit {
   if (!value || typeof value !== 'object') return false
@@ -699,7 +704,7 @@ function isImportSource(value: unknown): value is ImportSource {
 }
 
 function isImportList(value: unknown): value is ImportSource[] {
-  return Array.isArray(value) && value.length <= MAX_EDITS && value.every(isImportSource) &&
+  return Array.isArray(value) && value.every(isImportSource) &&
     value.reduce((size, source) => size + source.data.byteLength, 0) <= MAX_PROJECT_BYTES
 }
 function isShapeEdit(value: unknown): value is ShapeEdit {
@@ -738,7 +743,7 @@ export function isCheckpoint(value: unknown): value is Checkpoint {
   if (!value || typeof value !== 'object') return false
   const model = value as Partial<Checkpoint>
   const offset = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && Math.abs(n) <= 0x7fffffff
-  return isSource(model.source) && Array.isArray(model.edits) && model.edits.length <= MAX_EDITS &&
+  return isSource(model.source) && Array.isArray(model.edits) &&
     model.edits.every(isStep) && offset(model.historyOffset) && offset(model.cursor) &&
     (model.source.kind === 'file' || (model.historyOffset === 0 && isIndex(model.cursor) && model.cursor <= model.edits.length)) &&
     (!model.edits.length || model.cursor! <= model.edits.length) &&
@@ -762,14 +767,14 @@ export function checkRendererRequest(data: unknown): RendererRequest {
   const m = data as Record<string, unknown> | null
   if (!m || typeof m !== 'object' || !isIndex(m.id)) throw new Error('Malformed engine request.')
   if (m.op === 'model' || m.op === 'crash' || m.op === 'calibrate' || m.op === 'calibrationModel' ||
-      (m.op === 'restore' && isCheckpoint(m.checkpoint) && (m.data === undefined || isData(m.data)) &&
+      (m.op === 'restore' && isCheckpoint(m.checkpoint) && (m.data === undefined || isProjectData(m.data)) &&
         (m.imports === undefined || isImportList(m.imports))) ||
       (isIndex(m.revision) && (
         m.op === 'undo' || m.op === 'redo' || m.op === 'reset' || m.op === 'save' || m.op === 'saved' ||
         (m.op === 'export' && isExportFormat(m.format)) ||
         (m.op === 'measure' && Array.isArray(m.picks) && m.picks.length <= MAX_BODIES && m.picks.every(isMeasurePick)) ||
         (m.op === 'roundFaces' && Array.isArray(m.faces) && m.faces.length <= 16 && m.faces.every((face) => isIndex(face) && (face as number) <= 0xffffffff)) ||
-        (m.op === 'open' && isData(m.data) && isName(m.name) && (m.recovered === undefined || typeof m.recovered === 'boolean')) ||
+        (m.op === 'open' && isProjectData(m.data) && isName(m.name) && (m.recovered === undefined || typeof m.recovered === 'boolean')) ||
         (m.op === 'show' && isIndex(m.body) && (m.body as number) < MAX_BODIES && typeof m.visible === 'boolean') ||
         ((m.op === 'preview' || m.op === 'apply') && isEdit(m)) ||
         ((m.op === 'previewFace' || m.op === 'applyFace') && isFaceEdit(m)) ||

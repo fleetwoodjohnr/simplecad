@@ -2848,7 +2848,7 @@ impl Model {
         out.write_all(&serde_json::to_vec_pretty(&payload).map_err(|e| damaged(&e))?)
             .map_err(|e| damaged(&e))?;
         for i in 0..source.len() {
-            let mut entry = source.by_index(i).map_err(|e| damaged(&e))?;
+            let entry = source.by_index(i).map_err(|e| damaged(&e))?;
             let name = entry.name().map_err(|e| damaged(&e))?.to_string();
             // `bodies/` is format 1's geometry, now under `geometry/`.
             let replaced = name
@@ -2862,10 +2862,11 @@ impl Model {
             if name == "model.json" || name.starts_with("bodies/") || entry.is_dir() || replaced {
                 continue;
             }
-            let mut bytes = Vec::new();
-            entry.read_to_end(&mut bytes).map_err(|e| damaged(&e))?;
-            out.start_file(name, options).map_err(|e| damaged(&e))?;
-            out.write_all(&bytes).map_err(|e| damaged(&e))?;
+            // Kept entries go across still compressed: recompressing a large project's geometry on every save,
+            // autosave included, took 8 s on Atlas Box before anything had changed.
+            drop(entry);
+            let entry = source.by_index_raw(i).map_err(|e| damaged(&e))?;
+            out.raw_copy_file(entry).map_err(|e| damaged(&e))?;
         }
         let blobs = self.blobs.iter().map(|(sha, blob)| (sha, &blob[..]));
         for (sha, blob) in blobs.chain(placed.iter().map(|(sha, bytes)| (sha, &bytes[..]))) {

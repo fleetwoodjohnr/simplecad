@@ -60,7 +60,12 @@ class FakeProject implements Project {
     throw new Error('Not a STEP test')
   }
   pushPull(body: string, shape: Shape, face: number, distance: number) {
-    return { project: new FakeProject([...this.made, `${body} ${face} ${distance}`]), shape: (shape as FakeShape).pushPull(face, distance) }
+    const project = new FakeProject([...this.made, `${body} ${face} ${distance}`])
+    const next = (shape as FakeShape).pushPull(face, distance)
+    this.latest ??= shape
+    project.before = { project: this, shape, body }
+    project.latest = next
+    return { project, shape: next }
   }
   transform(_body: string, shape: Shape, _request: Parameters<Project['transform']>[2]) {
     return { project: this, shape }
@@ -72,8 +77,32 @@ class FakeProject implements Project {
   steps() {
     return this.made.map((name, index) => ({ id: String(index), name, kind: 'push_pull', state: 'ok' }))
   }
-  historyDepth() { return { undo: 0, redo: 0 } }
-  moveHistory(): never { throw new Error('No saved history in this fixture.') }
+  /** Each pull is one engine step, with the model as it was before it, as the engine's undo history has it. */
+  before?: { project: FakeProject; shape: Shape; body: string }
+  undone: { project: FakeProject; shape: Shape; body: string }[] = []
+  historyDepth() {
+    let undo = 0
+    for (let at = this.before; at; at = at.project.before) undo++
+    return { undo, redo: this.undone.length }
+  }
+  moveHistory(offset: number): ReturnType<Project['moveHistory']> {
+    let project: FakeProject = this
+    let shown: { name: string; shape: Shape } | undefined
+    for (let step = 0; step < Math.abs(offset); step++) {
+      const to = offset < 0 ? project.before : project.undone.at(-1)
+      if (!to) throw new Error('There is no such history point.')
+      const next = new FakeProject(to.project.made)
+      next.before = offset < 0 ? to.project.before : { project, shape: project.latest!, body: to.body }
+      next.undone = offset < 0 ? [...project.undone, { project, shape: shown?.shape ?? project.latest!, body: to.body }]
+        : project.undone.slice(0, -1)
+      next.latest = to.shape
+      shown = { name: to.body, shape: to.shape }
+      project = next
+    }
+    return { project, bodies: [{ name: shown!.name, shape: shown!.shape }] }
+  }
+  /** The shape this point of the history shows. */
+  latest?: Shape
   warm() {}
   repairInput(): never { throw new Error('No missing inputs in this fixture.') }
   keepLastGood(): never { throw new Error('No missing inputs in this fixture.') }
@@ -101,6 +130,44 @@ describe('combine', () => {
       { body: 0, indices: [0, 6], edges: [0, 1] },
       { body: 2, indices: [6, 15], edges: [1, 2] }
     ])
+  })
+})
+
+describe('a long session', () => {
+  const box = () => ({ bodies: [{ name: 'Box', shape: new FakeShape(6000, 6) }], visible: [true], notes: [], project: new FakeProject() })
+
+  it('has no history limit, and undoes and redoes all of it past the states it keeps whole', () => {
+    process.env.SIMPLECAD_HISTORY_WINDOW = '3'
+    try {
+      const doc = new EngineDocument(box, box)
+      let model = doc.model()
+      for (let i = 1; i <= 250; i++) model = doc.apply({ face: 0, distance: 1 }, model.revision)
+      expect(model.shape.volume).toBe(6250)
+      const kept = () => (doc as unknown as { states: unknown[] }).states.filter(Boolean).length
+      expect(kept()).toBeLessThanOrEqual(6)
+      const checkpoint = model.checkpoint
+      for (let i = 249; i >= 0; i--) {
+        model = doc.step(-1, model.revision)
+        expect(model.shape.volume).toBe(6000 + i)
+      }
+      expect(model.canUndo).toBe(false)
+      for (let i = 1; i <= 250; i++) {
+        model = doc.step(1, model.revision)
+        expect(model.shape.volume).toBe(6000 + i)
+      }
+      expect(model.canRedo).toBe(false)
+      expect(kept()).toBeLessThanOrEqual(6)
+      // A restarted engine takes the whole session back, and an edit made far back drops what followed it.
+      expect(new EngineDocument(box, box).restore(checkpoint).shape.volume).toBe(6250)
+      for (let i = 249; i >= 150; i--) {
+        model = doc.step(-1, model.revision)
+        expect([i, model.shape.volume]).toEqual([i, 6000 + i])
+      }
+      model = doc.apply({ face: 0, distance: 1000 }, model.revision)
+      expect([model.shape.volume, model.canRedo, model.checkpoint.edits.length]).toEqual([7150, false, 151])
+    } finally {
+      delete process.env.SIMPLECAD_HISTORY_WINDOW
+    }
   })
 })
 

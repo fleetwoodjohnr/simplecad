@@ -2,7 +2,14 @@ import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_EDITS, MAX_PROJECT_BYTES, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type SavedStep, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type SavedStep, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+
+/** How many session states either side of the shown one are kept whole, so Undo and Redo near it are immediate.
+ * Each holds its own copy of the model (about 9 MB on a 560-step project), so keeping every one ran large sessions
+ * out of memory. States further off are let go and rebuilt from the engine's undo history when they are reached.
+ * The history itself is never cut. */
+const historyWindow = () => Math.max(1, Number(process.env.SIMPLECAD_HISTORY_WINDOW) || 25)
+const undoDepth = (state: State) => state.project.historyDepth().undo
 
 /** The build plate and overhang limit of SimpleCAD 0.4's bundled default printer. */
 const PLATE = [256, 256]
@@ -89,8 +96,12 @@ function initialState({ bodies, visible, project }: Opened): State {
 
 export class EngineDocument {
   private source: Source = { kind: 'box' }
-  /** The point where editing began and the points created in this session. */
-  private states: State[]
+  /** The point where editing began and the points created in this session; those far from the shown one are let go
+   * (`trim`). The first and the newest are always kept. */
+  private states: (State | undefined)[]
+  /** The engine's undo depth of each state let go. One session step can be several engine steps (moving several
+   * parts records one for each), so this, not the number of session steps, says how far away it is. */
+  private depths: number[] = []
   /** The displayed point when moving outside the range of session edits. */
   private inherited?: State
   /** The history point last saved, so the window knows what is unsaved. */
@@ -169,12 +180,28 @@ export class EngineDocument {
     const { cursor, historyOffset, saved, shown } = checkpoint
     const initial = initialState(opened)
     const base = historyOffset ? this.moveInherited(initial, historyOffset) : initial
-    const states = [base]
+    const states: (State | undefined)[] = [base]
+    const depths: number[] = []
     const sources = new Map(imported.map(({ importId, data }) => [importId, data]))
-    for (const step of checkpoint.edits) states.push(this.execute(states[states.length - 1], step, sources))
-    const inherited = states[cursor] ? undefined : this.moveInherited(base, cursor)
+    const window = historyWindow()
+    for (const step of checkpoint.edits) {
+      states.push(this.execute(states[states.length - 1]!, step, sources))
+      const old = states.length - 2 - window
+      if (old > 0) {
+        depths[old] = undoDepth(states[old]!)
+        states[old] = undefined
+      }
+    }
+    let inherited: State | undefined
+    if (cursor >= 0 && cursor < states.length) {
+      if (!states[cursor]) {
+        const newest = states[states.length - 1]!
+        states[cursor] = this.moveInherited(newest, depths[cursor] - undoDepth(newest))
+      }
+    } else inherited = this.moveInherited(base, cursor)
     this.install(checkpoint.source, opened)
     this.states = states
+    this.depths = depths
     this.inherited = inherited
     this.edits = checkpoint.edits
     this.cursor = cursor
@@ -277,11 +304,15 @@ export class EngineDocument {
   /** What `save` writes, whatever the window last saw: for autosave. */
   snapshot(): Uint8Array {
     const newest = this.states.length - 1
+    const last = this.states[newest]!
+    // How far the shown point is behind the newest, in engine steps.
+    const behind = () => undoDepth(last) - undoDepth(this.current)
     if (newest > 0 && (this.cursor < 0 || this.edits.slice(this.cursor).some((step) => 'repairStepId' in step || 'keepStepId' in step || 'editStepId' in step || 'sketchDraft' in step || 'sketchSolid' in step))) {
-      return this.moveInherited({ ...this.states[newest], bodies: this.current.bodies }, this.cursor - newest).project.save(0)
+      const offset = -behind()
+      return (offset ? this.moveInherited({ ...last, bodies: this.current.bodies }, offset) : last).project.save(0)
     }
     if (this.inherited) return this.current.project.save(0)
-    return this.states[newest].project.save(newest - this.cursor)
+    return last.project.save(behind())
   }
 
   get unsaved() {
@@ -300,7 +331,6 @@ export class EngineDocument {
     this.checkRevision(revision)
     if (('distance' in edit && edit.distance === 0) || ('editStepId' in edit && !Object.keys(edit.changes).length)) return this.model()
     const fork = this.inherited !== undefined
-    if (!fork && this.cursor >= MAX_EDITS) throw new Error('This modeling session has reached its history limit.')
     let step: Step
     const retained = fork ? [] : this.edits.slice(0, this.cursor)
     const current = this.current
@@ -384,7 +414,11 @@ export class EngineDocument {
     if (this.canStep(direction)) {
       const next = this.cursor + direction
       const started = performance.now()
-      this.inherited = this.states[next] ? undefined : this.moveInherited(this.current, direction)
+      if (next >= 0 && next < this.states.length) {
+        // A state of this session, rebuilt from the engine's history if it was let go.
+        this.states[next] ??= this.rebuild(next)
+        this.inherited = undefined
+      } else this.inherited = this.moveInherited(this.current, direction)
       if (process.env.SIMPLECAD_TIMING) console.error(`[timing] engine history moved in ${Math.round(performance.now() - started)} ms`)
       this.cursor = next
       this.advance()
@@ -400,6 +434,7 @@ export class EngineDocument {
   private install(source: Source, opened: Opened, saved: number | null = 0) {
     this.source = source
     this.states = [initialState(opened)]
+    this.depths = []
     this.inherited = undefined
     this.saved = saved
     this.edits = []
@@ -415,14 +450,24 @@ export class EngineDocument {
   }
 
   private get current(): State {
-    return this.inherited ?? this.states[this.cursor]
+    return this.inherited ?? this.states[this.cursor]!
   }
 
   private canStep(direction: -1 | 1): boolean {
-    if (this.states[this.cursor + direction]) return true
+    const next = this.cursor + direction
+    if (next >= 0 && next < this.states.length) return true
     if (this.source.kind === 'box' || (direction === 1 && this.edits.length > 0 && this.cursor >= 0)) return false
     const { undo, redo } = this.current.project.historyDepth()
     return (direction < 0 ? undo : redo) > 0
+  }
+
+  /** The session state `i`, which was let go, from the engine's history. A state made going forward has nothing to
+   * redo, and one rebuilt from it can only redo back to it; the newest can reach every earlier one by undoing. */
+  private rebuild(i: number): State {
+    let from = this.current
+    if (this.depths[i] - undoDepth(from) > from.project.historyDepth().redo) from = this.states[this.states.length - 1]!
+    const offset = this.depths[i] - undoDepth(from)
+    return offset ? this.moveInherited(from, offset) : from
   }
 
   private moveInherited({ bodies, project }: State, offset: number): State {
@@ -459,7 +504,7 @@ export class EngineDocument {
 
   /** The newest state's steps: each step of this session adds one, so those past the cursor are its undone ones. */
   private steps(): StepInfo[] {
-    const newest = (this.cursor >= this.states.length ? this.current : this.states[this.states.length - 1]).project
+    const newest = (this.cursor >= this.states.length ? this.current : this.states[this.states.length - 1]!).project
     let steps = this.stepLists.get(newest)
     if (!steps) this.stepLists.set(newest, steps = newest.steps())
     const active = this.current.project
@@ -592,7 +637,7 @@ export class EngineDocument {
     const index = steps.findIndex((step) => step.id === editStepId && (step.faceSettings || step.shapeSettings))
     const step = steps[index]
     if (!step) throw new Error('This history step has no editable settings.')
-    const fromFile = this.inherited || this.states[0].project.steps().some((step) => step.id === editStepId)
+    const fromFile = this.inherited || this.states[0]!.project.steps().some((step) => step.id === editStepId)
     // Replayed creations receive new native IDs. Use the recorded position only
     // for steps made in this session, checking their name and type as well.
     return { editStepId, changes, replay: fromFile ? undefined : { index, name: step.name, kind: step.kind } }
@@ -868,7 +913,20 @@ export class EngineDocument {
     })
   }
 
+  /** Let go of the states far from the shown one. */
+  private trim() {
+    const window = historyWindow()
+    for (let i = 1; i < this.states.length - 1; i++) {
+      const state = this.states[i]
+      if (state && Math.abs(i - this.cursor) > window) {
+        this.depths[i] = undoDepth(state)
+        this.states[i] = undefined
+      }
+    }
+  }
+
   private advance() {
+    this.trim()
     this.revision++
     this.previewResult = undefined
     const live = new Set<number>()
