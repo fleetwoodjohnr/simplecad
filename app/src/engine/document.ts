@@ -102,6 +102,8 @@ export class EngineDocument {
   /** The engine's undo depth of each state let go. One session step can be several engine steps (moving several
    * parts records one for each), so this, not the number of session steps, says how far away it is. */
   private depths: number[] = []
+  /** States whose engine redo history leads to steps a later edit replaced. Nothing is rebuilt by redoing from one. */
+  private stale = new WeakSet<State>()
   /** The displayed point when moving outside the range of session edits. */
   private inherited?: State
   /** The history point last saved, so the window knows what is unsaved. */
@@ -199,6 +201,7 @@ export class EngineDocument {
         states[cursor] = this.moveInherited(newest, depths[cursor] - undoDepth(newest))
       }
     } else inherited = this.moveInherited(base, cursor)
+    if (checkpoint.edits.length) this.markStale([base])
     this.install(checkpoint.source, opened)
     this.states = states
     this.depths = depths
@@ -392,6 +395,7 @@ export class EngineDocument {
       step = 'shapeKind' in edit ? { shapeKind: edit.shapeKind, values: edit.values } : this.resolve(edit)
     }
     const state = 'importId' in step ? this.execute(current, step, sources) : this.prepare(step)
+    this.markStale([...(fork ? [] : this.states.slice(0, this.cursor)), current])
     this.imports = sources
     this.edits = [...retained, step]
     // The saved point is gone from the history once a new step replaces what followed it.
@@ -465,9 +469,20 @@ export class EngineDocument {
    * redo, and one rebuilt from it can only redo back to it; the newest can reach every earlier one by undoing. */
   private rebuild(i: number): State {
     let from = this.current
-    if (this.depths[i] - undoDepth(from) > from.project.historyDepth().redo) from = this.states[this.states.length - 1]!
+    const ahead = this.depths[i] - undoDepth(from)
+    if (ahead > 0 && (this.stale.has(from) || ahead > from.project.historyDepth().redo)) {
+      from = this.states[this.states.length - 1]!
+    }
     const offset = this.depths[i] - undoDepth(from)
-    return offset ? this.moveInherited(from, offset) : from
+    if (!offset) return from
+    const state = this.moveInherited(from, offset)
+    if (this.stale.has(from)) this.stale.add(state)
+    return state
+  }
+
+  /** A new edit is about to follow the shown point: whatever can redo from here or before leads somewhere else now. */
+  private markStale(states: (State | undefined)[]) {
+    for (const state of states) if (state && state.project.historyDepth().redo > 0) this.stale.add(state)
   }
 
   private moveInherited({ bodies, project }: State, offset: number): State {

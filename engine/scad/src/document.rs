@@ -146,6 +146,12 @@ impl History {
     }
 }
 
+/// A new step's result: its B-rep, or a blob this model holds and where it now stands.
+pub(crate) enum Made {
+    Brep(Vec<u8>),
+    Placed { sha: String, location: Vec<f64> },
+}
+
 /// A saved project being edited: its `model.json` and the geometry blobs it gained.
 #[derive(Clone)]
 pub struct Model {
@@ -2108,7 +2114,7 @@ impl Model {
             "dropped": [],
         });
         self.append_body_step(body, id, feature);
-        self.record(id, "Pull", &object, brep, before, "")
+        self.record(id, "Pull", &object, Made::Brep(brep), before, "")
     }
 
     pub(crate) fn record_align(
@@ -2134,7 +2140,7 @@ impl Model {
             "suppressed": false, "dropped": [],
         });
         self.append_body_step(moving, &id, feature);
-        self.record(&id, "Align", object, brep, before, message)
+        self.record(&id, "Align", object, Made::Brep(brep), before, message)
     }
 
     pub(crate) fn record_body_feature(
@@ -2142,7 +2148,7 @@ impl Model {
         body: &str,
         mut feature: Value,
         label: &str,
-        brep: Vec<u8>,
+        made: Made,
         message: &str,
     ) -> Result<(), String> {
         let before = self.document();
@@ -2166,7 +2172,7 @@ impl Model {
         feature["suppressed"] = json!(false);
         feature["dropped"] = json!([]);
         self.append_body_step(body, &id, feature);
-        self.record(&id, label, object, brep, before, message)
+        self.record(&id, label, object, made, before, message)
     }
 
     fn append_body_step(&mut self, body: &str, id: &str, feature: Value) {
@@ -2736,7 +2742,7 @@ impl Model {
         payload["bodies"].as_array_mut().unwrap().push(json!({
             "id": object, "name": name, "visible": true, "color": null, "producer": id, "metadata": {},
         }));
-        self.record(id, label, &object, brep, before, &note)?;
+        self.record(id, label, &object, Made::Brep(brep), before, &note)?;
         Ok(name)
     }
 
@@ -2748,27 +2754,39 @@ impl Model {
         id: &str,
         label: &str,
         object: &str,
-        brep: Vec<u8>,
+        made: Made,
         before: Value,
         message: &str,
     ) -> Result<(), String> {
         let signature = signatures(&self.payload)
             .and_then(|s| s.get(id).cloned())
             .ok_or("This project's steps could not be fingerprinted.")?;
-        let sha = format!("{:x}", Sha256::digest(&brep));
+        let (sha, location, blob) = match made {
+            Made::Brep(brep) => (format!("{:x}", Sha256::digest(&brep)), None, Some(brep)),
+            Made::Placed { sha, location } => (sha, Some(location), None),
+        };
+        let mut output = json!({ "kind": "brep", "sha256": sha });
+        let mut current =
+            json!({ "sha256": sha, "feature_id": id, "signature": signature, "current": true });
+        if let Some(location) = location {
+            output["kind"] = json!("located");
+            output["location"] = json!(location);
+            current["location"] = json!(location);
+        }
         let payload = self.payload.as_object_mut().unwrap();
         let cache = payload
             .entry("cache")
             .or_insert_with(|| json!({ "version": CACHE_VERSION, "entries": {} }));
         cache["entries"][&signature] = json!({
-            "feature_id": id, "outputs": { object: { "kind": "brep", "sha256": sha } },
+            "feature_id": id, "outputs": { object: output },
             "message": message, "version": CACHE_VERSION,
         });
-        payload.entry("geometry").or_insert_with(|| json!({}))[object] =
-            json!({ "sha256": sha, "feature_id": id, "signature": signature, "current": true });
+        payload.entry("geometry").or_insert_with(|| json!({}))[object] = current;
         payload.entry("diagnostics").or_insert_with(|| json!({}))[id] =
             json!({ "state": "ok", "message": message });
-        self.blobs.insert(sha, brep.into());
+        if let Some(blob) = blob {
+            self.blobs.insert(sha, blob.into());
+        }
 
         self.push_undo(label, before)
     }

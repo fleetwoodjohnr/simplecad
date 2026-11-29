@@ -13,7 +13,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | open |
 | 7 | Contextual panels sized to content | fixed width, leftover height caps | open |
 | 8 | Edit, replace and remove face textures | parameters editable only | open |
-| 9 | No history limit | 100 edits per session | partial: limit removed; crash recovery still replays every edit, and memory still grows about 2 MB per edit on Atlas Box |
+| 9 | No history limit | 100 edits per session | partial: limit removed and growth cut; crash recovery still replays every edit; the 3,000-operation run and the window Undo timing are still to do |
 | 10 | Threads on shelled cylinders | reported broken | open |
 | 11 | Hole placement | planar faces only | open |
 | 12 | Move and edit existing holes | position and face fixed | open |
@@ -161,4 +161,48 @@ cap for opening and recovering a saved project is raised from 256 MiB to 2 GiB (
 
 Still to do for §9: recovery from the autosave plus the edits since it; the remaining memory and file growth per
 move; the 3,000-operation run under a memory limit; the Undo timing gate on Wayland.
+
+### Phase 3, history, second pass, 2026-11-29
+
+**Where the growth came from:** every live Move saved a complete new copy of the moved body's geometry (replaying a
+move already saved only its new placement). A live Move now does the same when the model already holds a blob that
+the engine wrote from that exact geometry; the first move of a geometry still writes one
+(`engine/scad/tests/move_storage.rs`).
+
+**A branch bug in the first pass**, found by a new test: after Undo followed by new edits, a state rebuilt by Redo
+could follow the replaced steps. States that can redo down a replaced branch are now never used to rebuild
+forwards. `history.spec.ts` covers undo into a file's own history, edits made there, and 200-step random walks at
+three window sizes; 5 of those walks fail without the fix. Its save checks fail against 0.6.0's session code
+("saved at 2" is a millimetre off), which confirms the save bug named above.
+
+300 moves of one body on a scratch copy of Atlas Box (engine process only):
+
+| | first pass | now |
+|---|---|---|
+| New geometry copies in the file | 300 | 2 (one written, one placed copy at save) |
+| Resident memory per edit | about 2.1 MB | about 0.75 MB |
+| Step time, p50 at edit 300 | 132 ms | 67 ms |
+| Autosave snapshot after 300 | 3,192 ms | 591 ms |
+| File | 113 → 162 MB | 113 → 117 MB |
+| Undo past the window (undos 26–100), p50 / p95 | 102 / 115 ms | 74 / 80 ms |
+
+UPS Atlas past the window, first pass: p50 82 ms, p95 91 ms. The first rebuild after a long run takes about 0.6 s.
+These are engine times; the click-to-frame gate in the window on Wayland has not been measured.
+
+A 336 MB project (a test fixture with a 320 MB entry added) opens, takes an edit, autosaves, saves, quits and
+reopens in the real window.
+
+| Check | Result |
+|---|---|
+| `cargo fmt`, `clippy`, `cargo test` | clean, 110 pass |
+| `npm run typecheck`, `npm test` | clean, 62/62 |
+| `oracle.mjs check`, 15 projects | all match 0.6.0; originals unchanged |
+| Packaged app, window tests including `history.spec.ts` | 130/130 |
+
+## Open findings
+
+- **Quitting while a save is still being written** (seen in 0.6.0 and now, under Xvfb): the window closes but the
+  process does not exit, and the file is not rewritten. In 0.6.0 saving Atlas Box took about 9 s; it now takes
+  about 2 s in the window, which narrows the opening but does not close it. Quit after a finished save is normal.
+  Not yet checked on a real display.
 

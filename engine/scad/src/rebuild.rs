@@ -7,7 +7,7 @@
 //! taken from its saved result; when it would have to run, it fails in words and
 //! nothing downstream of it changes.
 
-use crate::document::Model;
+use crate::document::{Made, Model};
 use crate::evaluate::{Dimension, evaluate, resolve};
 use crate::graph::output_id;
 use crate::project::CACHE_VERSION;
@@ -810,7 +810,7 @@ pub fn create_face_feature(
             }
         }
     }
-    model.record_body_feature(picked.name, feature, label, brep, &message)?;
+    model.record_body_feature(picked.name, feature, label, Made::Brep(brep), &message)?;
     Ok(geometry)
 }
 
@@ -892,8 +892,30 @@ pub fn create_transform(
         note: Default::default(),
     };
     let moved = move_geometry(&ctx, shape).map_err(|error| error.message)?;
-    let brep = occt::write_brep(&moved).map_err(|error| error.what().to_owned())?;
-    model.record_body_feature(body_name, feature, label, brep, "")?;
+    let kernel = |error: occt::Exception| error.what().to_owned();
+    let partner = occt::shape_partner(&moved);
+    let location = occt::shape_location(&moved);
+    // A move shares its input's geometry. Where this model already holds a blob written from that very geometry, the
+    // step is saved as that blob at its new place ("located"), as replaying it would. Writing a copy for every move
+    // grew a large project by 1.5 MB in memory and 150 KB in its file each time.
+    let written = WRITTEN.with(|written| written.borrow().get(&partner));
+    match written.filter(|(sha, _)| model.blobs.contains_key(sha)) {
+        Some((sha, _)) => {
+            let made = Made::Placed {
+                sha,
+                location: location.to_vec(),
+            };
+            model.record_body_feature(body_name, feature, label, made, "")?;
+        }
+        None => {
+            let brep = occt::write_brep(&moved).map_err(kernel)?;
+            let sha = format!("{:x}", Sha256::digest(&brep));
+            // A second handle on the same geometry: keeping it alive keeps its identity from being reused.
+            let held = Rc::new(occt::located(&moved, &location).map_err(kernel)?);
+            model.record_body_feature(body_name, feature, label, Made::Brep(brep), "")?;
+            WRITTEN.with(|written| written.borrow_mut().put(partner, (sha, held)));
+        }
+    }
     Ok(moved)
 }
 
@@ -1659,11 +1681,40 @@ impl Decoded {
     }
 }
 
+/// The latest `WRITTEN` pairs.
+#[derive(Default)]
+struct Written {
+    pairs: HashMap<u64, (String, Shape)>,
+    order: std::collections::VecDeque<u64>,
+}
+
+impl Written {
+    const LIMIT: usize = 256;
+
+    fn get(&self, partner: &u64) -> Option<(String, Shape)> {
+        self.pairs.get(partner).cloned()
+    }
+
+    fn put(&mut self, partner: u64, pair: (String, Shape)) {
+        if self.pairs.insert(partner, pair).is_none() {
+            self.order.push_back(partner);
+        }
+        while self.order.len() > Self::LIMIT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.pairs.remove(&oldest);
+            }
+        }
+    }
+}
+
 thread_local! {
     static DECODED: std::cell::RefCell<Decoded> = std::cell::RefCell::new(Decoded {
         shapes: HashMap::new(),
         order: Default::default(),
     });
+    /// Geometry a blob was written from, by `occt::shape_partner`, with that blob's sha and a handle on the
+    /// geometry. Only exact pairs go in, so a move can be saved against the blob.
+    static WRITTEN: std::cell::RefCell<Written> = Default::default();
     /// Each step a rebuild could not run, with its signature then and why. Until its
     /// signature changes it fails the same way, so it isn't run again (SimpleCAD 0.4
     /// keeps a failed step's state too): its inputs needn't be read back for it.
