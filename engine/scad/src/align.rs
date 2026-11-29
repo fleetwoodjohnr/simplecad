@@ -1,5 +1,5 @@
 //! Placing one body against another, as the Python app's `AlignFeature`
-//! (`simplecad/kernel/operations.py`) and `simplecad/kernel/align.py` do it:
+//! (`legacy-python:simplecad/kernel/operations.py`) and `legacy-python:simplecad/kernel/align.py` do it:
 //! the same vector arithmetic in the same order, and every `gp_Trsf` composed
 //! in OCCT itself, so a placement re-solves to the same bits.
 

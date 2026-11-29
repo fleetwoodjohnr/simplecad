@@ -12,15 +12,15 @@ use std::sync::OnceLock;
 const NUDGE: f64 = 0.001;
 const ENVELOPE_MARGIN: f64 = 0.02;
 const DATA: [&str; 6] = [
-    include_str!("../../../simplecad/data/threads/printed.json"),
-    include_str!("../../../simplecad/data/threads/iso_metric.json"),
-    include_str!("../../../simplecad/data/threads/unc.json"),
-    include_str!("../../../simplecad/data/threads/unf.json"),
-    include_str!("../../../simplecad/data/threads/bsp.json"),
-    include_str!("../../../simplecad/data/threads/npt.json"),
+    include_str!("../../../data/threads/printed.json"),
+    include_str!("../../../data/threads/iso_metric.json"),
+    include_str!("../../../data/threads/unc.json"),
+    include_str!("../../../data/threads/unf.json"),
+    include_str!("../../../data/threads/bsp.json"),
+    include_str!("../../../data/threads/npt.json"),
 ];
 pub(crate) const PRINTER: &str =
-    include_str!("../../../simplecad/data/printers/elegoo_centauri_carbon_2.json");
+    include_str!("../../../data/printers/elegoo_centauri_carbon_2.json");
 
 struct Size {
     name: String,

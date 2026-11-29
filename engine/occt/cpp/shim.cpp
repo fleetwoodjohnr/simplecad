@@ -104,7 +104,7 @@ std::unique_ptr<Shape> owned(const TopoDS_Shape &shape, const char *operation) {
 using ShapeList = NCollection_List<TopoDS_Shape>;
 using AncestorMap = NCollection_IndexedDataMap<TopoDS_Shape, ShapeList, TopTools_ShapeMapHasher>;
 
-// Push/pull is a port of PushPullFeature in simplecad/kernel/operations.py;
+// Push/pull is a port of PushPullFeature in legacy-python:simplecad/kernel/operations.py;
 // the constants, the order of the booleans and the messages are the same, so
 // both engines give the same solid for the same face and distance.
 
@@ -1230,7 +1230,7 @@ double volume(const Shape &shape) {
   return props.Mass();
 }
 
-// `split_solid` and `SplitFeature` in simplecad/kernel/split.py.
+// `split_solid` and `SplitFeature` in legacy-python:simplecad/kernel/split.py.
 SplitParts split_solid(const Shape &shape, rust::Slice<const double> point,
                       rust::Slice<const double> normal) {
   if (point.size() != 3 || normal.size() != 3) {
@@ -1334,7 +1334,7 @@ MeshBuffers mesh(const Shape &shape, double deflection, double angle) {
   return out;
 }
 
-// -- Align (simplecad/kernel/align.py): the transforms and face data it reads ----------
+// -- Align (legacy-python:simplecad/kernel/align.py): the transforms and face data it reads ----------
 
 std::unique_ptr<Trsf> trsf_identity() { return std::make_unique<Trsf>(gp_Trsf()); }
 
@@ -1682,7 +1682,7 @@ rust::Vec<double> x_extent(const Shape &shape_in) {
   return out;
 }
 
-// -- Combine (BooleanFeature in simplecad/kernel/operations.py) ------------------------
+// -- Combine (BooleanFeature in legacy-python:simplecad/kernel/operations.py) ------------------------
 
 std::unique_ptr<Shapes> shapes_new() { return std::make_unique<Shapes>(); }
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import fits from '../../../../simplecad/data/fits.json'
+import fits from '../../../../data/fits.json'
 import type { Calibration } from '@/shared/ipc-types'
 import { defaultPrinter } from '@/shared/printing'
 import { Btn, inputCls } from '../ui'

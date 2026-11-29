@@ -19,8 +19,8 @@ Requirements and their results are in [specs/test-plan.md](specs/test-plan.md). 
 
 | # | Phase | State |
 |---|---|---|
-| 1 | Baseline: tests, compatibility record, timings, reproductions | in progress |
-| 2 | Repository cleanup: worktrees, one codebase, versions, docs, split `App.tsx` | not started |
+| 1 | Baseline: tests, compatibility record, timings, reproductions | done except timings and memory (taken before the history change) |
+| 2 | Repository cleanup: worktrees, one codebase, versions, docs, split `App.tsx` | done except splitting `App.tsx` |
 | 3 | History, empty project, grouped steps, delete, display modes, snapping, panels, threads on shells | not started |
 | 4 | Stack and Align as 0.2.0 worked; one Connect tool | not started |
 | 5 | Clipboard, holes, textures, colour, views, controls, measure | not started |

@@ -1,4 +1,4 @@
-//! Evaluating expressions as the Python app does (`simplecad/core/params.py`
+//! Evaluating expressions as the Python app does (`legacy-python:simplecad/core/params.py`
 //! `evaluate`, `ParameterSet`): a literal with its unit read directly, anything
 //! else parsed as a Python expression after unit rewriting and walked over the
 //! few node types allowed, with Python's float arithmetic and `math` functions.

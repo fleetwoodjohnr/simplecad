@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import keyText from '../../../simplecad/update_key.pub?raw'
+import keyText from '../../../data/update_key.pub?raw'
 import { checkRelease, downloadUpdate, dueForCheck, installCommand, RELEASES, replaceAppImage, updateAsset, windowsUpdateFlags,
   type InstallKind, type Release } from './updates'
 

@@ -29,8 +29,13 @@ function run(...args) {
   }
 }
 
-/** Numbers to 9 significant figures: OCCT's last bits move between runs. */
-const rounded = (value) => JSON.stringify(value, (_, v) => typeof v === 'number' && !Number.isInteger(v) ? Number(v.toPrecision(9)) : v)
+/** Numbers to 9 significant figures (OCCT's last bits move between runs), and object keys sorted: some reports are
+ * built from hash maps, whose order differs from run to run. */
+const rounded = (value) => JSON.stringify(value, (_, v) => {
+  if (typeof v === 'number' && !Number.isInteger(v)) return Number(v.toPrecision(9))
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return v
+  return Object.fromEntries(Object.entries(v).sort(([x], [y]) => x < y ? -1 : x > y ? 1 : 0))
+})
 
 function stages(path) {
   const saved = join(scratch, 'saved.scad3')

@@ -1,4 +1,4 @@
-//! Rebuilding a model as the Python app's `Rebuilder` does (`simplecad/core/rebuild.py`):
+//! Rebuilding a model as the Python app's `Rebuilder` does (`legacy-python:simplecad/core/rebuild.py`):
 //! demand each final body, take a step's saved result when its signature still
 //! matches, and run only the steps that have none or were edited. A step that
 //! fails keeps the last good geometry for itself and everything after it.

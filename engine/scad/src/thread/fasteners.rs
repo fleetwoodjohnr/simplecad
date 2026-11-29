@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 const UP: [f64; 3] = [0., 0., 1.];
-const FASTENERS: &str = include_str!("../../../../simplecad/data/fasteners.json");
+const FASTENERS: &str = include_str!("../../../../data/fasteners.json");
 
 pub(super) fn matching_size(ctx: &Context<'_>) -> Result<&'static Size, StepError> {
     specified_size(ctx)

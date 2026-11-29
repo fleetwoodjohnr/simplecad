@@ -1,4 +1,4 @@
-//! Cache signatures (`simplecad/core/result_store.py` `signatures`): a hash of
+//! Cache signatures (`legacy-python:simplecad/core/result_store.py` `signatures`): a hash of
 //! each step's recipe, the parameters it reads (transitively), and the
 //! signatures of the steps upstream of it. Equal signatures mean equal results,
 //! so a result either app saved can be reused by the other.

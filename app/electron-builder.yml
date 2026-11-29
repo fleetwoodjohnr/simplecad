@@ -15,3 +15,8 @@ fileAssociations:
 linux:
   executableName: simplecad
   category: Graphics
+  icon: ../packaging/icons/simplecad-1024.png
+win:
+  icon: ../packaging/icons/simplecad.ico
+mac:
+  icon: ../packaging/icons/simplecad.icns

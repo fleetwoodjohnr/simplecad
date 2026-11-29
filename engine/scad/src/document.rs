@@ -3534,7 +3534,7 @@ mod tests {
         );
     }
 
-    /// `scripts/engine_oracles.py` `new_box`: what the Python app saves for a
+    /// `legacy-python:scripts/engine_oracles.py` `new_box`: what the Python app saves for a
     /// new project with one box. Only the box's B-Rep, written by each app's
     /// own OCCT, may differ.
     #[test]

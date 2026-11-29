@@ -28,7 +28,7 @@
 }
 
 :root {
-  /* SimpleCAD's amber (simplecad/ui/theme.py). Dark ink on it: white on amber fails contrast. */
+  /* SimpleCAD's amber (legacy-python:simplecad/ui/theme.py). Dark ink on it: white on amber fails contrast. */
   --accent: #e8a33a;
   --accent-fg: #1b1c1e;
   --bg: #f7f7f8;

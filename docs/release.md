@@ -2,8 +2,9 @@
 
 ## One-time setup
 
-1. **The signing key.** `scripts/make_update_key.py` has already been run:
-   - the public key is in `simplecad/update_key.pub` (committed)
+1. **The signing key** already exists (an Ed25519 pair):
+   - the public key is in `data/update_key.pub` (committed): the 32 raw bytes, base64. Installed copies trust only
+     this key, and a test pins it
    - the private key is in `~/.config/simplecad-release/update_signing_key.pem`
      (mode 600, never committed)
 
@@ -18,8 +19,8 @@
 
 ## Each release
 
-1. Set the desktop version in `app/package.json` and `app/package-lock.json`.
-   Update the Rust workspace version and lockfile in `engine/`. Then:
+1. `app/package.json` is the version's source. Set it there and in `app/package-lock.json`,
+   then the Rust workspace version and lockfile in `engine/` (`npm test` fails until they all agree). Then:
    - add a `## <version>` section to `CHANGELOG.md`; it becomes the release
      notes and what the in-app updater shows
    - add a `<release>` line to
@@ -37,8 +38,8 @@
    1. **preflight**: refuses a lightweight tag, a tag that differs from
       the version in `app/package.json`, a commit outside `main`, or a missing CHANGELOG
       section
-   2. runs Python CI and the Rust and Electron suites, including the packaged
-      desktop tests on Linux, Windows, and both macOS architectures
+   2. runs CI (`ci.yml`): dependency audits, then the Rust and Electron suites, including
+      the packaged desktop tests on Linux, Windows, and both macOS architectures
    3. builds on Linux (AppImage, .deb, .rpm, Flatpak tarball), Windows
       (installer) and macOS (arm64 and x86_64 DMGs); appimagetool and nfpm are
       pinned and checksum-checked
@@ -67,8 +68,15 @@
 (cd app && npm ci && npm run dist)
 export SIMPLECAD_BUNDLE="$PWD/app/release/linux-unpacked"
 export SIMPLECAD_VERSION="$(node -p "require('./app/package.json').version")"
-.venv/bin/python packaging/build.py icons appimage deb rpm flatpak-tarball
+node packaging/build.mjs appimage deb rpm flatpak-tarball
 ```
+
+## Packaging files
+
+- `packaging/build.mjs` wraps the unpacked app; installers go to `dist/release/`, named as every installed updater
+  expects (`SimpleCAD-<version>-<os>-<arch>.<ext>`, with `SHA256SUMS` and `SHA256SUMS.sig`). Do not rename them.
+- `packaging/icons/` holds the rendered PNG, ICO and ICNS files; the source drawing is `app/resources/icon.svg`.
+- `scripts/release/` signs a release, verifies a published package and prints release notes.
 
 ## Known limits
 

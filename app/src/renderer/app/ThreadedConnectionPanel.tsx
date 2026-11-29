@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import fits from '../../../../simplecad/data/fits.json'
+import fits from '../../../../data/fits.json'
 import type { ThreadedConnectionEdit } from '@/shared/engine-protocol'
 import { threadTables } from './HolePanel'
 import { Btn, inputCls, useLivePreview, More } from '../ui'

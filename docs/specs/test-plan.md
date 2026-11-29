@@ -7,7 +7,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 
 | § | Requirement | At 0.6.0 | State |
 |---|---|---|---|
-| 3 | One codebase, clean structure, one version source | Python app beside Electron app; `pyproject.toml` at 0.4.4 | open |
+| 3 | One codebase, clean structure, one version source | a Python app beside the Electron app; a second version number at 0.4.4 | partial: `App.tsx` split and the final audit remain |
 | 4 | Copy, cut, paste, duplicate | missing | open |
 | 5 | Stack and Align as 0.2.0 | target-face dropdown; no line-up Align | open |
 | 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | open |
@@ -35,10 +35,10 @@ ARM64 for Linux and Windows is **not supported**: it is neither built nor valida
 
 | Test | Expected | Automated by | State |
 |---|---|---|---|
-| Repository structure | one application codebase | | open |
-| Remove version folders | no active functionality lost | | open |
-| Source references | none to removed paths | | open |
-| Versions | synchronized | | open |
+| Repository structure | one application codebase | `release.test.ts` (no removed paths); Python tree deleted, kept at `legacy-python` | done |
+| Remove version folders | no active functionality lost | 24 worktrees archived and removed; Desktop projects match 0.6.0 (`oracle.mjs`); packaged window suite | done |
+| Source references | none to removed paths | `release.test.ts` | done |
+| Versions | synchronized | `release.test.ts` | done |
 | Clean checkout build | builds from canonical source | | open |
 | Copy/paste complex objects | independent, geometry and appearance kept | | open |
 | Stack onto an object | contact faces determined or picked in the view | | open |
@@ -98,4 +98,31 @@ fillet that is too large.
 
 ## Results
 
-Baseline results are recorded below as each run finishes.
+### Baseline: 0.6.0 (`e938cd1`), 2026-11-29, Fedora 44 x86_64
+
+| What | Result |
+|---|---|
+| `cargo fmt`, `clippy -D warnings`, `cargo test` | clean, all pass |
+| `npm run typecheck`, `npm test` | clean, 54/54 |
+| Window tests, isolated Xvfb | 119/119 |
+| Compatibility record, 15 Desktop projects | recorded with no errors (`~/project/simple-cad-archive/oracle-0.6.0`) |
+
+Reproduced:
+- **History limit:** `MAX_EDITS = 100` refuses the 101st edit of a session.
+- **Thread through a shell:** on a ⌀30 cylinder shelled to 1.5 mm, the automatic external thread cuts through the
+  wall and the engine returns **2 solids** as a success. With a 3 mm wall both threads build in the engine; the
+  reported refusal in the window is still to be reproduced.
+
+### Phase 2: one codebase, 2026-11-29
+
+| What | Result |
+|---|---|
+| `cargo fmt`, `clippy`, `cargo test` | clean, 109 pass |
+| `npm run typecheck`, `npm test` | clean, 61/61 |
+| `oracle.mjs check`, 15 projects | all stages match 0.6.0; originals' checksums unchanged |
+| Packaged app (`npm run dist`), window tests | 119/119 |
+| `build.mjs deb rpm appimage` (pinned nfpm and appimagetool) | RPM file list, dependencies and desktop entry identical to the released 0.6.0; sandbox helper setuid; AppImage window stays up |
+| `npm audit --audit-level=high`, `cargo audit` | pass; 6 moderate advisories in `electron-builder` (build tool, not shipped) |
+
+Not verified: Windows and macOS builds, installers, upgrade drills and `release.yml` itself. They need the branch
+pushed.

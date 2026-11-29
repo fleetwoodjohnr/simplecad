@@ -1,4 +1,4 @@
-// Unsaved work kept for after a crash, in the folder and form SimpleCAD 0.4 uses (simplecad/core/autosave.py):
+// Unsaved work kept for after a crash, in the folder and form SimpleCAD 0.4 uses (legacy-python:simplecad/core/autosave.py):
 // each session autosaves to session-<pid>.scad3, an ordinary project, and removes it on a clean exit. One left
 // behind is a session that did not end cleanly, and either app offers it back.
 

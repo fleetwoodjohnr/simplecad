@@ -1,5 +1,5 @@
 //! Align and Combine rebuild as the Python app builds them: a project made by
-//! `scripts/engine_oracles.py align_project()` with every Align mode (anchors,
+//! `legacy-python:scripts/engine_oracles.py align_project()` with every Align mode (anchors,
 //! edge distances against a saved frame, the pre-anchor Center, Concentric) and
 //! every Combine (join, cut keeping its tool, intersect with two tools), rebuilt
 //! here from its recipe alone, must give Python's bodies and step messages.

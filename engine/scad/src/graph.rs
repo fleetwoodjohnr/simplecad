@@ -1,5 +1,5 @@
 //! A project's document as the Python app holds it once loaded:
-//! `Document.from_dict(model).to_dict()` (`simplecad/core/document.py`), whose
+//! `Document.from_dict(model).to_dict()` (`legacy-python:simplecad/core/document.py`), whose
 //! dependency graph (`core/graph.py` `DependencyGraph`) gives every step its
 //! bindings and output ids, and every body its id and producer. Format 1 files
 //! were written before those existed; this is their migration, and for newer

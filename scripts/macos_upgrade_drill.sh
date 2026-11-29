@@ -42,7 +42,7 @@ check() {
 }
 
 check_association() {
-  python - "$app/Contents/Info.plist" <<'PY'
+  python3 - "$app/Contents/Info.plist" <<'PY'
 import plistlib
 import sys
 with open(sys.argv[1], "rb") as file:

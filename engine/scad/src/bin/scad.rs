@@ -1,5 +1,5 @@
 //! `scad dump <file.scad3>`: each body's volume, bounding box and face count as
-//! JSON, for `scripts/compare_projects.py --rust` to hold against the Python app.
+//! JSON, for `legacy-python:scripts/compare_projects.py --rust` to hold against the Python app.
 //! Raw numbers: the comparison rounds both sides the same way.
 
 use scad::document::Model;

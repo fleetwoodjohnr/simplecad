@@ -1,5 +1,5 @@
 // 0.6.0's new ways of making a step, each saved: with SCAD_KEEP_SAVES=<folder> the projects are kept, for the release
-// check that 0.4.4 opens them and rebuilds what 0.6.0 shows (scripts/compare_projects.py --rebuild).
+// check that 0.4.4 opens them and rebuilds what 0.6.0 shows (legacy-python:scripts/compare_projects.py --rebuild).
 import path from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { addBox, edgePoints, expect, handleAt, launch, partAt, scratchDir, test } from './helpers'

@@ -1,4 +1,4 @@
-//! SimpleCAD's core, being ported from the Python app's `simplecad/core`.
+//! SimpleCAD's core, being ported from the Python app's `legacy-python:simplecad/core`.
 
 mod advanced;
 pub mod align;

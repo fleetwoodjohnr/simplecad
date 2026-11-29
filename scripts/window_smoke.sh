@@ -8,7 +8,7 @@ name="$1"; shift
 log="${TMPDIR:-/tmp}/window-${name}.log"
 xvfb-run -a -s "-screen 0 1280x800x24" timeout 30 "$@" > "$log" 2>&1
 status=$?
-if [ "$status" != 124 ] || grep -qE "Could not initialize GLX|Fatal Python error|failed to start" "$log"; then
+if [ "$status" != 124 ] || grep -qE "Could not initialize GLX|failed to start" "$log"; then
   echo "::error::${name}: the window did not stay up (exit ${status})"
   tail -n 25 "$log"
   exit 1
