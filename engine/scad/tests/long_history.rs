@@ -18,16 +18,21 @@ fn a_long_mixed_history_keeps_exact_fingerprints_and_patches() {
     let mut model = Model::new_box(occt::write_brep(&shape).unwrap()).unwrap();
     let mut shown = shape;
     let (mut undone, mut made) = (0, 0);
+    // The document at each point of the history, and which one is shown.
+    let mut points = vec![model.document()];
+    let mut at = 0;
     for i in 0..240 {
         // Runs of new steps, broken by undos and redos; a new step after an undo drops the redo list.
         match i % 12 {
             7 | 8 if model.can_undo() => {
                 model.move_history(false).unwrap();
                 undone += 1;
+                at -= 1;
             }
             9 if model.can_redo() => {
                 model.move_history(true).unwrap();
                 undone -= 1;
+                at += 1;
             }
             _ => {
                 let before = model.document();
@@ -51,9 +56,23 @@ fn a_long_mixed_history_keeps_exact_fingerprints_and_patches() {
                     make_patch(&model.document(), &before),
                     "patch of step {i}"
                 );
+                // A new step keeps the order of the list, so its patch has no need to name every step again.
+                assert_eq!(
+                    patch["collections"]["features"]["order"],
+                    Value::Null,
+                    "step {i}"
+                );
                 made += 1;
+                points.truncate(at + 1);
+                points.push(model.document());
+                at += 1;
             }
         }
+        assert_eq!(
+            model.document(),
+            points[at],
+            "the document after operation {i}"
+        );
         assert_fingerprints(&model, &format!("after operation {i}"));
     }
     assert!(
@@ -61,8 +80,10 @@ fn a_long_mixed_history_keeps_exact_fingerprints_and_patches() {
         "{made} made, {undone} left undone"
     );
     // Every step comes back off: each patch still reverses the one it was made from.
-    while model.can_undo() {
+    while at > 0 {
         model.move_history(false).unwrap();
+        at -= 1;
+        assert_eq!(model.document(), points[at], "undoing everything, at {at}");
         assert_fingerprints(&model, "undoing everything");
     }
 }

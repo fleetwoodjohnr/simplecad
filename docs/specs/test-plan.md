@@ -375,3 +375,33 @@ workaround is gone. Drawing a sketch and extruding it already worked, since the 
 failed on the old code. Repair uses the same renaming but has no case of its own: no way was found for a step made in
 one session to need it. Local gate: 112 engine tests, typecheck, 63 unit tests, 137/137 packaged window tests with
 `--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.
+
+### Phase 3, autosave and the size of the history, 2026-11-30
+
+At 2,950 moves on the Atlas Box copy the saved `model.json` was 335 MB, and compressing it took 5.3 s of a 6.8 s
+save, with other requests waiting. Every undo patch that added a step named the whole list of step IDs in order, so
+the history grew with the square of its length (in the original project too: 4.3 MB of its 9.3 MB history). A patch
+now names an order only when removing and adding its entries would not give it, in either direction. SimpleCAD 0.4 and
+the 0.6.0 engine read a missing order that way (read in their code; a new file was not opened in them). Saved patches
+in older files are left as they are.
+
+Engine probes, same project and 4 GB limit (`build/probe`, engine only, not the app window):
+
+| At about 3,000 moves | before | after |
+|---|---|---|
+| Base or autosave snapshot, 2,950 edits | 6.8 s, 230 MB | 0.52–0.6 s, 114 MB |
+| Restore from that base after an engine restart | about 15 s | 6.0 s |
+| Full replay | 518 s | 178 s |
+| Peak memory, 3,000 live edits (with the snapshot) | 2.5 GB (3.3 GB) | 1.83 GB with the snapshot |
+
+The snapshot meets the 1 s target set for it, so it stays on the engine's thread.
+
+**Still open, Undo:** 120 undos at 3,000 edits, each timed alone, with cleanup run as the app runs it and outside the
+time: p50 240 ms live (p95 280, max 794), 214 ms after a restart from the base, 241 ms after a full replay. The target
+is 150 ms. The newest 25 points are kept ready; these timings are mostly the points beyond them.
+
+`a_patch_keeps_an_order_only_where_the_changes_alone_would_lose_it` covers additions, removals from the end and the
+middle, and reorders, each forward, back and forward again; `tests/long_history.rs` compares the whole document at
+every undo and redo. The two comparisons with files the Python app saved now ignore patch orders. Local gate:
+`cargo fmt` and `clippy`, 113 engine tests, typecheck, 63 unit tests, 137/137 packaged window tests with
+`--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.

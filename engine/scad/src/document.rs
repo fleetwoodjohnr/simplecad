@@ -2386,25 +2386,50 @@ impl Model {
                 })
                 .collect();
             let present: HashSet<&str> = items.iter().map(|(i, _)| *i).collect();
+            let gone: Vec<&String> = touched
+                .iter()
+                .filter(|t| !present.contains(t.as_str()))
+                .collect();
+            // The list as `patch` will leave it, to see whether reversing it needs the order named.
+            let current = items.iter().map(|(i, _)| *i);
+            let removed = || {
+                change["remove"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+            };
+            let added = change["set"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(i, _)| i.as_str());
+            let mut after = unordered(current.clone(), removed(), added);
+            if let Some(order) = change["order"].as_array().filter(|o| !o.is_empty()) {
+                let there: HashSet<&str> = after.iter().copied().collect();
+                let named: Vec<&str> = order
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|i| there.contains(i))
+                    .collect();
+                let listed: HashSet<&str> = named.iter().copied().collect();
+                let rest = after.into_iter().filter(|i| !listed.contains(i));
+                after = named.iter().copied().chain(rest).collect();
+            }
+            let natural = unordered(
+                after.into_iter(),
+                gone.iter().map(|i| i.as_str()),
+                set.keys().map(String::as_str),
+            );
+            let order = if natural.into_iter().eq(current.clone()) {
+                Value::Null
+            } else {
+                json!(current.collect::<Vec<_>>())
+            };
             let mut entry = Map::new();
             entry.insert("set".into(), Value::Object(set));
-            entry.insert(
-                "remove".into(),
-                json!(
-                    touched
-                        .iter()
-                        .filter(|t| !present.contains(t.as_str()))
-                        .collect::<Vec<_>>()
-                ),
-            );
-            entry.insert(
-                "order".into(),
-                if change["order"].is_null() {
-                    Value::Null
-                } else {
-                    json!(items.iter().map(|(i, _)| i).collect::<Vec<_>>())
-                },
-            );
+            entry.insert("remove".into(), json!(gone));
+            entry.insert("order".into(), order);
             inverse["collections"][key] = Value::Object(entry);
         }
         inverse
@@ -2900,6 +2925,20 @@ impl Model {
         }
         Ok(out.finish().map_err(|e| damaged(&e))?.into_inner())
     }
+}
+
+/// The order `apply_patch` leaves a list in when its change names none: what stays, as it was, then what is new, as
+/// the change sets it. SimpleCAD 0.4 to 0.6 read a missing order the same way.
+fn unordered<'a>(
+    current: impl Iterator<Item = &'a str>,
+    removed: impl Iterator<Item = &'a str>,
+    set: impl Iterator<Item = &'a str>,
+) -> Vec<&'a str> {
+    let removed: HashSet<&str> = removed.collect();
+    let mut order: Vec<&str> = current.filter(|id| !removed.contains(id)).collect();
+    let kept: HashSet<&str> = order.iter().copied().collect();
+    order.extend(set.filter(|id| !kept.contains(id)));
+    order
 }
 
 /// The ids a patch names, set or removed.
@@ -3472,7 +3511,14 @@ fn patch_over(source: &Value, target: &Value, wanted: impl Fn(&str) -> bool) -> 
             .map(|(k, _)| k)
             .filter(|k| !new_ids.contains(k))
             .collect();
-        let reordered = old.iter().map(|(k, _)| k).ne(new.iter().map(|(k, _)| k));
+        // Naming the order in every patch that adds a step made a session's history, and every save of it, grow with
+        // the square of its length. It is only named where the changes alone would not give it.
+        let natural = unordered(
+            old.iter().map(|(k, _)| k.as_str()),
+            removed.iter().map(|k| k.as_str()),
+            changed.keys().map(String::as_str),
+        );
+        let reordered = natural.into_iter().ne(new.iter().map(|(k, _)| k.as_str()));
         let order = if reordered {
             json!(new.iter().map(|(k, _)| k).collect::<Vec<_>>())
         } else {
@@ -3514,6 +3560,59 @@ mod tests {
         }
     }
 
+    /// Every saved patch's list order dropped: the Python app names it in each patch, this one only where needed
+    /// (`a_patch_keeps_an_order_only_where_the_changes_alone_would_lose_it`).
+    fn without_orders(saved: &mut Value) {
+        for stack in ["undo", "redo"] {
+            for entry in saved["history"][stack].as_array_mut().into_iter().flatten() {
+                let collections = entry["patch"]["collections"].as_object_mut();
+                for change in collections.into_iter().flat_map(|c| c.values_mut()) {
+                    change.as_object_mut().expect("a change").remove("order");
+                }
+            }
+        }
+    }
+
+    /// A patch names the whole order only when taking out and adding on would not give it, in both directions.
+    #[test]
+    fn a_patch_keeps_an_order_only_where_the_changes_alone_would_lose_it() {
+        let list = |ids: &[&str]| -> Value {
+            json!({ "features": ids.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>() })
+        };
+        let ids = |model: &Model| -> Vec<String> {
+            let features = model.payload["features"].as_array().unwrap();
+            features
+                .iter()
+                .map(|f| f["id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        for (before, after, ordered) in [
+            (&["a", "b"][..], &["a", "b", "c"][..], false),
+            (&["a", "b", "c"], &["a", "b"], false),
+            // Taking `b` out needs no list; putting it back between the others does.
+            (&["a", "b", "c"], &["a", "c"], false),
+            (&["a", "c"], &["a", "b", "c"], true),
+            (&["a", "b", "c"], &["c", "a", "b"], true),
+            (&["a", "b"], &["x", "a", "y"], true),
+        ] {
+            let forward = make_patch(&list(before), &list(after));
+            assert_eq!(
+                !forward["collections"]["features"]["order"].is_null(),
+                ordered,
+                "{before:?} to {after:?}"
+            );
+            let mut model = Model::new(list(before));
+            let back = model.inverse_patch(&forward);
+            model.apply_patch(&forward);
+            assert_eq!(ids(&model), after, "{before:?} to {after:?}");
+            let again = model.inverse_patch(&back);
+            model.apply_patch(&back);
+            assert_eq!(ids(&model), before, "{after:?} back to {before:?}");
+            model.apply_patch(&again);
+            assert_eq!(ids(&model), after, "{before:?} to {after:?} again");
+        }
+    }
+
     /// `engine_oracles.py`: a new box, its top pulled 5 then -3 mm, the second
     /// pull undone, saved by the Python app. The history (undo and redo steps
     /// and the results they pin), geometry and diagnostics must be the same.
@@ -3550,6 +3649,8 @@ mod tests {
         expected["history"].as_object_mut().unwrap().remove("limit");
         without_shas(&mut rust);
         without_shas(&mut expected);
+        without_orders(&mut rust);
+        without_orders(&mut expected);
         assert_eq!(rust["history"], expected["history"]);
         assert_eq!(rust, expected);
         // The body shows the first pull's result again.
@@ -3573,6 +3674,8 @@ mod tests {
         let mut expected = python.clone();
         without_shas(&mut rust);
         without_shas(&mut expected);
+        without_orders(&mut rust);
+        without_orders(&mut expected);
         // The undo depth is the user's preference in the Python app.
         expected["history"].as_object_mut().unwrap().remove("limit");
         assert_eq!(rust, expected);
