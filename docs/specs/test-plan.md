@@ -511,3 +511,13 @@ logic; `App.tsx` is 1,711 lines. The other tool panels each read dozens of the w
 block would only move that list, so each moves when the panel shell and the Stack, Align and Connect rebuild give it
 its own module. Local gate: 113 engine tests, typecheck, 63 unit tests, 143/143 packaged window tests with
 `--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.
+
+### Phase 3, grouped steps, 2026-11-30
+
+Moving several parts, and adding the thread calibration gauges, record one engine step per part. A session undid them
+with one press, but after saving and reopening each part took its own press (reproduced for the move). The engine now
+merges what one action records into a single Undo, as imports already did (`Model::group_since`); replay after a
+restart merges them the same way. `history.spec.ts` checks both actions, one Undo and one Redo after reopening, and one
+Undo after a restart. Files saved before keep their separate entries. Multi-paste, multi-hole, multi-face and
+multi-colour actions will use the same grouping when they are built. Local gate: 113 engine tests, typecheck, 63 unit
+tests, 144/144 packaged window tests with `--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.

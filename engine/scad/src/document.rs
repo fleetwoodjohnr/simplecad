@@ -2819,6 +2819,17 @@ impl Model {
         self.push_undo(label, before)
     }
 
+    /// Makes the steps recorded since `earlier`, this model as it was before them, one Undo: one action over several
+    /// parts records several steps, and each would otherwise take its own press once the file is reopened.
+    pub fn group_since(&mut self, earlier: &Model, label: &str) -> Result<(), String> {
+        let kept = earlier.history_len("undo");
+        if self.history_len("undo") <= kept + 1 {
+            return Ok(());
+        }
+        self.history.stack_mut("undo")?.truncate(kept);
+        self.push_undo(label, earlier.document())
+    }
+
     fn push_undo(&mut self, label: &str, before: Value) -> Result<(), String> {
         let patch = patch_over(&self.payload, &before, |key| DOCUMENT_KEYS.contains(&key));
         self.history.stack_mut("undo")?.push(Arc::new(

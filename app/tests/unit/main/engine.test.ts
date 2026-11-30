@@ -108,6 +108,7 @@ class FakeProject implements Project {
   keepLastGood(): never { throw new Error('No missing inputs in this fixture.') }
   bodySteps() { return [] }
   stepsSince(): string[] { return [] }
+  groupedSince(): Project { return this }
   editStepSettings(): never { throw new Error('No face features in this fixture.') }
   save(undone: number) {
     const kept = this.made.length - undone

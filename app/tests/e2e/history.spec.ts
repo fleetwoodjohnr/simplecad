@@ -355,3 +355,33 @@ test('a restarted engine extrudes the sketch drawn this session again', () => {
   expect(shown(restarted)).toBe(shown(model))
   expect(shown(session().restore(restarted.checkpoint))).toBe(shown(model))
 })
+
+// One action over several parts records several engine steps; they must undo as one, after a save too.
+test('an action over several parts is one Undo, in the session and after the file is reopened', () => {
+  const doc = session()
+  let model = doc.apply({ shapeKind: 'cylinder', values: { radius: '5', height: '9' } } as any, doc.model().revision)
+  model = doc.apply({ body: 1, transform: { kind: 'move', values: ['40', '0', '0'] } } as any, model.revision)
+  for (const edit of [{ moveBodies: [0, 1], offset: [0, 7, 0] }, { threadGauges: 'P30' }]) {
+    const before = shown(model)
+    const steps = model.steps.length
+    model = doc.apply(edit as any, model.revision)
+    const after = shown(model)
+    const label = Object.keys(edit)[0]!
+    // A file saved now opens in a new session, where each press of Undo takes back one engine step.
+    const reopened = session()
+    let copy = reopened.open(doc.save(model.revision), 'grouped.scad3', reopened.model().revision)
+    expect(shown(copy), label).toBe(after)
+    copy = reopened.step(-1, copy.revision)
+    expect(shown(copy), `${label}: one Undo after reopening`).toBe(before)
+    expect(copy.steps.filter((step) => !step.undone).length, label).toBe(steps)
+    copy = reopened.step(1, copy.revision)
+    expect(shown(copy), `${label}: one Redo after reopening`).toBe(after)
+    // And a restarted engine replays it as one.
+    const restarted = session()
+    let replayed = restarted.restore(model.checkpoint)
+    expect(shown(replayed), `${label}: replayed`).toBe(after)
+    replayed = restarted.step(-1, replayed.revision)
+    expect(shown(replayed), `${label}: one Undo after a restart`).toBe(before)
+    // The next action starts from what the session shows.
+  }
+})

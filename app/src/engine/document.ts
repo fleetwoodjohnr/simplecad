@@ -83,6 +83,8 @@ export interface Project {
   steps(): Omit<StepInfo, 'undone'>[]
   /** The IDs of the steps this has and `earlier` does not, in order. */
   stepsSince(earlier: Project): string[]
+  /** This with the steps recorded since `earlier` made one Undo, called `label`. */
+  groupedSince(earlier: Project, label: string): Project
   historyDepth(): { undo: number; redo: number }
   moveHistory(offset: number, shown: { id?: string; name: string; shape: Shape }[]): State
   /** Decodes the saved results a rebuild reuses; changes nothing. */
@@ -772,6 +774,8 @@ export class EngineDocument {
 
   /** The next point of the history: the body pushed or pulled, and the step recorded for saving. */
   private execute({ bodies, project }: State, step: Step, sources = this.imports): State {
+    /** The model before this step, to group what an action over several parts records. */
+    const start = project
     if ('sketchDraft' in step) {
       return this.rebuiltState(project.applySketchDraft(step.sketchDraft, this.shapes(bodies)))
     }
@@ -869,7 +873,7 @@ export class EngineDocument {
         project = moved.project
         next = next.map((b, i) => i === body ? { ...b, shape: moved.shape } : b)
       }
-      return { bodies: next, project }
+      return { bodies: next, project: project.groupedSince(start, 'Move') }
     }
     if ('threadGauges' in step) {
       // fit_panel.generate_threads: the plug and gauges it adds, with its names, sizes and layout.
@@ -886,7 +890,7 @@ export class EngineDocument {
         project = created.project
         next = [...next, { name: created.name, shape: created.shape }]
       }
-      return { bodies: next, project }
+      return { bodies: next, project: project.groupedSince(start, 'Calibration gauges') }
     }
     if ('threadedConnection' in step) {
       const picks = step.threadedConnection.faces.map((face) => this.pick(face, bodies))

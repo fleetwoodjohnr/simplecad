@@ -1130,6 +1130,20 @@ impl Project {
         })
     }
 
+    /// This project with the steps recorded since `earlier`, itself from before them, made one Undo.
+    #[napi]
+    pub fn grouped_since(&self, earlier: &Project, label: String) -> Result<Project> {
+        let mut model = self.model.clone();
+        model
+            .group_since(&earlier.model, &label)
+            .map_err(Error::from_reason)?;
+        Ok(Project {
+            model,
+            original: self.original.clone(),
+            signatures: self.signatures.clone(),
+        })
+    }
+
     /// The IDs of the steps this model has and `earlier` does not, in order.
     #[napi]
     pub fn steps_since(&self, earlier: &Project) -> Vec<String> {
