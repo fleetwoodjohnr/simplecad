@@ -205,6 +205,8 @@ test('Matching Part on a flat face saves a threaded Hole', async () => {
 test('Quit during a save, then Save in the unsaved-changes box, writes the file and closes', async () => {
   const { app, page } = await launch()
   await addBox(page, '60')
+  // Save is off, and its shortcut ignored, until the move is done.
+  await expect(page.getByRole('list', { name: 'Model history' }).locator('li')).toHaveText(['Box', 'Box2', 'Move'])
   const target = path.join(scratchDir('simplecad-saves-'), 'Quit.scad3')
   // The first save's dialog stays open until released, so that save is certainly still running when Quit arrives.
   await app.evaluate(({ dialog }, filePath) => {

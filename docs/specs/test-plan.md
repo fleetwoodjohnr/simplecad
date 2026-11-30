@@ -243,3 +243,8 @@ First `release.yml` dry run on `v0.7` (run 46331504166, commit `b069170`, nothin
 
 Fix for linux-window: a packaged run loads the packaged addon. Local, on `8b679b7` plus this fix: typecheck, 62 unit
 tests, `npm run dist`, and 133/133 packaged window tests under Xvfb with `app/native` moved away.
+
+Second dry run (46341595692, commit `0acf1da`): the CRLF and addon fixes held. Engine checks and unit tests passed
+on all four builds. The only failing window test, on Linux, Windows (once; passed on retry) and both Macs, was the
+new quit-during-save test: it pressed Save before its setup move had finished (a busy app ignores it), and it used
+`Control+S` on macOS. The Windows installer drill did not run. Fixed in the test; 10/10 repeats locally.
