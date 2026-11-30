@@ -82,6 +82,22 @@ test('cuts the matching thread into the bore of an existing tube, as one undoabl
   await expect(status).not.toHaveText(before!)
   await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(before!)
+
+  // History edits the thread's fit in place, as one step.
+  await toolbar.getByRole('button', { name: 'Redo', exact: true }).click()
+  await expect(status).not.toHaveText(before!)
+  const cut = (await status.textContent())!
+  await page.getByRole('button', { name: 'Edit Matching Thread' }).click()
+  const edit = page.getByRole('form', { name: 'Matching Thread' })
+  await expect(edit.getByLabel('Clearance')).toHaveValue('normal')
+  await edit.getByLabel('Clearance').selectOption('very_loose')
+  await edit.getByRole('button', { name: 'Apply' }).click()
+  await expect(edit).toBeHidden()
+  await expect(status).not.toHaveText(cut)
+  await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread', 'Tube', 'Matching Thread'])
+  await expect(errors(page)).toHaveCount(0)
+  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(status).toHaveText(cut)
 })
 
 /** Moves the pointer about `around` until face `label` (its name in the face list) is what a click would take there. */

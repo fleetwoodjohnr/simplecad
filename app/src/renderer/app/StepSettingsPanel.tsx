@@ -12,13 +12,15 @@ const labels: Record<string, string> = {
   rails: 'Rails', rail_width: 'Rail width', rail_height: 'Rail height', rail_angle: 'Dovetail angle (°)', rail_length: 'Rail length (0 = full)'
 }
 /** Names that differ by step: a draft's angle is its taper, not a turn. */
-const labelsFor: Record<string, Record<string, string>> = { draft: { angle: 'Draft angle (°)' } }
-/** Choices that differ by step: a threaded pair's clearance is a thread fit, not a part fit. */
-const choicesFor: Record<string, Record<string, string[]>> = {
-  threaded_connection: { clearance: ['tight', 'normal', 'loose', 'very_loose'], form: ['printed', 'iso'] }
+const labelsFor: Record<string, Record<string, string>> = {
+  draft: { angle: 'Draft angle (°)' },
+  matching_thread: { length: 'Threaded length', left_hand: 'Left-hand thread', resize: 'Resize to fit' }
 }
+/** Choices that differ by step: a threaded pair's clearance is a thread fit, not a part fit. */
+const threadChoices = { clearance: ['tight', 'normal', 'loose', 'very_loose'], form: ['printed', 'iso'] }
+const choicesFor: Record<string, Record<string, string[]>> = { threaded_connection: threadChoices, matching_thread: threadChoices }
 /** Settings that are a checkbox. */
-const toggles = ['flip', 'stop']
+const toggles = ['flip', 'stop', 'left_hand', 'resize']
 /** Settings that are a choice rather than an expression. */
 const choices: Record<string, string[]> = { horizontal: ['left', 'center', 'right'], vertical: ['bottom', 'center', 'top'],
   clearance: ['snug', 'sliding', 'loose', 'press'], size: ['small', 'medium', 'large'], retention: ['easy', 'standard', 'firm'],

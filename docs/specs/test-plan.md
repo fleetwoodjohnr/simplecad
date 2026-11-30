@@ -466,3 +466,10 @@ Most window tests were written on the old starting box. They ask for it with `SI
 the same project as before, so what they check is unchanged; users never get it. Local gate: 113 engine tests,
 typecheck, 63 unit tests, 141/141 packaged window tests with `--fail-on-flaky-tests`, `oracle.mjs check`, originals
 unchanged; the every-command test was added after that run and passed on the same build.
+
+### Phase 2, editing a Matching Thread from History, 2026-11-30
+
+**Edit Matching Thread** did nothing but disable its own button: the engine offers the step's fit settings, but the
+window had no panel for it. Every other editable step type opens one (checked against the engine's two lists of
+editable fields). It now opens the settings panel, with the thread's own clearance choices and checkboxes. The tube
+case in `matching-part.spec.ts` edits the clearance, undoes it, and failed before the fix.

@@ -1552,7 +1552,7 @@ export function App() {
       setEditingShape(step.id)
       setShapePanel(true)
     } else {
-      if (step.kind === 'move' || step.kind === 'push_pull' || step.kind === 'align' || step.kind === 'hinge' || step.kind === 'clip_joint' || step.kind === 'threaded_connection' || step.kind === 'draft') {
+      if (step.kind === 'move' || step.kind === 'push_pull' || step.kind === 'align' || step.kind === 'hinge' || step.kind === 'clip_joint' || step.kind === 'threaded_connection' || step.kind === 'draft' || step.kind === 'matching_thread') {
         setEditingMove(step.id)
         return
       }
