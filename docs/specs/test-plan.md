@@ -205,6 +205,16 @@ The two checkouts and the archive became one checkout on `v0.7`. In it, after a 
 `cargo fmt` and `clippy` clean, 110 engine tests and 62/62 unit tests pass, the packaged app passes 130/130 window
 tests, and `oracle.mjs check` passes 15/15 with the originals unchanged.
 
+### Phase 3, recovery replay, 2026-11-29
+
+After an engine restart, replayed fillets, chamfers, hinges, joins, threaded connections, constructions, face
+patterns and section replacements looked their faces and edges up in the wrong model, with every part shown. Two new
+tests in `history.spec.ts` failed first: one refused to replay, and one filleted a different edge without an error.
+Each recovery step now records which bodies were hidden, and replay numbers faces and edges over the bodies being
+rebuilt. Fixes 0.6.0. `history.spec.ts` 13/13, unit tests 62/62, typecheck clean.
+
+Recovery still replays every edit of the session.
+
 ## Open findings
 
 - **Quitting while a save is still being written** (under Xvfb, in 0.6.0 and `v0.7`): the window closes but the

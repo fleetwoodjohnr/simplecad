@@ -116,6 +116,8 @@ export class EngineDocument {
   private notes: string[] = []
   // View overrides follow the saved body's ID, or the session-local name for new shapes.
   private visibility = new Map<string, boolean>()
+  /** While `restore` replays a step: the bodies that were hidden when it was made, by index. */
+  private replayHidden?: Set<number>
   private savedBodyIds = new Set<string>()
   private previewResult?: { step: Step; state: State }
   // A shape never changes, so its mesh is made once: undo, redo, previews and showing a body re-mesh only what changed.
@@ -187,7 +189,12 @@ export class EngineDocument {
     const sources = new Map(imported.map(({ importId, data }) => [importId, data]))
     const window = historyWindow()
     for (const step of checkpoint.edits) {
-      states.push(this.execute(states[states.length - 1]!, step, sources))
+      this.replayHidden = new Set(step.hidden)
+      try {
+        states.push(this.execute(states[states.length - 1]!, step, sources))
+      } finally {
+        this.replayHidden = undefined
+      }
       const old = states.length - 2 - window
       if (old > 0) {
         depths[old] = undoDepth(states[old]!)
@@ -397,7 +404,8 @@ export class EngineDocument {
     const state = 'importId' in step ? this.execute(current, step, sources) : this.prepare(step)
     this.markStale([...(fork ? [] : this.states.slice(0, this.cursor)), current])
     this.imports = sources
-    this.edits = [...retained, step]
+    const hidden = current.bodies.flatMap((body, i) => this.isVisible(body) ? [] : [i])
+    this.edits = [...retained, hidden.length ? { ...step, hidden } : step]
     // The saved point is gone from the history once a new step replaces what followed it.
     if (this.saved !== null && this.saved > this.cursor) this.saved = null
     if (fork) {
@@ -572,7 +580,8 @@ export class EngineDocument {
 
   /** The bodies that are drawn and can be edited: shown, with geometry. */
   private shown(bodies: Body[]) {
-    return bodies.flatMap((b, i) => this.isVisible(b) && b.shape ? [{ body: i, shape: b.shape }] : [])
+    const visible = (b: Body, i: number) => this.replayHidden ? !this.replayHidden.has(i) : this.isVisible(b)
+    return bodies.flatMap((b, i) => visible(b, i) && b.shape ? [{ body: i, shape: b.shape }] : [])
   }
 
   private visibilityKey(body: Body): string {
@@ -627,9 +636,9 @@ export class EngineDocument {
   }
 
   /** A display edge, as its body and that body's own edge index (the order the engine fingerprints them). */
-  private pickEdge(edge: number): { body: number; edge: number } {
+  private pickEdge(edge: number, bodies = this.current.bodies): { body: number; edge: number } {
     let local = edge
-    for (const { body, shape } of this.shown(this.current.bodies)) {
+    for (const { body, shape } of this.shown(bodies)) {
       const count = this.display(shape).edgeStart.length - 1
       if (local < count) return { body, edge: local }
       local -= count
@@ -637,9 +646,9 @@ export class EngineDocument {
     throw new Error('Select an edge of the model.')
   }
 
-  private pick(face: number): FacePick {
+  private pick(face: number, bodies = this.current.bodies): FacePick {
     let local = face
-    for (const { body, shape } of this.shown(this.current.bodies)) {
+    for (const { body, shape } of this.shown(bodies)) {
       const count = this.display(shape).faces.length
       if (local < count) return { body, face: local }
       local -= count
@@ -707,7 +716,7 @@ export class EngineDocument {
     }
     if ('sectionTarget' in step) {
       const [target, replacement] = [step.sectionTarget, step.sectionReplacement].map((face) => {
-        const pick = this.pick(face)
+        const pick = this.pick(face, bodies)
         return { body: bodies[pick.body].name, index: pick.face }
       })
       if (target.body === replacement.body) throw new Error('Pick the replacement on a different body from the target.')
@@ -720,13 +729,13 @@ export class EngineDocument {
       })
       if ('mode' in step.inputs) return this.rebuiltState(project.addArrangement(names, JSON.stringify(step.inputs), this.shapes(bodies)))
       // A face pattern's picks, as each body's own face and edge numbers.
-      const face = (shown: number) => { const pick = this.pick(shown); return { body: bodies[pick.body].name, index: pick.face } }
+      const face = (shown: number) => { const pick = this.pick(shown, bodies); return { body: bodies[pick.body].name, index: pick.face } }
       const inputs: Record<string, unknown> = { ...step.inputs }
       if (step.target === 'plate') inputs.target = 'plate'
       else if (step.target !== undefined) inputs.target_face = face(step.target)
       if (step.contacts) inputs.contact_faces = step.contacts.map(face)
       if (step.edges) {
-        inputs.boundary_edges = step.edges.map((shown) => { const pick = this.pickEdge(shown); return { body: bodies[pick.body].name, index: pick.edge } })
+        inputs.boundary_edges = step.edges.map((shown) => { const pick = this.pickEdge(shown, bodies); return { body: bodies[pick.body].name, index: pick.edge } })
       }
       if ((step as ArrangeEdit & { preview?: boolean }).preview) inputs.preview = true
       const request = JSON.stringify(inputs)
@@ -735,8 +744,8 @@ export class EngineDocument {
     }
     if ('construction' in step) {
       const named = (pick: { body: number }, index: number) => ({ body: bodies[pick.body].name, index })
-      const faces = step.faces.map((face) => { const pick = this.pick(face); return named(pick, pick.face) })
-      const edges = step.edges.map((edge) => { const pick = this.pickEdge(edge); return named(pick, pick.edge) })
+      const faces = step.faces.map((face) => { const pick = this.pick(face, bodies); return named(pick, pick.face) })
+      const edges = step.edges.map((edge) => { const pick = this.pickEdge(edge, bodies); return named(pick, pick.edge) })
       return this.rebuiltState(project.addConstruction(step.construction, faces, edges, JSON.stringify(step.inputs), this.shapes(bodies)))
     }
     if ('group' in step) {
@@ -784,7 +793,7 @@ export class EngineDocument {
       return { bodies: next, project }
     }
     if ('threadedConnection' in step) {
-      const picks = step.threadedConnection.faces.map((face) => this.pick(face))
+      const picks = step.threadedConnection.faces.map((face) => this.pick(face, bodies))
       if (picks[0].body === picks[1].body) throw new Error('Select the shaft on one part and its mating hole on the other.')
       const holes = picks.map((pick) => bodies[pick.body].shape?.isHole(pick.face))
       if (holes.some((hole) => hole === null || hole === undefined)) throw new Error('A threaded connection needs a round face on each part.')
@@ -804,20 +813,20 @@ export class EngineDocument {
         JSON.stringify(step.threadedConnection.inputs), this.shapes(next)))
     }
     if ('clipJoint' in step) {
-      const [a, b] = step.clipJoint.faces.map((face) => this.pick(face))
+      const [a, b] = step.clipJoint.faces.map((face) => this.pick(face, bodies))
       if (a.body === b.body) throw new Error('Joining needs faces on two different parts.')
       return this.rebuiltState(project.addClipJoint(bodies[a.body].name, a.face, bodies[b.body].name, b.face,
         JSON.stringify(step.clipJoint.inputs), this.shapes(bodies)))
     }
     if ('hinge' in step) {
-      const pick = this.pickEdge(step.hinge.edge)
+      const pick = this.pickEdge(step.hinge.edge, bodies)
       const swinging = bodies[step.hinge.swinging]
       if (!swinging?.shape || step.hinge.swinging === pick.body) throw new Error('Choose a different part to swing.')
       return this.rebuiltState(project.addHinge(bodies[pick.body].name, pick.edge, swinging.name, JSON.stringify(step.hinge.inputs),
         this.shapes(bodies)))
     }
     if ('edgeFinish' in step) {
-      const picks = step.edges.map((edge) => this.pickEdge(edge))
+      const picks = step.edges.map((edge) => this.pickEdge(edge, bodies))
       const body = picks[0].body
       if (picks.some((pick) => pick.body !== body)) throw new Error('Select edges of one body.')
       return this.rebuiltState(project.addEdgeFinish(step.edgeFinish, bodies[body].name, picks.map((pick) => pick.edge),

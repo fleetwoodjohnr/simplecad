@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { EngineDocument } from '../../src/engine/document'
-import type { ModelResult } from '../../src/shared/engine-protocol'
+import { checkRendererRequest, type ModelResult } from '../../src/shared/engine-protocol'
 
 const addon = createRequire(__filename)(path.resolve(__dirname, '../../native/scad_engine.node'))
 const opened = ({ bodies, notes, project }: any) => ({
@@ -139,6 +139,28 @@ test('undo runs on into the history saved in the file, and an edit made there ta
     else process.env.SIMPLECAD_HISTORY_WINDOW = before
   }
 })
+
+// Some steps hold faces and edges by their numbers on screen, which depend on the bodies there and shown then.
+for (const hidden of [false, true]) {
+  test(`a restarted engine finds the same edges again${hidden ? ', picked while another part was hidden' : ' on a part made this session'}`, () => {
+    const doc = session()
+    let model = doc.apply({ shapeKind: 'cylinder', values: { radius: '8', height: '12' } } as any, doc.model().revision)
+    model = doc.apply({ body: 1, transform: { kind: 'move', values: ['40', '0', '0'] } } as any, model.revision)
+    if (hidden) model = doc.setVisible(0, false, model.revision)
+    // The first edge of the cylinder that takes a fillet; with the box hidden the numbering starts at the cylinder.
+    const first = hidden ? 0 : 12
+    let filleted: ModelResult | undefined
+    for (let edge = first; !filleted && edge < first + 3; edge++) {
+      try { filleted = doc.apply({ edgeFinish: 'fillet', edges: [edge], value: '1' } as any, model.revision) } catch { /* the seam */ }
+    }
+    expect(filleted, 'a cylinder edge was filleted').toBeDefined()
+    // Showing the box again afterwards must not change what the earlier step meant.
+    if (hidden) filleted = doc.setVisible(0, true, filleted!.revision)
+    // The window's checkpoint passes the engine's check of what the window may send.
+    expect(() => checkRendererRequest({ id: 1, op: 'restore', checkpoint: filleted!.checkpoint })).not.toThrow()
+    expect(shown(session().restore(filleted!.checkpoint))).toBe(shown(filleted!))
+  })
+}
 
 // Edits after undos leave the engine's older states able to redo down branches that no longer exist, so this walks
 // at random, from a new project and from a file saved part way back, and checks every point against a plain list.

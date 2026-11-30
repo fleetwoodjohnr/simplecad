@@ -303,7 +303,9 @@ export const isMeshFormat = (format: unknown): format is MeshFormat =>
 export const isExportFormat = (format: unknown): format is ExportFormat =>
   format === 'step' || isMeshFormat(format)
 export type StackStep = { moving: FacePick; target: FacePick; settings: StackSettings }
-export type Step = (FacePick & (PullEdit | FaceEdit)) | StackStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStep | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | DeleteEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit
+/** `hidden`: the bodies hidden when the step was made, by index. Faces and edges picked by their number on screen
+ * are numbered over the bodies shown then. */
+export type Step = { hidden?: number[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStep | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | DeleteEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
 
 export interface Checkpoint {
   source: Source
@@ -744,7 +746,8 @@ export function isCheckpoint(value: unknown): value is Checkpoint {
   const model = value as Partial<Checkpoint>
   const offset = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && Math.abs(n) <= 0x7fffffff
   return isSource(model.source) && Array.isArray(model.edits) &&
-    model.edits.every(isStep) && offset(model.historyOffset) && offset(model.cursor) &&
+    model.edits.every((step) => isStep(step) && (step.hidden === undefined ||
+      (Array.isArray(step.hidden) && step.hidden.length <= MAX_BODIES && step.hidden.every(isIndex)))) && offset(model.historyOffset) && offset(model.cursor) &&
     (model.source.kind === 'file' || (model.historyOffset === 0 && isIndex(model.cursor) && model.cursor <= model.edits.length)) &&
     (!model.edits.length || model.cursor! <= model.edits.length) &&
     Array.isArray(model.shown) && model.shown.length <= MAX_BODIES &&

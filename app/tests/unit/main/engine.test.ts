@@ -193,7 +193,7 @@ describe('EngineDocument', () => {
     // Face 3 of the shown model is B's second face.
     model = doc.apply({ face: 3, distance: 2 }, model.revision)
     expect(model.shape.volume).toBe(17)
-    expect(model.checkpoint.edits).toEqual([{ body: 2, face: 1, distance: 2 }])
+    expect(model.checkpoint.edits).toEqual([{ body: 2, face: 1, distance: 2, hidden: [1] }])
     model = doc.step(-1, model.revision)
     expect(model.shape.volume).toBe(15)
     model = doc.step(1, model.revision)
