@@ -75,7 +75,6 @@ export interface ReferenceRepair {
 export interface SavedStepEdit { editStepId: string; changes: Record<string, string> }
 /** Keep a step that lost an input as it last built: a placement as a Move to where it was, anything else as its shape. */
 export interface KeepEdit { keepStepId: string }
-export type SavedStep = SavedStepEdit & { replay?: { index: number; name: string; kind: string } }
 export type Vec3 = [number, number, number]
 type Expressions = [string, string, string]
 export type Transform = { kind: 'move'; values: Expressions } |
@@ -305,7 +304,7 @@ export const isExportFormat = (format: unknown): format is ExportFormat =>
 export type StackStep = { moving: FacePick; target: FacePick; settings: StackSettings }
 /** `hidden`: the bodies hidden when the step was made, by index. Faces and edges picked by their number on screen
  * are numbered over the bodies shown then. */
-export type Step = { hidden?: number[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStep | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | DeleteEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
+export type Step = { hidden?: number[]; made?: string[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | DeleteEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
 
 export interface Checkpoint {
   /** The opened document's own ID: a kept base is only used for the session that wrote it. */
@@ -458,13 +457,12 @@ function isKeep(value: unknown): value is KeepEdit {
   return !!value && typeof value === 'object' && isName((value as Partial<KeepEdit>).keepStepId)
 }
 
-function isSavedStep(value: unknown): value is SavedStep {
+function isSavedStep(value: unknown): value is SavedStepEdit {
   if (!value || typeof value !== 'object') return false
-  const { editStepId, changes, replay } = value as Partial<SavedStep>
+  const { editStepId, changes } = value as Partial<SavedStepEdit>
   if (!isName(editStepId) || !changes || typeof changes !== 'object' || Array.isArray(changes)) return false
   const entries = Object.entries(changes)
-  return entries.length <= 14 && entries.every(([key, value]) => /^[a-z_]{1,32}$/.test(key) && typeof value === 'string' && value.length <= 256) &&
-    (replay === undefined || (!!replay && typeof replay === 'object' && isIndex(replay.index) && isName(replay.name) && isName(replay.kind)))
+  return entries.length <= 14 && entries.every(([key, value]) => /^[a-z_]{1,32}$/.test(key) && typeof value === 'string' && value.length <= 256)
 }
 
 function isTransformEdit(value: unknown): value is TransformEdit {
@@ -750,7 +748,8 @@ export function isCheckpoint(value: unknown): value is Checkpoint {
   const offset = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && Math.abs(n) <= 0x7fffffff
   return isSource(model.source) && Array.isArray(model.edits) &&
     model.edits.every((step) => isStep(step) && (step.hidden === undefined ||
-      (Array.isArray(step.hidden) && step.hidden.length <= MAX_BODIES && step.hidden.every(isIndex)))) && offset(model.historyOffset) && offset(model.cursor) &&
+      (Array.isArray(step.hidden) && step.hidden.length <= MAX_BODIES && step.hidden.every(isIndex))) &&
+      (step.made === undefined || (Array.isArray(step.made) && step.made.length <= 4096 && step.made.every(isName)))) && offset(model.historyOffset) && offset(model.cursor) &&
     (model.source.kind === 'file' || (model.historyOffset === 0 && isIndex(model.cursor) && model.cursor <= model.edits.length)) &&
     (!model.edits.length || model.cursor! <= model.edits.length) &&
     Array.isArray(model.shown) && model.shown.length <= MAX_BODIES &&
@@ -803,7 +802,7 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         ((m.op === 'previewSketchSolid' || m.op === 'applySketchSolid') && isSketchSolid(m)) ||
         (m.op === 'repairInput' && isReferenceRepair(m)) ||
         (m.op === 'keepLastGood' && isKeep(m)) ||
-        ((m.op === 'previewSavedStep' || m.op === 'editSavedStep') && isSavedStep(m) && m.replay === undefined) ||
+        ((m.op === 'previewSavedStep' || m.op === 'editSavedStep') && isSavedStep(m)) ||
         (m.op === 'importModel' && isName(m.importName) && isImportFormat(m.importFormat) && isImportSource(m))
       ))) return m as RendererRequest
   throw new Error('Invalid geometry command or arguments.')

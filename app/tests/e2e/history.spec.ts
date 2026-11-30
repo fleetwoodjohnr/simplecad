@@ -307,3 +307,50 @@ test('a base that no longer matches the session is dropped, and is not used if i
   for (const radius of [5, 8]) twin = other.apply({ shapeKind: 'cylinder', values: { radius: String(radius), height: '4' } } as any, twin.revision)
   check(takeBase(other)!, 'another document')
 })
+
+// A restart replays the session, and the engine gives replayed steps new IDs: a later step that names one must follow.
+test('a restarted engine keeps a step made this session as it last built', () => {
+  const doc = session()
+  let model = doc.apply({ shapeKind: 'cylinder', values: { radius: '8', height: '12' } } as any, doc.model().revision)
+  let filleted: ModelResult | undefined
+  for (let edge = 12; !filleted && edge < 15; edge++) {
+    try { filleted = doc.apply({ edgeFinish: 'fillet', edges: [edge], value: '1' } as any, model.revision) } catch { /* the seam */ }
+  }
+  expect(filleted, 'a cylinder edge was filleted').toBeDefined()
+  const early = takeBase(doc)!
+  // A cylinder thinner than the fillet is round: the fillet can no longer be built.
+  const cylinder = filleted!.steps.find((step) => step.kind === 'cylinder')!
+  model = doc.apply({ editStepId: cylinder.id, changes: { radius: '0.5' } } as any, filleted!.revision)
+  const failed = model.steps.find((step) => step.state !== 'ok')
+  expect(failed, JSON.stringify(model.steps)).toBeDefined()
+  model = doc.apply({ keepStepId: failed!.id } as any, model.revision)
+  expect(model.steps.filter((step) => step.state !== 'ok'), JSON.stringify(model.steps)).toEqual([])
+
+  expect(() => checkRendererRequest({ id: 1, op: 'restore', checkpoint: model.checkpoint })).not.toThrow()
+  const restarted = session()
+  let replayed = restarted.restore(model.checkpoint)
+  expect(shown(replayed)).toBe(shown(model))
+  expect(replayed.steps.map((step) => [step.name, step.state])).toEqual(model.steps.map((step) => [step.name, step.state]))
+  // And once more: the restarted session's own checkpoint names the IDs it has now.
+  const again = session().restore(replayed.checkpoint)
+  expect(shown(again)).toBe(shown(model))
+  // From a base that still holds the first IDs, and from one the restarted session keeps with its new ones.
+  for (const [checkpoint, base] of [[model.checkpoint, early], [replayed.checkpoint, takeBase(restarted)!]] as const) {
+    const resumed = session()
+    expect(shown(resumed.restore(checkpoint, undefined, [], base))).toBe(shown(model))
+    expect(startedFrom(resumed)).toBe(base.meta.edits)
+  }
+  while (replayed.canUndo) replayed = restarted.step(-1, replayed.revision)
+})
+
+test('a restarted engine extrudes the sketch drawn this session again', () => {
+  const doc = session()
+  const recipe = { name: 'Round', plane: { origin: [0, 0, 20], x_axis: [1, 0, 0], normal: [0, 0, 1] },
+    points: [{ id: 'c', x: 0, y: 0 }], entities: [{ id: 'e', kind: 'circle', center: 'c', radius: 5 }], constraints: [] }
+  let model = doc.apply({ sketchDraft: { id: '0123456789abcdef0123456789abcdef', creating: true, recipe: JSON.stringify(recipe) } } as any, doc.model().revision)
+  const sketch = model.steps.find((step) => step.kind === 'sketch')!
+  model = doc.apply({ sketchSolid: { kind: 'extrude', profiles: [sketch.id], inputs: JSON.stringify({ distance: '6' }) } } as any, model.revision)
+  const restarted = session().restore(model.checkpoint)
+  expect(shown(restarted)).toBe(shown(model))
+  expect(shown(session().restore(restarted.checkpoint))).toBe(shown(model))
+})

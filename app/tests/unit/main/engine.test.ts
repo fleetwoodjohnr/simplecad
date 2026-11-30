@@ -107,6 +107,7 @@ class FakeProject implements Project {
   repairInput(): never { throw new Error('No missing inputs in this fixture.') }
   keepLastGood(): never { throw new Error('No missing inputs in this fixture.') }
   bodySteps() { return [] }
+  stepsSince(): string[] { return [] }
   editStepSettings(): never { throw new Error('No face features in this fixture.') }
   save(undone: number) {
     const kept = this.made.length - undone

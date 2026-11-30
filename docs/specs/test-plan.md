@@ -362,3 +362,16 @@ fingerprint equals one worked out with nothing remembered and every saved patch 
 documents. It also changes steps and a parameter without changing step IDs; removing any of the three comparisons
 makes it fail. Local gate: `cargo fmt` and `clippy`, 112 engine tests, typecheck, 63 unit tests, 135/135 packaged
 window tests with `--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.
+
+### Phase 3, replayed step IDs, 2026-11-30
+
+A replayed step gets a new ID from the engine, and a later edit that named the old one failed. Reproduced with Keep:
+a fillet made in the session, its cylinder then edited so the fillet could not be built, and the fillet kept; after an
+engine restart recovery stopped with "This history step is no longer available." Only setting edits had a workaround.
+Each edit now records the IDs of the steps it made, and replay renames them in every later edit, text included; the
+workaround is gone. Drawing a sketch and extruding it already worked, since the window chooses a sketch's ID.
+
+`history.spec.ts` replays the Keep case twice over, and from a base taken before and after the restart; the Keep test
+failed on the old code. Repair uses the same renaming but has no case of its own: no way was found for a step made in
+one session to need it. Local gate: 112 engine tests, typecheck, 63 unit tests, 137/137 packaged window tests with
+`--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.

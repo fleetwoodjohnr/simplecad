@@ -3,7 +3,7 @@ import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_PROJECT_BYTES, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type SavedStep, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
 
 /** How many session states either side of the shown one are kept whole, so Undo and Redo near it are immediate.
  * Each holds its own copy of the model (about 9 MB on a 560-step project), so keeping every one ran large sessions
@@ -20,6 +20,11 @@ const LAYS = [[0, 0, 0], [90, 0, 0], [180, 0, 0], [270, 0, 0], [0, 90, 0], [0, 2
 const SEVERITY = { ok: 0, note: 1, warning: 2 }
 
 export { combine, type PartDisplay } from '../shared/display'
+
+/** `step` naming the replayed session's steps wherever it named the recorded one's, inside text too. Step IDs are
+ * `f` and 32 hex digits. */
+const renamed = (step: Step, ids: Map<string, string>): Step =>
+  JSON.parse(JSON.stringify(step).replace(/f[0-9a-f]{32}/g, (id) => ids.get(id) ?? id)) as Step
 
 const baseKey = (session: string, source: Source, historyOffset: number, edits: Step[]) =>
   createHash('sha256').update(JSON.stringify([session, source, historyOffset, edits])).digest('hex')
@@ -76,6 +81,8 @@ export interface Project {
   /** The file, with the newest `undone` steps taken back and kept to redo. */
   save(undone: number): Uint8Array
   steps(): Omit<StepInfo, 'undone'>[]
+  /** The IDs of the steps this has and `earlier` does not, in order. */
+  stepsSince(earlier: Project): string[]
   historyDepth(): { undo: number; redo: number }
   moveHistory(offset: number, shown: { id?: string; name: string; shape: Shape }[]): State
   /** Decodes the saved results a rebuild reuses; changes nothing. */
@@ -226,10 +233,19 @@ export class EngineDocument {
     }
     const sources = new Map(imported.map(({ importId, data }) => [importId, data]))
     const window = historyWindow()
-    for (const step of checkpoint.edits.slice(start)) {
+    // Replayed steps get new IDs from the engine, and later edits follow them: old ID to new.
+    const renames = new Map<string, string>()
+    const replayed: Step[] = []
+    for (const recorded of checkpoint.edits.slice(start)) {
+      const step = renames.size ? renamed(recorded, renames) : recorded
       this.replayHidden = new Set(step.hidden)
       try {
-        states.push(this.execute(states[states.length - 1]!, step, sources))
+        const before = states[states.length - 1]!
+        const state = this.execute(before, step, sources)
+        states.push(state)
+        const made = state.project.stepsSince(before.project)
+        recorded.made?.forEach((id, i) => { if (made[i] && made[i] !== id) renames.set(id, made[i]!) })
+        replayed.push(made.length ? { ...step, made } : step)
       } finally {
         this.replayHidden = undefined
       }
@@ -252,7 +268,7 @@ export class EngineDocument {
     this.states = states
     this.depths = depths
     this.inherited = inherited
-    this.edits = checkpoint.edits
+    this.edits = [...checkpoint.edits.slice(0, start), ...replayed]
     this.cursor = cursor
     this.historyOffset = historyOffset
     this.saved = saved
@@ -495,7 +511,8 @@ export class EngineDocument {
     // Its edits are about to be replaced: a restart must not start from it, even should the same edits be made again.
     if (retained.length < this.based) this.forgetBase()
     const hidden = current.bodies.flatMap((body, i) => this.isVisible(body) ? [] : [i])
-    this.edits = [...retained, hidden.length ? { ...step, hidden } : step]
+    const made = state.project.stepsSince(current.project)
+    this.edits = [...retained, { ...step, ...(hidden.length ? { hidden } : {}), ...(made.length ? { made } : {}) }]
     // The saved point is gone from the history once a new step replaces what followed it.
     if (this.saved !== null && this.saved > this.cursor) this.saved = null
     if (fork) {
@@ -747,15 +764,10 @@ export class EngineDocument {
     throw new Error('Select a face of the model.')
   }
 
-  private resolveStepSettings({ editStepId, changes }: SavedStepEdit): SavedStep {
-    const steps = this.current.project.steps()
-    const index = steps.findIndex((step) => step.id === editStepId && (step.faceSettings || step.shapeSettings))
-    const step = steps[index]
-    if (!step) throw new Error('This history step has no editable settings.')
-    const fromFile = this.inherited || this.states[0]!.project.steps().some((step) => step.id === editStepId)
-    // Replayed creations receive new native IDs. Use the recorded position only
-    // for steps made in this session, checking their name and type as well.
-    return { editStepId, changes, replay: fromFile ? undefined : { index, name: step.name, kind: step.kind } }
+  private resolveStepSettings({ editStepId, changes }: SavedStepEdit): SavedStepEdit {
+    const editable = this.current.project.steps().some((step) => step.id === editStepId && (step.faceSettings || step.shapeSettings))
+    if (!editable) throw new Error('This history step has no editable settings.')
+    return { editStepId, changes }
   }
 
   /** The next point of the history: the body pushed or pulled, and the step recorded for saving. */
@@ -767,14 +779,7 @@ export class EngineDocument {
       if (step.sketchSolid.kind !== 'path_pattern' && bodies.length >= MAX_BODIES) throw new Error('This project has reached its body limit.')
       return this.rebuiltState(project.applySketchSolid(step.sketchSolid, this.shapes(bodies)))
     }
-    if ('editStepId' in step) {
-      const steps = project.steps()
-      const replacement = step.replay ? steps[step.replay.index] : undefined
-      const id = steps.find((feature) => feature.id === step.editStepId)?.id ??
-        (replacement && replacement.name === step.replay?.name && replacement.kind === step.replay?.kind ? replacement.id : undefined)
-      if (!id) throw new Error('This history step is no longer available.')
-      return this.rebuiltState(project.editStepSettings(id, step.changes, this.shapes(bodies)))
-    }
+    if ('editStepId' in step) return this.rebuiltState(project.editStepSettings(step.editStepId, step.changes, this.shapes(bodies)))
     if ('keepStepId' in step) return this.rebuiltState(project.keepLastGood(step.keepStepId, this.shapes(bodies)))
     if ('repairStepId' in step) {
       const replacement = bodies[step.replacementBody]

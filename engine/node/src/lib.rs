@@ -1130,6 +1130,23 @@ impl Project {
         })
     }
 
+    /// The IDs of the steps this model has and `earlier` does not, in order.
+    #[napi]
+    pub fn steps_since(&self, earlier: &Project) -> Vec<String> {
+        let ids = |project: &Project| -> Vec<String> {
+            project.model.payload["features"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|step| step["id"].as_str().map(String::from))
+                .collect()
+        };
+        let known: std::collections::HashSet<String> = ids(earlier).into_iter().collect();
+        let mut made = ids(self);
+        made.retain(|id| !known.contains(id));
+        made
+    }
+
     /// Every step of the model, in order, as the History panel lists them.
     #[napi]
     pub fn steps(&self) -> Vec<Step> {
