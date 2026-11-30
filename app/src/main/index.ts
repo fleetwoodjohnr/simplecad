@@ -39,6 +39,9 @@ const autosaveFile = sessionFile(recovery)
 let recovered: string[] = []
 let sessionCleanup: Promise<void> | undefined
 let quitState: 'running' | 'cleaning' | 'ready' = 'running'
+/** Quit was asked for. The unsaved-changes box cancels it while the page saves; on a Mac, closing the window
+ * afterwards would then leave SimpleCAD running. */
+let quitAsked = false
 const engine = new EngineHost(addon, () => mainWindow?.webContents ?? null, {
   SIMPLECAD_AUTOSAVE_FILE: autosaveFile,
   SIMPLECAD_AUTOSAVE_SECONDS: process.env.SIMPLECAD_AUTOSAVE_SECONDS ?? '90'
@@ -85,7 +88,10 @@ function createWindow() {
     })
     if (choice === 1) event.preventDefault()
     // Cancel keeps SimpleCAD open, so an update's Restart now is off too.
-    if (choice === 2) cancelRestart()
+    if (choice === 2) {
+      cancelRestart()
+      quitAsked = false
+    }
     // The page saves, and closes once the file is written; a cancelled or failed save keeps the window.
     if (choice === 0) mainWindow.webContents.send('app:save-and-close')
   })
@@ -129,7 +135,15 @@ function registerIpc() {
   })
   handle('project:accept', (_event, token: unknown) => acceptProjectFile(token))
   handle('model:import', () => mainWindow ? openModelFile(mainWindow) : undefined)
-  handle('project:save', (_event, data: unknown, saveAs: unknown) => mainWindow ? saveProjectFile(mainWindow, data, saveAs) : undefined)
+  handle('project:save', async (_event, data: unknown, saveAs: unknown) => {
+    let name: string | undefined
+    try {
+      return name = mainWindow ? await saveProjectFile(mainWindow, data, saveAs) : undefined
+    } finally {
+      // A save that was cancelled or failed keeps SimpleCAD open.
+      if (!name) quitAsked = false
+    }
+  })
   handle('export:save', (_event, data: unknown, format: unknown) => mainWindow ? saveExportFile(mainWindow, data, format) : undefined)
   handle('slicer:send', (_event, data: unknown) => sendToSlicer(data, projectName()))
   handle('calibration:read', () => readCalibration())
@@ -230,8 +244,9 @@ if (process.argv.includes('--version')) {
       timing('quit: autosaves removed', started)
     })
   }
+  app.on('before-quit', () => { quitAsked = true })
   app.on('window-all-closed', () => {
-    if (isMac) void cleanSession()
+    if (isMac && !quitAsked) void cleanSession()
     else app.quit()
   })
   app.on('will-quit', (event) => {
