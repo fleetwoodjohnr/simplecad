@@ -29,7 +29,7 @@ import { CommandSearch } from './CommandSearch'
 import { ShapePanel } from './ShapePanel'
 import { SketchEditor } from './SketchEditor'
 import { SketchSolidPanel } from './SketchSolidPanel'
-import { defaultHoleSettings, defaultThreadSettings, HolePanel, ThreadPanel } from './HolePanel'
+import { defaultHoleSettings, defaultThreadSettings } from './HolePanel'
 import { MeasurePanel } from './MeasurePanel'
 import { MatchingPartPanel } from './MatchingPartPanel'
 import { PreferencesDialog } from './PreferencesDialog'
@@ -41,9 +41,11 @@ import { useNudge } from './useNudge'
 import { useShortcuts } from './useShortcuts'
 import { useProjectFiles } from './useProjectFiles'
 import { TransformPanel } from './TransformPanel'
-import { defaultTextSettings, TextPanel } from './TextPanel'
-import { defaultOffsetPlane, defaultResize, defaultShell, defaultVent, OffsetPlanePanel, ResizePanel, ShellPanel, VentPanel } from './OffsetPlanePanel'
-import { defaultTextureSettings, TexturePanel } from './TexturePanel'
+import { defaultTextSettings } from './TextPanel'
+import { defaultOffsetPlane, defaultResize, defaultShell, defaultVent } from './OffsetPlanePanel'
+import { defaultTextureSettings } from './TexturePanel'
+import { FaceToolPanels } from './FaceToolPanels'
+import { RepairForm } from './RepairForm'
 import { commands, type CommandActions, type CommandId } from './commands'
 
 /** The tools that change the chosen part: refused while the step it waits on has lost an input. */
@@ -1412,75 +1414,14 @@ export function App() {
               onChange={keepPreview} onClose={closeMatching}
               onPreview={(edit) => livePreview(() => previewShape(revision, edit))}
               onApply={(edit) => mutate(() => createShape(revision, edit), true)} />}
-            {faceTool === 'text' && <TextPanel key={editingFace ?? 'new'} busy={busy} at={JSON.stringify([selected, holePosition])} preset={faceStep?.faceSettings}
-              planar={!!faceStep || (selected !== undefined && !!model?.shape.faces[selected]?.planar)}
-              onChange={keepPreview} onCancel={cancelFaceTool}
-              onPreview={(settings) => void showFacePreview({ faceOperation: 'text', settings })}
-              onApply={(settings) => commitFace({ faceOperation: 'text', settings })} />}
-            {faceTool === 'vent_cut' && <VentPanel key={editingFace ?? 'new'} busy={busy}
-              planar={!!faceStep || (selected !== undefined && !!model?.shape.faces[selected]?.planar)}
-              preset={faceStep?.faceSettings} onChange={keepPreview} onCancel={cancelFaceTool}
-              onApply={(settings) => commitFace({ faceOperation: 'vent_cut', settings })} />}
-            {faceTool === 'resize_round' && <ResizePanel key={editingFace ?? 'new'} busy={busy}
-              planar={!!faceStep || selected !== undefined}
-              preset={faceStep?.faceSettings} onChange={keepPreview} onCancel={cancelFaceTool}
-              onApply={(settings) => commitFace({ faceOperation: 'resize_round', settings })} />}
-            {faceTool === 'shell' && <ShellPanel key={editingFace ?? 'new'} busy={busy}
-              planar={!!faceStep || selected !== undefined}
-              preset={faceStep?.faceSettings} onChange={keepPreview} onCancel={cancelFaceTool}
-              onApply={(settings) => commitFace({ faceOperation: 'shell', settings })} />}
-            {faceTool === 'offset_plane' && <OffsetPlanePanel key={editingFace ?? 'new'} busy={busy}
-              planar={!!faceStep || (selected !== undefined && !!model?.shape.faces[selected]?.planar)}
-              preset={faceStep?.faceSettings} onChange={keepPreview} onCancel={cancelFaceTool}
-              onApply={(settings) => commitFace({ faceOperation: 'offset_plane', settings })} />}
-            {faceTool === 'face_texture' && <TexturePanel key={editingFace ?? 'new'} busy={busy} at={String(selected)} preset={faceStep?.faceSettings}
-              selected={!!faceStep || selected !== undefined}
-              onChange={keepPreview} onCancel={cancelFaceTool}
-              onPreview={(settings) => void showFacePreview({ faceOperation: 'face_texture', settings })}
-              onApply={(settings) => commitFace({ faceOperation: 'face_texture', settings })} />}
-            {model && faceTool === 'hole' && <HolePanel key={editingFace ?? 'new'} busy={busy} at={JSON.stringify([selected, holePosition])}
-              bodies={model.bodies} body={movingBody} preset={faceStep?.faceSettings} initial={holeInitial}
-              selected={!!faceStep || (selected !== undefined && !!model.shape.faces[selected]?.planar)}
-              onChange={keepPreview} onCancel={cancelFaceTool}
-              onPreview={(settings, untilBody) => showFacePreview({ faceOperation: 'hole', settings, untilBody, position: holePosition })}
-              onApply={(settings, untilBody) => commitFace({ faceOperation: 'hole', settings, untilBody, position: holePosition })} />}
-            {model && faceTool === 'thread' && <ThreadPanel key={editingFace ?? 'new'} busy={busy} at={String(selected)}
-              preset={faceStep?.faceSettings}
-              selected={!!faceStep || (selected !== undefined && !model.shape.faces[selected]?.planar)}
-              onChange={keepPreview} onCancel={cancelFaceTool}
-              onPreview={(settings) => showFacePreview({ faceOperation: 'thread', settings })}
-              onApply={(settings) => commitFace({ faceOperation: 'thread', settings })} />}
-            {model && repairStep && missingInput && <form aria-label={`Repair ${repairStep.name}`} className="grid gap-2 text-xs"
-              onSubmit={(event) => {
-                event.preventDefault()
-                const body = missingInput.face && selected !== undefined ? model.shape.faces[selected]?.body : repairBody
-                if (body === undefined || revision === undefined || moreMissing.some(({ objectId }) => moreRepair[objectId] === undefined)) return
-                const more = moreMissing.map(({ objectId }) => ({ missingInputId: objectId, replacementBody: moreRepair[objectId] }))
-                mutate(() => repairInput(revision, { repairStepId: repairStep.id, missingInputId: missingInput.objectId,
-                  replacementBody: body, replacementFace: missingInput.face ? selected : undefined, ...(more.length ? { more } : {}) }))
-              }}>
-              <div className="font-semibold">Repair {repairStep.name}</div>
-              {missingInput.face ? <p>Pick a target face to replace {missingInput.name}.</p> :
-                [missingInput, ...moreMissing].map((input, i) => {
-                  const value = i === 0 ? repairBody : moreRepair[input.objectId]
-                  return <label key={input.objectId} className="grid gap-1">
-                    {moreMissing.length ? `Replacement for ${input.name}` : 'Replacement tool'}
-                    <select value={value ?? ''} className={inputCls} disabled={busy} onChange={(event) => {
-                      const chosen = event.target.value === '' ? undefined : Number(event.target.value)
-                      if (i === 0) setRepairBody(chosen)
-                      else setMoreRepair(({ [input.objectId]: _, ...rest }) => chosen === undefined ? rest : { ...rest, [input.objectId]: chosen })
-                    }}>
-                      <option value="">Select a body</option>
-                      {model.bodies.map((body, b) => body.empty ? null : <option key={b} value={b}>{body.name}</option>)}
-                    </select>
-                  </label>
-                })}
-              <div className="flex gap-2">
-                <Btn size="sm" variant="primary" type="submit" disabled={busy || (missingInput.face ? selected === undefined
-                  : repairBody === undefined || moreMissing.some(({ objectId }) => moreRepair[objectId] === undefined))}>Apply repair</Btn>
-                <Btn size="sm" type="button" disabled={busy} onClick={() => { setRepairing(undefined); setError('') }}>Cancel</Btn>
-              </div>
-            </form>}
+            {faceTool && <FaceToolPanels tool={faceTool} editing={editingFace} busy={busy} model={model} selected={selected}
+              holePosition={holePosition} body={movingBody} preset={faceStep?.faceSettings} saved={!!faceStep} holeInitial={holeInitial}
+              onChange={keepPreview} onCancel={cancelFaceTool} onPreview={showFacePreview} onApply={commitFace} />}
+            {model && repairStep && missingInput && <RepairForm bodies={model.bodies} faces={model.shape.faces} step={repairStep.name}
+              missing={missingInput} more={moreMissing} busy={busy} selected={selected} body={repairBody} onBody={setRepairBody}
+              moreBodies={moreRepair} onMoreBodies={setMoreRepair}
+              onRepair={(replacement) => { if (revision !== undefined) mutate(() => repairInput(revision, { repairStepId: repairStep.id, ...replacement })) }}
+              onCancel={() => { setRepairing(undefined); setError('') }} />}
   </>
   const toolOpen = !!tool || !!missingInput || printCheck || fitPanel
 

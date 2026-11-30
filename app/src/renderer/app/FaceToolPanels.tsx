@@ -1,0 +1,67 @@
+import type { FaceOperation, HoleSettings, ModelResult, Vec3 } from '@/shared/engine-protocol'
+import { HolePanel, ThreadPanel } from './HolePanel'
+import { OffsetPlanePanel, ResizePanel, ShellPanel, VentPanel } from './OffsetPlanePanel'
+import { TextPanel } from './TextPanel'
+import { TexturePanel } from './TexturePanel'
+
+/** The panel of the open face tool, new or a saved step History is editing. */
+export function FaceToolPanels({ tool, editing, busy, model, selected, holePosition, body, preset, saved, holeInitial, onChange, onCancel,
+  onPreview, onApply }: {
+  tool: FaceOperation['faceOperation']
+  /** The saved step being edited, and its settings. */
+  editing?: string
+  preset?: Record<string, string>
+  saved: boolean
+  busy: boolean
+  model?: ModelResult
+  /** The clicked face, where it was clicked, and its body. */
+  selected?: number
+  holePosition?: Vec3
+  body?: number
+  holeInitial?: Partial<HoleSettings>
+  onChange: () => void
+  onCancel: () => void
+  onPreview: (operation: FaceOperation) => void
+  onApply: (operation: FaceOperation) => void
+}) {
+  return <>
+    {tool === 'text' && <TextPanel key={editing ?? 'new'} busy={busy} at={JSON.stringify([selected, holePosition])} preset={preset}
+      planar={saved || (selected !== undefined && !!model?.shape.faces[selected]?.planar)}
+      onChange={onChange} onCancel={onCancel}
+      onPreview={(settings) => onPreview({ faceOperation: 'text', settings })}
+      onApply={(settings) => onApply({ faceOperation: 'text', settings })} />}
+    {tool === 'vent_cut' && <VentPanel key={editing ?? 'new'} busy={busy}
+      planar={saved || (selected !== undefined && !!model?.shape.faces[selected]?.planar)}
+      preset={preset} onChange={onChange} onCancel={onCancel}
+      onApply={(settings) => onApply({ faceOperation: 'vent_cut', settings })} />}
+    {tool === 'resize_round' && <ResizePanel key={editing ?? 'new'} busy={busy}
+      planar={saved || selected !== undefined}
+      preset={preset} onChange={onChange} onCancel={onCancel}
+      onApply={(settings) => onApply({ faceOperation: 'resize_round', settings })} />}
+    {tool === 'shell' && <ShellPanel key={editing ?? 'new'} busy={busy}
+      planar={saved || selected !== undefined}
+      preset={preset} onChange={onChange} onCancel={onCancel}
+      onApply={(settings) => onApply({ faceOperation: 'shell', settings })} />}
+    {tool === 'offset_plane' && <OffsetPlanePanel key={editing ?? 'new'} busy={busy}
+      planar={saved || (selected !== undefined && !!model?.shape.faces[selected]?.planar)}
+      preset={preset} onChange={onChange} onCancel={onCancel}
+      onApply={(settings) => onApply({ faceOperation: 'offset_plane', settings })} />}
+    {tool === 'face_texture' && <TexturePanel key={editing ?? 'new'} busy={busy} at={String(selected)} preset={preset}
+      selected={saved || selected !== undefined}
+      onChange={onChange} onCancel={onCancel}
+      onPreview={(settings) => onPreview({ faceOperation: 'face_texture', settings })}
+      onApply={(settings) => onApply({ faceOperation: 'face_texture', settings })} />}
+    {model && tool === 'hole' && <HolePanel key={editing ?? 'new'} busy={busy} at={JSON.stringify([selected, holePosition])}
+      bodies={model.bodies} body={body} preset={preset} initial={holeInitial}
+      selected={saved || (selected !== undefined && !!model.shape.faces[selected]?.planar)}
+      onChange={onChange} onCancel={onCancel}
+      onPreview={(settings, untilBody) => onPreview({ faceOperation: 'hole', settings, untilBody, position: holePosition })}
+      onApply={(settings, untilBody) => onApply({ faceOperation: 'hole', settings, untilBody, position: holePosition })} />}
+    {model && tool === 'thread' && <ThreadPanel key={editing ?? 'new'} busy={busy} at={String(selected)}
+      preset={preset}
+      selected={saved || (selected !== undefined && !model.shape.faces[selected]?.planar)}
+      onChange={onChange} onCancel={onCancel}
+      onPreview={(settings) => onPreview({ faceOperation: 'thread', settings })}
+      onApply={(settings) => onApply({ faceOperation: 'thread', settings })} />}
+  </>
+}

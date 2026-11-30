@@ -7,7 +7,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 
 | § | Requirement | At 0.6.0 | State |
 |---|---|---|---|
-| 3 | One codebase, clean structure, one version source | a Python app beside the Electron app; a second version number at 0.4.4 | partial: `App.tsx` split and the final audit remain |
+| 3 | One codebase, clean structure, one version source | a Python app beside the Electron app; a second version number at 0.4.4 | partial: `App.tsx` still holds several tool panels, and the final audit remains |
 | 4 | Copy, cut, paste, duplicate | missing | open |
 | 5 | Stack and Align as 0.2.0 | target-face dropdown; no line-up Align | open |
 | 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | open |
@@ -502,4 +502,12 @@ Where the lists differed on purpose or by habit, each keeps its behaviour under 
 **Open, to decide with the display manager** (each tool needs a clean start and end there): whether Delete and Escape
 should treat Draft and step settings like other tools, and whether a restarted engine should close the tools whose
 picks it keeps. Local gate: 113 engine tests, typecheck, 63 unit tests, 143/143 packaged window tests with
+`--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.
+
+### Phase 2, App.tsx split: face tools and Repair, 2026-11-30
+
+The eight face-tool panels (`FaceToolPanels.tsx`) and the Repair form (`RepairForm.tsx`) moved out with no change of
+logic; `App.tsx` is 1,711 lines. The other tool panels each read dozens of the window's values; moving them as one
+block would only move that list, so each moves when the panel shell and the Stack, Align and Connect rebuild give it
+its own module. Local gate: 113 engine tests, typecheck, 63 unit tests, 143/143 packaged window tests with
 `--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.
