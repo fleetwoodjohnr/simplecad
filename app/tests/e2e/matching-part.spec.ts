@@ -74,7 +74,8 @@ test('cuts the matching thread into the bore of an existing tube, as one undoabl
   // Opened on a round face, it threads that face, and the thread previews before it is cut.
   await expect(match.getByRole('radio', { name: 'Thread a round face' })).toBeChecked()
   await expect(match.getByText(/Cuts a matching M30 thread into the selected round face/)).toBeVisible()
-  await expect(status).toHaveAttribute('data-preview', 'shown')
+  // The thread itself is built for the preview: 4.9 s on CI's Intel Mac, against 5 s allowed by default.
+  await expect(status).toHaveAttribute('data-preview', 'shown', { timeout: 30_000 })
   await match.getByRole('button', { name: 'Cut thread' }).click()
   await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread', 'Tube', 'Matching Thread'])
   await expect(errors(page)).toHaveCount(0)
