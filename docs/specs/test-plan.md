@@ -215,11 +215,15 @@ rebuilt. Fixes 0.6.0. `history.spec.ts` 13/13, unit tests 62/62, typecheck clean
 
 Recovery still replays every edit of the session.
 
-## Open findings
+### Quit during a save, 2026-11-29
 
-- **Quitting while a save is still being written** (under Xvfb, in 0.6.0 and `v0.7`): the window closes but the
-  process does not exit. In one `v0.7` run with the 336 MB fixture the file was also not rewritten; what happens
-  to the file in 0.6.0 was not checked. Saving Atlas Box took about 9 s in 0.6.0 and takes about 2 s in the window
-  now, which narrows the opening but does not close it. Quit after a finished save is normal. Not checked on a real
-  display.
+**An earlier "open finding" here was wrong.** It said quitting during a save left the process running, in 0.6.0 and
+`v0.7`, possibly without writing the file. The test run had unsaved changes, so the app was showing its
+"unsaved changes" box. That box blocks the main process, and nothing on the virtual display answered it. With the box
+answered "Don't Save", the app exits in about 0.6 s; the unwritten file is what was chosen or what was still waiting
+on the answer.
 
+The probe did find a real bug: answering **Save** while a save was still running dropped the request, so the app
+stayed open (the file was written). The page now waits until it is idle, saves and closes. The new test in
+`saves.spec.ts` failed before the fix; `saves.spec.ts` and `recovery.spec.ts` pass 13/13. Not checked on a real
+display.

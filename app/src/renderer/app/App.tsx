@@ -787,7 +787,14 @@ export function App() {
     }, true)
   }
   saveRef.current = save
-  useEffect(() => window.simplecad.onSaveAndClose(() => saveRef.current(false, true)), [])
+  // The close box can ask while something is still running, a save included; it waits rather than being dropped.
+  const [saveAndClose, setSaveAndClose] = useState(false)
+  useEffect(() => window.simplecad.onSaveAndClose(() => setSaveAndClose(true)), [])
+  useEffect(() => {
+    if (!saveAndClose || busy) return
+    setSaveAndClose(false)
+    saveRef.current(false, true)
+  }, [saveAndClose, busy])
 
   // Offered once, beside the work rather than in front of it (SimpleCAD 0.4's recovery_bar.py says why).
   useEffect(() => { void window.simplecad.pendingRecovery().then(setRecovery) }, [])

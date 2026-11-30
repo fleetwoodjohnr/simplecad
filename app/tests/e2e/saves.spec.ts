@@ -1,5 +1,7 @@
 // 0.6.0's new ways of making a step, each saved: with SCAD_KEEP_SAVES=<folder> the projects are kept, for the release
 // check that 0.4.4 opens them and rebuilds what 0.6.0 shows (legacy-python:scripts/compare_projects.py --rebuild).
+import { once } from 'node:events'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { addBox, edgePoints, expect, handleAt, launch, partAt, scratchDir, test } from './helpers'
@@ -198,4 +200,30 @@ test('Matching Part on a flat face saves a threaded Hole', async () => {
   await page.getByRole('form', { name: 'Hole' }).getByRole('button', { name: 'Apply' }).click()
   await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread', 'Hole'])
   await saveAs(app, page, 'Threaded hole.scad3')
+})
+
+test('Quit during a save, then Save in the unsaved-changes box, writes the file and closes', async () => {
+  const { app, page } = await launch()
+  await addBox(page, '60')
+  const target = path.join(scratchDir('simplecad-saves-'), 'Quit.scad3')
+  // The first save's dialog stays open until released, so that save is certainly still running when Quit arrives.
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = () => new Promise((resolve) => {
+      Object.assign(globalThis, { releaseSave: () => resolve({ filePath, canceled: false }) })
+    })
+    // 0 is Save.
+    dialog.showMessageBoxSync = () => { Object.assign(globalThis, { asked: true }); return 0 }
+  }, target)
+  const exited = once(app.process(), 'exit')
+  await page.keyboard.press('Control+s')
+  await expect.poll(() => app.evaluate(() => 'releaseSave' in globalThis)).toBe(true)
+  await app.evaluate(({ app }) => { setImmediate(() => app.quit()) })
+  await expect.poll(() => app.evaluate(() => 'asked' in globalThis)).toBe(true)
+  // The answer has to reach the page while it is still busy saving.
+  await page.waitForTimeout(500)
+  await app.evaluate(() => { (globalThis as unknown as { releaseSave: () => void }).releaseSave() })
+  let left: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([exited, new Promise((_, reject) => { left = setTimeout(() => reject(new Error('SimpleCAD stayed open')), 20_000) })])
+  clearTimeout(left)
+  expect(existsSync(target)).toBe(true)
 })
