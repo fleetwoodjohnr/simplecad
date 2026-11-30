@@ -362,7 +362,7 @@ export interface ModelResult {
 }
 
 export type RendererCommand =
-  | { op: 'model' | 'crash' }
+  | { op: 'model' | 'crash' | 'restartEngine' }
   | { op: 'reset'; revision: number }
   | { op: 'restore'; checkpoint: Checkpoint; data?: Uint8Array; imports?: ImportSource[] }
   /** `recovered`: work from a session that crashed, opened as unsaved. */
@@ -406,6 +406,9 @@ export type RendererCommand =
   | { op: 'undo' | 'redo'; revision: number }
 
 export type RendererRequest = RendererCommand & { id: number }
+/** Sent unasked: the session's work is at risk. An empty message takes the warning back. */
+export interface EngineWarning { warning: 'autosave' | 'memory'; message: string }
+
 export type EngineResponse =
   | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] }
   | { id: number; ok: false; error: string }
@@ -771,7 +774,7 @@ function isMeasurePick(value: unknown): value is MeasurePick {
 export function checkRendererRequest(data: unknown): RendererRequest {
   const m = data as Record<string, unknown> | null
   if (!m || typeof m !== 'object' || !isIndex(m.id)) throw new Error('Malformed engine request.')
-  if (m.op === 'model' || m.op === 'crash' || m.op === 'calibrate' || m.op === 'calibrationModel' ||
+  if (m.op === 'model' || m.op === 'crash' || m.op === 'restartEngine' || m.op === 'calibrate' || m.op === 'calibrationModel' ||
       (m.op === 'restore' && isCheckpoint(m.checkpoint) && (m.data === undefined || isProjectData(m.data)) &&
         (m.imports === undefined || isImportList(m.imports))) ||
       (isIndex(m.revision) && (

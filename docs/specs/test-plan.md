@@ -424,3 +424,26 @@ Wayland. What is left walks or copies the whole step list several times per Undo
 
 Local gate: 113 engine tests, typecheck, 63 unit tests, 137/137 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check`, originals unchanged.
+
+### Phase 3, long mixed session and resource warnings, 2026-11-30
+
+**Engine, mixed operations** (`build/probe/mixed.test.ts`, Atlas Box copy, 4 GB limit): 3,000 operations (create,
+move, rotate, push/pull, hole, fillet, setting edit, delete, undo, redo) ran in 111 s; the live session peaked about
+1.2 GB. Restored from a base kept at edit 1,658 of 1,716 in 3.3 s, and by full replay in 63 s (peak 2.1 GB over both);
+both showed the same bodies, bounds (to 0.01 mm) and volume (to 1 mm³) as the live session. The only refusals were
+fillet attempts on edges that cannot take one, while the probe looked for one that can.
+
+**Packaged app** (`build/probe/window-memory.spec.ts` under Xvfb, memory read from outside with nothing forced):
+600 keyboard moves on the Atlas Box copy. Engine process 472 MB opened, 709 MB after 600 moves (peak 919 MB); all
+app processes 1.55 → 1.83 GB. A move took 787–933 ms from key press to History, including the app's 250 ms wait after
+the key is released. The engine was then killed: recovery showed all 1,158 History entries in 8.1 s, and 40 undos
+followed (engine 890 MB). Only moves were driven in the window; the mixed operations ran against the engine alone, and
+3,000 operations have not been run in the window.
+
+**Warnings.** A failed autosave was silent. It is now reported with **Save now**, until a copy is written or the work
+is saved. When the system has under 400 MB free (not judged on macOS) or the engine holds half the memory, the app
+says so and offers **Save now** and **Restart engine**, which keeps a base and restores the session in a new engine.
+History is never trimmed. `recovery.spec.ts` covers both (a failing write is made by blocking the copy's file, low
+memory by lowering the limit); both tests failed before. A full disk and real memory exhaustion were not produced.
+Local gate: 113 engine tests, typecheck, 63 unit tests, 139/139 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check`, originals unchanged.

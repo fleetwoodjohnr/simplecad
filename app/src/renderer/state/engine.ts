@@ -2,7 +2,7 @@
 // window message, and again after every engine restart; and requests
 // in flight when the engine dies are rejected rather than left waiting forever.
 
-import type { ArrangeEdit, BodyHealth, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, ModelImport } from '@/shared/engine-protocol'
+import type { ArrangeEdit, BodyHealth, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, ModelImport } from '@/shared/engine-protocol'
 
 import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '@/shared/sketch'
 import { combine, partsReceived, type PartDisplay } from '@/shared/display'
@@ -33,8 +33,9 @@ window.addEventListener('message', (e) => {
     for (const p of pending.values()) p.reject(new Error('The geometry engine restarted.'))
     pending.clear()
   })
-  port.onmessage = (ev: MessageEvent<EngineResponse>) => {
+  port.onmessage = (ev: MessageEvent<EngineResponse | EngineWarning>) => {
     const m = ev.data
+    if ('warning' in m) return warnings.forEach((f) => f(m))
     const p = pending.get(m.id)
     if (!p) return
     pending.delete(m.id)
@@ -43,6 +44,12 @@ window.addEventListener('message', (e) => {
   }
   listeners.forEach((f) => f())
 })
+
+const warnings = new Set<(warning: EngineWarning) => void>()
+export function onEngineWarning(f: (warning: EngineWarning) => void) {
+  warnings.add(f)
+  return () => { warnings.delete(f) }
+}
 
 /** Called each time a new engine port arrives: the first start and every restart. */
 export function onEngineConnected(f: () => void) {
@@ -215,5 +222,7 @@ export const resetModel = (revision: number) => send<ModelResult>({ op: 'reset',
   return accept(result)
 })
 export const stepHistory = (revision: number, op: 'undo' | 'redo') => send<ModelResult>({ op, revision }).then(accept)
+/** Replace the engine with a new one, which restores this session: what it holds in memory is let go. */
+export const restartEngine = () => send<string>({ op: 'restartEngine' })
 /** The isolation drill: the engine only obeys it when started for the drill. */
 export const crashEngine = () => send<never>({ op: 'crash' })

@@ -1,15 +1,16 @@
 import { copyFileSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { freemem, totalmem } from 'node:os'
 import path from 'node:path'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
-import { checkRendererRequest, type BodyHealth, type EngineResponse, type Measurement, type MeshFormat, type ModelResult } from '../shared/engine-protocol'
+import { checkRendererRequest, type BodyHealth, type EngineResponse, type EngineWarning, type Measurement, type MeshFormat, type ModelResult } from '../shared/engine-protocol'
 import { defaultPrinter } from '../shared/printing'
 import { EngineDocument, type Base, type Project, type Shape } from './document'
 import { partsToSend } from '../shared/display'
 
 interface PortLike {
   on(ev: 'message', cb: (e: { data: unknown; ports: PortLike[] }) => void): void
-  postMessage(message: EngineResponse): void
+  postMessage(message: EngineResponse | EngineWarning): void
   start(): void
   close(): void
 }
@@ -185,6 +186,13 @@ async function onRenderer(channel: PortLike, data: unknown) {
       case 'saved': result = document.markSaved(req.revision); break
       case 'undo': result = document.step(-1, req.revision); break
       case 'redo': result = document.step(1, req.revision); break
+      case 'restartEngine':
+        // The newest work becomes the base the next engine starts from; a failed copy still leaves the older one.
+        if (autosaveFile) autosave(autosaveFile)
+        result = 'restarting'
+        // After the reply. The window restores the session in the engine that is started in this one's place.
+        setTimeout(() => process.exit(1), 100)
+        break
       case 'crash':
         if (process.env.SIMPLECAD_ENGINE_DRILL !== '1') throw new Error('Not available')
         // A real segfault inside the OCCT shim, not an orderly exit.
@@ -197,7 +205,7 @@ async function onRenderer(channel: PortLike, data: unknown) {
     else timing(`${req.op}: handled in ${Math.round(handled - started)} ms, posted in ${Math.round(performance.now() - handled)} ms`)
     served = true
     // After the reply, so the window does not wait on it.
-    reclaim()
+    if (reclaim()) checkMemory()
     // The window shows the project first; the next request waits at most this long.
     if (req.op === 'open' || req.op === 'restore') setImmediate(() => document.warm())
   } catch (err) {
@@ -214,17 +222,40 @@ function autosave(file: string) {
   try {
     if (!document.unsaved) {
       autosaved = undefined
+      warn('autosave', '')
       return rmSync(file, { force: true })
     }
-    if (document.version === autosaved) return
+    if (document.version === autosaved) return warn('autosave', '')
     mkdirSync(path.dirname(file), { recursive: true })
     writeFileSync(`${file}.part`, document.snapshot())
     renameSync(`${file}.part`, file)
     keepBase(file)
     autosaved = document.version
-  } catch {
-    // Autosave must never interrupt the work it protects.
+    warn('autosave', '')
+  } catch (error) {
+    // Autosave must never interrupt the work it protects, but the user has to know it is not protected.
+    const reason = (error as NodeJS.ErrnoException).code === 'ENOSPC' ? 'The disk is full.' : (error as Error).message
+    warn('autosave', `SimpleCAD could not write its recovery copy. Save your project now: work since the last copy would be lost if SimpleCAD closed unexpectedly. ${reason}`)
   }
+}
+
+/** What the window has been told is wrong, so each thing is said once while it lasts. */
+const warned = new Set<EngineWarning['warning']>()
+function warn(warning: EngineWarning['warning'], message: string) {
+  if (!port || warned.has(warning) === !!message) return
+  if (message) warned.add(warning)
+  else warned.delete(warning)
+  port.postMessage({ warning, message })
+}
+
+/** Little memory left to the system, or half of it held by this engine: said before an edit fails for want of it. */
+function checkMemory() {
+  const limit = Number(process.env.SIMPLECAD_MEMORY_WARN_MB) * 1e6 || totalmem() / 2
+  // macOS counts memory it can reclaim at once as in use, so only the engine's own size is judged there.
+  const short = process.platform !== 'darwin' && freemem() < 400e6
+  warn('memory', short || process.memoryUsage().rss > limit
+    ? 'SimpleCAD is running short of memory. Save your project. Restarting the engine frees memory and keeps your work and its history.'
+    : '')
 }
 /** The autosave just written is also the base when it holds the newest point: linked, so it costs no second write. */
 function keepBase(file: string) {
@@ -244,7 +275,10 @@ function keepBase(file: string) {
   document.keptBase(meta)
   timing(`base kept at edit ${meta.edits}`)
 }
-if (autosaveFile) setInterval(() => autosave(autosaveFile), Number(process.env.SIMPLECAD_AUTOSAVE_SECONDS) * 1000 || 90_000)
+setInterval(() => {
+  if (autosaveFile) autosave(autosaveFile)
+  checkMemory()
+}, Number(process.env.SIMPLECAD_AUTOSAVE_SECONDS) * 1000 || 90_000)
 
 // One request at a time: a replay pauses, and nothing may see or change the half-restored session.
 let requests = Promise.resolve()
@@ -253,8 +287,9 @@ parent.on('message', (e) => {
   const m = e.data as { type?: string }
   if (m?.type !== 'port') return
   port?.close()
-  // A new window holds no parts yet.
+  // A new window holds no parts yet, and has been warned of nothing.
   held = new Set()
+  warned.clear()
   const channel = e.ports[0]
   port = channel
   channel.on('message', (ev) => { requests = requests.then(() => onRenderer(channel, ev.data)) })

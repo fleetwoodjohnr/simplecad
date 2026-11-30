@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -134,4 +134,57 @@ test('explicit Quit cleans a discarded autosave before the application exits', a
   })
   await closed
   expect(readdirSync(recovery)).toEqual([])
+})
+
+test('a recovery copy that cannot be written is reported, with Save, until writing works again', async () => {
+  const recovery = mkdtempSync(path.join(tmpdir(), 'scad-recovery-'))
+  const saved = path.join(mkdtempSync(path.join(tmpdir(), 'scad-saved-')), 'kept.scad3')
+  const { app, page } = await launch({ env: { SIMPLECAD_RECOVERY_DIR: recovery, SIMPLECAD_AUTOSAVE_SECONDS: '1' } })
+  const status = page.getByTestId('engine-status')
+  await expect(status).toHaveText(/24000 mm³/)
+  await pullTop(page, '-2')
+  await expect(status).toHaveText(/21600 mm³/)
+  const session = () => readdirSync(recovery).find((f) => f.endsWith('.scad3'))
+  await expect.poll(session, { timeout: 10_000 }).toBeDefined()
+  // A folder where the next copy is written first makes that write fail, as a full disk would.
+  const blocked = path.join(recovery, `${session()}.part`)
+  mkdirSync(blocked)
+  await pullTop(page, '-2')
+  const warning = page.getByRole('alert').filter({ hasText: 'recovery copy' })
+  await expect(warning).toContainText('Save your project now', { timeout: 10_000 })
+  rmdirSync(blocked)
+  await expect(warning).toBeHidden({ timeout: 10_000 })
+  // Failing again, it is reported again, and Save writes the project.
+  mkdirSync(blocked)
+  await pullTop(page, '-2')
+  await expect(warning).toBeVisible({ timeout: 10_000 })
+  await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ filePath, canceled: false }) }, saved)
+  await warning.getByRole('button', { name: 'Save now' }).click()
+  await expect.poll(() => existsSync(saved)).toBe(true)
+  // Saved work needs no recovery copy.
+  await expect(warning).toBeHidden({ timeout: 10_000 })
+  rmdirSync(blocked)
+})
+
+test('running short of memory is reported, and restarting the engine keeps the model and its history', async () => {
+  const recovery = mkdtempSync(path.join(tmpdir(), 'scad-recovery-'))
+  // Any engine process is over a limit of 1 MB.
+  const { page } = await launch({ env: { SIMPLECAD_RECOVERY_DIR: recovery, SIMPLECAD_AUTOSAVE_SECONDS: '1', SIMPLECAD_MEMORY_WARN_MB: '1' } })
+  const status = page.getByTestId('engine-status')
+  await expect(status).toHaveText(/24000 mm³/)
+  await pullTop(page, '-2')
+  await expect(status).toHaveText(/21600 mm³/)
+  const warning = page.getByRole('alert').filter({ hasText: 'memory' })
+  await expect(warning).toContainText('Save your project', { timeout: 10_000 })
+  await warning.getByRole('button', { name: 'Restart engine' }).click()
+  await expect(page.getByTestId('engine-connections')).toHaveText('2')
+  await expect(status).toHaveText(/21600 mm³/)
+  await expect(page.getByRole('list', { name: 'Model history' }).locator('li')).toHaveText(['Box', 'Pull'])
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(status).toHaveText(/24000 mm³/)
+  // The new engine is over the limit too, and says so; once dismissed it is not said again while that lasts.
+  await expect(warning).toBeVisible({ timeout: 10_000 })
+  await warning.getByRole('button', { name: 'Dismiss' }).click()
+  await page.waitForTimeout(2500)
+  await expect(warning).toBeHidden()
 })

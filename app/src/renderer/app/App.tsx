@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Redo2, Search, Trash2, Undo2, Ungroup } from 'lucide-react'
-import type { ArrangeEdit, BodyHealth, BodyInfo, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, ExportFormat, FaceInfo, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, StackSettings, Transform, Vec3, ViewFrame } from '@/shared/engine-protocol'
+import type { ArrangeEdit, BodyHealth, BodyInfo, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, ExportFormat, FaceInfo, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, StackSettings, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { displayLength, type DisplayUnit, type Theme } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe, type SketchSolidEdit } from '@/shared/sketch'
 import type { OfferedProject } from '@/shared/ipc-types'
-import { deleteBodies, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, markSaved, measure, onEngineConnected, openProject, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, resetModel, saveModel, showBody, stepHistory } from '../state/engine'
+import { deleteBodies, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, markSaved, measure, onEngineConnected, onEngineWarning, restartEngine, openProject, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, resetModel, saveModel, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
 import { Ribbon } from './Ribbon'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
@@ -227,6 +227,9 @@ export function App() {
   const [error, setError] = useState('')
   /** A passing word on what just happened outside the model, such as the slicer it was sent to. */
   const [notice, setNotice] = useState('')
+  /** What the engine says puts the session's work at risk, by kind; a dismissed one stays away until said again. */
+  const [warnings, setWarnings] = useState<Partial<Record<EngineWarning['warning'], string>>>({})
+  useEffect(() => onEngineWarning(({ warning, message }) => setWarnings((now) => ({ ...now, [warning]: message }))), [])
   const [printCheck, setPrintCheck] = useState(false)
   /** An arrow-key nudge of bodies in progress; a face's lives in `distance`. */
   const [nudge, setNudge] = useState<{ bodies: number[]; offset: Vec3 }>()
@@ -318,6 +321,8 @@ export function App() {
   }
 
   useEffect(() => onEngineConnected(() => {
+    // A new engine says again what still holds.
+    setWarnings({})
     const generation = ++connection.current
     setConnections(generation)
     updateBusy(true)
@@ -2130,6 +2135,14 @@ export function App() {
               onEdit={editHistoryStep} onRepair={repairHistoryStep} onKeep={keepHistoryStep} onMenu={menuHistoryStep} />
           </aside>
         </div>
+        {Object.entries(warnings).map(([kind, message]) => message && (
+          <div key={kind} role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-panel px-2 py-1.5 text-xs text-danger">
+            <span className="min-w-0 flex-1">{message}</span>
+            <Btn size="sm" disabled={busy} onClick={() => saveRef.current(false)}>Save now</Btn>
+            {kind === 'memory' && <Btn size="sm" disabled={busy} onClick={() => void restartEngine().catch((failure: Error) => setError(failure.message))}>Restart engine</Btn>}
+            <Btn size="sm" onClick={() => setWarnings((now) => ({ ...now, [kind]: '' }))}>Dismiss</Btn>
+          </div>
+        ))}
         <footer className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-2 border-t border-border bg-panel px-2 py-1">
           <div className="min-w-0 text-xs text-text-2">
             <span data-testid="engine-status" role="status" data-preview={preview ? 'shown' : ''}>
