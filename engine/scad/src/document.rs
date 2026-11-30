@@ -255,36 +255,33 @@ impl Model {
 
     /// `Document.unique_name`: a display name that never recycles a retired suffix.
     fn unique_name(&mut self, base: &str) -> String {
-        let named = |key: &str| -> Vec<String> {
-            self.list(key)
-                .iter()
-                .filter_map(|v| v.get("name")?.as_str().map(String::from))
-                .collect()
-        };
-        let taken: HashSet<String> = named("features")
-            .into_iter()
-            .chain(named("bodies"))
-            .chain(named("groups"))
+        let taken: HashSet<&str> = ["features", "bodies", "groups"]
+            .iter()
+            .filter_map(|key| self.payload.get(*key)?.as_array())
+            .flatten()
+            .filter_map(|v| v.get("name")?.as_str())
             .collect();
-        let counters = self
-            .payload
-            .as_object_mut()
-            .unwrap()
-            .entry("counters")
-            .or_insert_with(|| json!({}));
-        let mut suffix = counters.get(base).and_then(Value::as_i64).unwrap_or(1);
-        loop {
+        let counter = self.payload["counters"].get(base).and_then(Value::as_i64);
+        let mut suffix = counter.unwrap_or(1);
+        let candidate = loop {
             let candidate = if suffix == 1 {
                 base.to_string()
             } else {
                 format!("{base}{suffix}")
             };
             suffix += 1;
-            if !taken.contains(&candidate) {
-                counters[base] = json!(suffix);
-                return candidate;
+            if !taken.contains(candidate.as_str()) {
+                break candidate;
             }
-        }
+        };
+        let counters = self
+            .payload
+            .as_object_mut()
+            .unwrap()
+            .entry("counters")
+            .or_insert_with(|| json!({}));
+        counters[base] = json!(suffix);
+        candidate
     }
 
     /// The step that last wrote `body`, and its object ID, when the body can be changed. A body whose
@@ -2792,7 +2789,7 @@ impl Model {
     }
 
     fn push_undo(&mut self, label: &str, before: Value) -> Result<(), String> {
-        let patch = make_patch(&self.document(), &before);
+        let patch = patch_over(&self.payload, &before, |key| DOCUMENT_KEYS.contains(&key));
         self.history.stack_mut("undo")?.push(Arc::new(
             json!({ "label": label, "patch": patch, "cache_keys": [] }),
         ));
@@ -3384,12 +3381,21 @@ fn new_feature_id() -> String {
 
 /// `changes.make_patch`: what turns `source` into `target`, entity by entity.
 pub fn make_patch(source: &Value, target: &Value) -> Value {
+    patch_over(source, target, |_| true)
+}
+
+/// `make_patch` over the keys `wanted`, so a model's payload can stand for its document without being copied into one.
+fn patch_over(source: &Value, target: &Value, wanted: impl Fn(&str) -> bool) -> Value {
     let empty = Map::new();
     let (old_map, new_map) = (
         source.as_object().unwrap_or(&empty),
         target.as_object().unwrap_or(&empty),
     );
-    let mut keys: Vec<&String> = old_map.keys().chain(new_map.keys()).collect();
+    let mut keys: Vec<&String> = old_map
+        .keys()
+        .chain(new_map.keys())
+        .filter(|key| wanted(key))
+        .collect();
     keys.sort();
     keys.dedup();
     let mut patch = json!({ "values": {}, "collections": {} });
@@ -3438,27 +3444,28 @@ pub fn make_patch(source: &Value, target: &Value) -> Value {
             }
             continue;
         };
-        let keyed = |list: Option<&Value>| -> Vec<(String, Value)> {
+        fn keyed<'a>(list: Option<&'a Value>, identity: &str) -> Vec<(String, &'a Value)> {
             list.and_then(Value::as_array)
                 .into_iter()
                 .flatten()
                 .map(|v| {
                     let ident = v
-                        .get(*identity)
+                        .get(identity)
                         .or_else(|| v.get("name"))
                         .and_then(Value::as_str)
                         .unwrap_or("");
-                    (ident.to_string(), v.clone())
+                    (ident.to_string(), v)
                 })
                 .collect()
-        };
-        let (old, new) = (keyed(old), keyed(new));
-        let old_by: BTreeMap<&String, &Value> = old.iter().map(|(k, v)| (k, v)).collect();
+        }
+        // Only what changed is copied into the patch; copying every step to compare them grew with the history.
+        let (old, new) = (keyed(old, identity), keyed(new, identity));
+        let old_by: BTreeMap<&String, &Value> = old.iter().map(|(k, v)| (k, *v)).collect();
         let new_ids: HashSet<&String> = new.iter().map(|(k, _)| k).collect();
         let changed: Map<String, Value> = new
             .iter()
-            .filter(|(k, v)| old_by.get(k) != Some(&v))
-            .map(|(k, v)| (k.clone(), v.clone()))
+            .filter(|(k, v)| old_by.get(k) != Some(v))
+            .map(|(k, v)| (k.clone(), (*v).clone()))
             .collect();
         let removed: Vec<&String> = old
             .iter()

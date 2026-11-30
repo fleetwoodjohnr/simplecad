@@ -335,3 +335,30 @@ So most of the growth is inside the Rust engine's Move, in proportion to the num
 Dry run 46357130070: **every job passed** on the base-recovery code (audit; engine checks, unit tests and packaging
 on Linux, Windows and both Macs; packaged window tests; installer upgrade drills on Windows and macOS; Linux packages;
 signing). The draft-release step was skipped; nothing was released or tagged.
+
+### Phase 3, Move on long histories, 2026-11-30
+
+Timers inside a Move at edit 1,500 (135 ms): working out every step's fingerprint again 54 ms, building the undo
+patch 42, copying the model 13, choosing the step's name 12, copying the document before the change 7, edit checks 6,
+and moving the geometry 1. Three of these are fixed: an unchanged step's fingerprint is reused after comparing
+everything it is hashed from; the undo patch is built without copying the step list; and so is the name.
+
+Engine probe, moves on the Atlas Box copy under a 4 GB limit, mean ms per edit over 50, old and new engines run one
+after the other:
+
+| | edit 100 | edit 800 | edit 1,500 | edit 3,000 |
+|---|---|---|---|---|
+| Native Move, before → after | 47 → 15 | 88 → 32 | 132 → 51 | 228 → 92 |
+| With the step list (`model()`) | 55 → 23 | 103 → 46 | 155 → 73 | 268 → 130 |
+| Peak memory of the probe, MB | 607 → 596 | 1026 → 1009 | 1420 → 1396 | 2418 → 2378 |
+
+These are engine times, not measured in the app window. **Still growing with history:** copying the model and the
+document before each step, comparing the steps for the patch, and sending the whole step list after each edit. Removing
+that growth needs shared (not copied) step data and a step list sent as changes.
+
+A release addon skips the engine's `debug_assert` checks, and the old-project check reads only saved files, so
+`tests/long_history.rs` checks the shortcuts themselves: through 240 moves, rotations, undos and redos, every
+fingerprint equals one worked out with nothing remembered and every saved patch equals `make_patch` of the two
+documents. It also changes steps and a parameter without changing step IDs; removing any of the three comparisons
+makes it fail. Local gate: `cargo fmt` and `clippy`, 112 engine tests, typecheck, 63 unit tests, 135/135 packaged
+window tests with `--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.
