@@ -215,7 +215,7 @@ test('Quit during a save, then Save in the unsaved-changes box, writes the file 
     dialog.showMessageBoxSync = () => { Object.assign(globalThis, { asked: true }); return 0 }
   }, target)
   const exited = once(app.process(), 'exit')
-  await page.keyboard.press('Control+s')
+  await page.keyboard.press('ControlOrMeta+s')
   await expect.poll(() => app.evaluate(() => 'releaseSave' in globalThis)).toBe(true)
   await app.evaluate(({ app }) => { setImmediate(() => app.quit()) })
   await expect.poll(() => app.evaluate(() => 'asked' in globalThis)).toBe(true)
