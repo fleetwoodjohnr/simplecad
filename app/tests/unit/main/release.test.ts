@@ -10,7 +10,8 @@ import { describe, expect, test } from 'vitest'
 import { verifiedChecksum } from '../../../src/main/updates'
 
 const root = path.resolve(import.meta.dirname, '../../../..')
-const read = (file: string) => readFileSync(path.join(root, file), 'utf8')
+// A Windows checkout has CRLF line endings.
+const read = (file: string) => readFileSync(path.join(root, file), 'utf8').replaceAll('\r\n', '\n')
 const version: string = JSON.parse(read('app/package.json')).version
 const script = (file: string) => import(pathToFileURL(path.join(root, file)).href)
 
