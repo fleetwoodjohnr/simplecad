@@ -248,3 +248,33 @@ Second dry run (46341595692, commit `0acf1da`): the CRLF and addon fixes held. E
 on all four builds. The only failing window test, on Linux, Windows (once; passed on retry) and both Macs, was the
 new quit-during-save test: it pressed Save before its setup move had finished (a busy app ignores it), and it used
 `Control+S` on macOS. The Windows installer drill did not run. Fixed in the test; 10/10 repeats locally.
+
+Third dry run (46344622155, commit `1eb90cf`): Linux (build and window job) and Windows (engine, unit, window tests,
+installer upgrade drill) passed. Both Macs failed one window test: after Quit, then Save in the unsaved-changes box,
+the file was written but SimpleCAD stayed running without a window. A real bug: the box cancels the quit, and on a
+Mac closing the last window does not quit. Fixed in the main process; only CI can confirm it.
+
+### Phase 3, memory in long sessions, 2026-11-29
+
+The earlier "0.75 MB per edit" was measured while forcing a collection after every edit. The app forced none: the
+geometry is outside the JavaScript heap, so states the history let go stayed in memory. Measured on a scratch copy of
+Atlas Box, moving one body, through `EngineDocument` and the real addon under `systemd-run -p MemoryMax=4G` with swap
+off (probe `build/probe/replay.test.ts`, not in the repository):
+
+| | before | now: a collection every 10th request or replayed edit |
+|---|---|---|
+| 3,000 live edits | killed after about 2,000 (over 4 GB) | finish, peak 2.5 GB |
+| Replaying 800 edits after an engine restart | peak 8.2 GB (8 GB limit) | peak 1.0 GB |
+| Replaying 3,000 edits | not possible in 4 GB | peak 2.4 GB, **518 s** |
+
+Replay now pauses between edits, because what a collection frees goes only on a later turn of the event loop; autosave
+is held off meanwhile. The probe drives `replay` the way `engine/index.ts` does; the worker's own loop is covered only
+by the window recovery tests, and memory has not been measured inside the packaged app.
+
+Still open: replay time (8.6 minutes for 3,000 edits) needs recovery from a saved base plus the later edits; and
+edit time grows with the history, from about 75 ms at the start to 390 ms at edit 3,000 (cause not yet investigated).
+The 3,000 operations were moves only, not yet a mix, and without kill-and-recover in the window.
+
+The Stack drag window test was flaky before this change (2 of 12 without it, under load): it read the drag handles
+while a preview redraw had taken them down. It now waits for them to hold still (30/30). Local gate: typecheck,
+62 unit tests, 133/133 packaged window tests with `--fail-on-flaky-tests`. No Rust changed.

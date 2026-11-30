@@ -1,5 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { checkRendererRequest, type BodyHealth, type EngineResponse, type Measurement, type MeshFormat, type ModelResult } from '../shared/engine-protocol'
 import { defaultPrinter } from '../shared/printing'
 import { EngineDocument, type Project, type Shape } from './document'
@@ -41,6 +43,33 @@ timing('new box made')
 let port: PortLike | null = null
 let served = false
 
+// The geometry lives outside the JavaScript heap, so V8 saw little reason to collect, and what the history let go
+// stayed in memory: 3,000 moves on a copy of a 560-step project passed 4 GB. Every tenth request or replayed edit
+// collects; what it frees goes on the next turn of the event loop.
+setFlagsFromString('--expose-gc')
+const collect = runInNewContext('gc') as () => void
+let uncollected = 0
+function reclaim() {
+  if (++uncollected < 10) return false
+  uncollected = 0
+  collect()
+  return true
+}
+
+/** While a session is replayed, which does not yet look unsaved: autosave must not remove its recovery file. */
+let restoring = false
+async function restore(...args: Parameters<EngineDocument['replay']>) {
+  restoring = true
+  try {
+    const steps = document.replay(...args)
+    let next
+    while (!(next = steps.next()).done) if (reclaim()) await new Promise((resolve) => setImmediate(resolve))
+    return next.value
+  } finally {
+    restoring = false
+  }
+}
+
 /** Named fits rebuild with the printer's saved calibration, as in SimpleCAD 0.4; read again after each save. */
 function calibrate() {
   let profile: string | undefined
@@ -72,7 +101,7 @@ function forWindow(result: unknown) {
   return { ...rest, parts: out.sent }
 }
 
-function onRenderer(channel: PortLike, data: unknown) {
+async function onRenderer(channel: PortLike, data: unknown) {
   const rawId = data && typeof data === 'object' && 'id' in data ? data.id : undefined
   const id = typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId >= 0 ? rawId : -1
   const started = performance.now()
@@ -82,7 +111,7 @@ function onRenderer(channel: PortLike, data: unknown) {
     switch (req.op) {
       case 'model': result = document.model(); break
       case 'reset': result = document.reset(req.revision); break
-      case 'restore': result = document.restore(req.checkpoint, req.data, req.imports); break
+      case 'restore': result = await restore(req.checkpoint, req.data, req.imports); break
       case 'open': result = document.open(req.data, req.name, req.revision, req.recovered); break
       case 'preview':
       case 'previewFace':
@@ -149,6 +178,8 @@ function onRenderer(channel: PortLike, data: unknown) {
     // Each request's cost, by stage, for profiling a large project (SIMPLECAD_TIMING=1).
     else timing(`${req.op}: handled in ${Math.round(handled - started)} ms, posted in ${Math.round(performance.now() - handled)} ms`)
     served = true
+    // After the reply, so the window does not wait on it.
+    reclaim()
     // The window shows the project first; the next request waits at most this long.
     if (req.op === 'open' || req.op === 'restore') setImmediate(() => document.warm())
   } catch (err) {
@@ -160,6 +191,7 @@ function onRenderer(channel: PortLike, data: unknown) {
 // moved into place, so a crash mid-write leaves the last one. Saved work needs none.
 const autosaveFile = process.env.SIMPLECAD_AUTOSAVE_FILE
 function autosave(file: string) {
+  if (restoring) return
   try {
     if (!document.unsaved) return rmSync(file, { force: true })
     mkdirSync(path.dirname(file), { recursive: true })

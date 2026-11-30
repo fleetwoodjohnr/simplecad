@@ -167,9 +167,15 @@ test('a part placed on a face and dragged there saves as an Align step', { tag: 
   await page.getByLabel('Search commands').fill('Stack & Place')
   await page.getByRole('dialog', { name: 'Command search' }).getByRole('button', { name: /^Stack & Place/ }).first().click()
   await page.getByLabel('Target face').selectOption({ label: (await page.getByLabel('Target face').locator('option', { hasText: /^Box · Top/ }).innerText()).trim() })
-  await expect(canvas).toHaveAttribute('data-handles', /"x"/)
-  await page.waitForTimeout(300)
-  const [hx, hy] = (JSON.parse((await canvas.getAttribute('data-handles'))!) as Record<string, [number, number]>).x
+  // The handles are taken down while the preview is redrawn, so wait until they hold still.
+  let handles = ''
+  await expect.poll(async () => {
+    const now = await canvas.getAttribute('data-handles') ?? ''
+    const still = now.includes('"x"') && now === handles
+    handles = now
+    return still
+  }, { intervals: [300] }).toBe(true)
+  const [hx, hy] = (JSON.parse(handles) as Record<string, [number, number]>).x
   await drag(page, [hx, hy], [30, 8])
   await expect.poll(async () => [await page.getByLabel('Horizontal gap').inputValue(), await page.getByLabel('Vertical gap').inputValue()].some((v) => Number(v) !== 0)).toBe(true)
   await page.getByRole('button', { name: 'Place', exact: true }).click()

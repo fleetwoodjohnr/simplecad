@@ -178,6 +178,15 @@ export class EngineDocument {
 
   /** After an engine restart: the window's last checkpoint, with the file's bytes when it came from one. */
   restore(checkpoint: Checkpoint, data?: Uint8Array, imported: ImportSource[] = []): ModelResult {
+    const steps = this.replay(checkpoint, data, imported)
+    let next
+    while (!(next = steps.next()).done);
+    return next.value
+  }
+
+  /** `restore`, pausing after each replayed edit: states let go are only freed on a later turn of the event loop, so
+   * a long replay run in one go held every one of them. */
+  *replay(checkpoint: Checkpoint, data?: Uint8Array, imported: ImportSource[] = []): Generator<void, ModelResult> {
     if (this.revision !== 0) throw new Error('This session is already open.')
     if (checkpoint.source.kind === 'file' && !data) throw new Error('Open the project again to keep editing it.')
     const opened = checkpoint.source.kind === 'box' ? this.newBox() : this.read(data!)
@@ -200,6 +209,7 @@ export class EngineDocument {
         depths[old] = undoDepth(states[old]!)
         states[old] = undefined
       }
+      yield
     }
     let inherited: State | undefined
     if (cursor >= 0 && cursor < states.length) {
