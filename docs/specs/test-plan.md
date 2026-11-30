@@ -447,3 +447,8 @@ History is never trimmed. `recovery.spec.ts` covers both (a failing write is mad
 memory by lowering the limit); both tests failed before. A full disk and real memory exhaustion were not produced.
 Local gate: 113 engine tests, typecheck, 63 unit tests, 139/139 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check`, originals unchanged.
+
+Release dry runs on the history work. Run 46455252624 (`e704a4b`): every job passed except Intel macOS, where one
+test passed only on retry (the matching-thread preview took 4.9 s of the 5 s allowed; that one check now allows 30 s).
+Run 46461901710 (`621a485`): **every job passed**, with the window tests (Intel macOS without `@viewport`), the Windows
+and macOS upgrade drills, Linux packages and signing. No tag or release was made.
