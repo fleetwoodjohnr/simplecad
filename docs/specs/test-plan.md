@@ -18,7 +18,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 11 | Hole placement | planar faces only | open |
 | 12 | Move and edit existing holes | position and face fixed | open |
 | 13 | Custom keyboard and mouse controls | missing | open |
-| 14 | Empty new project | opens with a box | open |
+| 14 | Empty new project | opens with a box | done: `empty.spec.ts` |
 | 15 | Snapping and measurement | partial | open |
 | 16 | Object colour | stored, never shown or edited | open |
 | 17 | X-ray and wireframe, per object and project | missing | open |
@@ -56,7 +56,7 @@ ARM64 for Linux and Windows is **not supported**: it is neither built nor valida
 | Hole on a circular face | defaults to its centre | | open |
 | Move a hole; move several | regenerates; spacing kept | | open |
 | Custom shortcuts and mouse | work and persist | | open |
-| New project | empty | | open |
+| New project | empty | `empty.spec.ts` (packaged app) | done |
 | Measure hole centre to hole centre | exact, snapped | | open |
 | Object colours | independent, persist | | open |
 | X-ray one object | others unchanged | | open |
@@ -452,3 +452,17 @@ Release dry runs on the history work. Run 46455252624 (`e704a4b`): every job pas
 test passed only on retry (the matching-thread preview took 4.9 s of the 5 s allowed; that one check now allows 30 s).
 Run 46461901710 (`621a485`): **every job passed**, with the window tests (Intel macOS without `@viewport`), the Windows
 and macOS upgrade drills, Linux packages and signing. No tag or release was made.
+
+### Phase 3, empty new project, 2026-11-30
+
+A new project has no parts and no history, shows the grid, axes and a line of guidance, and frames the view for a part
+of a few centimetres. Saved projects are not changed. `empty.spec.ts`: the empty project saves and reopens; a first
+shape is added, undone and redone; deleting the last part leaves an empty project that saves and reopens; the engine
+is crashed and comes back empty with no recovery file left; STEP, STL, OBJ and 3MF export are disabled; each command
+that search offers in an empty project (all but the update check) runs without an error or a crash. Not covered:
+"Recover" after the whole app closes with unsaved work that has no parts.
+
+Most window tests were written on the old starting box. They ask for it with `SIMPLECAD_STARTER_BOX=1`, which gives
+the same project as before, so what they check is unchanged; users never get it. Local gate: 113 engine tests,
+typecheck, 63 unit tests, 141/141 packaged window tests with `--fail-on-flaky-tests`, `oracle.mjs check`, originals
+unchanged; the every-command test was added after that run and passed on the same build.

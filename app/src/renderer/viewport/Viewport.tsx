@@ -1,6 +1,6 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import {
-  AmbientLight, Box3, BufferGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, GridHelper, LineBasicMaterial, LineSegments,
+  AmbientLight, AxesHelper, Box3, BufferGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, GridHelper, LineBasicMaterial, LineSegments,
   MOUSE, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, Quaternion, Raycaster, Scene,
   Vector2, Vector3, WebGLRenderer
 } from 'three'
@@ -30,6 +30,8 @@ export const snapStep = (event: { shiftKey: boolean; ctrlKey: boolean }) => even
 export const snapped = (value: number, step: number) => Math.round((step ? Math.round(value / step) * step : value) * 100) / 100
 
 interface Props {
+  /** Guidance over an empty view; it takes no clicks. */
+  hint?: string
   shape?: DisplayShape
   shown?: DisplayShape
   selected?: number
@@ -144,6 +146,8 @@ export function Viewport(props: Props) {
     grid.material.transparent = true
     grid.material.opacity = 0.45
     scene.add(grid)
+    // X red, Y green, Z blue, from the origin.
+    scene.add(new AxesHelper(25))
 
     const body = new Mesh(new BufferGeometry(), new MeshStandardMaterial({
       color: 0x9aa1ab, roughness: 0.7, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
@@ -654,6 +658,8 @@ export function Viewport(props: Props) {
       if (next && frame !== current.current.frame) {
         frame = current.current.frame
         const box = new Box3().setFromObject(body)
+        // An empty project is framed for a part of a few centimetres at the origin.
+        if (box.isEmpty()) box.setFromCenterAndSize(new Vector3(20, 15, 10), new Vector3(40, 30, 20))
         const radius = box.getSize(new Vector3()).length() / 2
         box.getCenter(controls.target)
         camera.position.copy(controls.target).addScaledVector(new Vector3(1, -1, 1).normalize(),
@@ -938,6 +944,7 @@ export function Viewport(props: Props) {
   return (
     <div ref={frameRef} className="relative min-h-0 flex-1 overflow-hidden bg-workspace">
       <div ref={host} className="absolute inset-0" />
+      {props.hint && <p data-testid="empty-hint" className="pointer-events-none absolute inset-x-4 bottom-4 text-center text-sm text-text-2">{props.hint}</p>}
       {props.handles?.flatMap((h) => h.at.map((_, index) => (
         // Hidden until the view places it on its next frame: until then it would sit in the view's corner.
         <button key={`${h.key}:${index}`} type="button" data-model-handle={h.key} data-index={index} hidden

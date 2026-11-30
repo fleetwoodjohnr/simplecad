@@ -23,7 +23,7 @@ Requirements and their results are in [specs/test-plan.md](specs/test-plan.md). 
 |---|---|---|
 | 1 | Baseline: tests, compatibility record, timings, reproductions | done except timings and memory (taken before the history change) |
 | 2 | Repository cleanup: worktrees, one codebase, versions, docs, split `App.tsx` | done except splitting `App.tsx` |
-| 3 | History, empty project, grouped steps, delete, display modes, snapping, panels, threads on shells | in progress: history limit removed; 3,000 edits and their recovery fit in 4 GB; restart replays only the edits since a base; Move 2.5–3× faster in the engine; recovery follows replayed step IDs; a 3,000-edit snapshot takes 0.6 s. autosave and low-memory warnings; 3,000 mixed engine operations recover. Open: Undo is 203 ms at 3,000 edits (target 150) and untimed in the window, edit time still grows |
+| 3 | History, empty project, grouped steps, delete, display modes, snapping, panels, threads on shells | in progress: new projects start empty; history limit removed; 3,000 edits and their recovery fit in 4 GB; restart replays only the edits since a base; Move 2.5–3× faster in the engine; recovery follows replayed step IDs; a 3,000-edit snapshot takes 0.6 s. autosave and low-memory warnings; 3,000 mixed engine operations recover. Open: Undo is 203 ms at 3,000 edits (target 150) and untimed in the window, edit time still grows |
 | 4 | Stack and Align as 0.2.0 worked; one Connect tool | not started |
 | 5 | Clipboard, holes, textures, colour, views, controls, measure | not started |
 | 6 | Acceptance tests, long session, performance | not started |

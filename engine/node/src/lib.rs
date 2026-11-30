@@ -1551,28 +1551,41 @@ pub fn open_project(data: Buffer) -> Result<OpenedProject> {
     })
 }
 
-/// A new project holding one box, as the Python app's Shape panel makes it.
+/// A new project, with nothing in it.
 #[napi]
 pub fn new_project() -> Result<OpenedProject> {
     scad::rebuild::forget_failures();
-    let shape = ffi::make_box(40.0, 30.0, 20.0).map_err(reason)?;
-    let brep = ffi::write_brep(&shape).map_err(reason)?;
-    let model = scad::document::Model::new_box(brep).map_err(Error::from_reason)?;
     Ok(OpenedProject {
-        bodies: vec![OpenedBody {
-            id: None,
-            name: "Box".into(),
-            visible: true,
-            shape: Some(Shape::new(shape)),
-        }],
+        bodies: vec![],
         notes: vec![],
         step_note: None,
         project: Some(Project {
-            model,
+            model: scad::document::Model::empty(),
             original: Arc::new(Vec::new()),
             signatures: None,
         }),
     })
+}
+
+/// A project holding the 40 × 30 × 20 box SimpleCAD up to 0.6 started with. For tests, which the engine process
+/// gives it to only when started with `SIMPLECAD_STARTER_BOX=1`.
+#[napi]
+pub fn starter_project() -> Result<OpenedProject> {
+    let shape = ffi::make_box(40.0, 30.0, 20.0).map_err(reason)?;
+    let brep = ffi::write_brep(&shape).map_err(reason)?;
+    let mut project = new_project()?;
+    project.bodies = vec![OpenedBody {
+        id: None,
+        name: "Box".into(),
+        visible: true,
+        shape: Some(Shape::new(shape)),
+    }];
+    project.project = Some(Project {
+        model: scad::document::Model::new_box(brep).map_err(Error::from_reason)?,
+        original: Arc::new(Vec::new()),
+        signatures: None,
+    });
+    Ok(project)
 }
 
 /// Crashes the engine process for real, so the isolation can be drilled.

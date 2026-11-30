@@ -18,6 +18,7 @@ interface PortLike {
 type AddonProject = { bodies: { id?: string; name: string; visible: boolean; shape: Shape | null }[]; notes: string[]; project: Project }
 interface Addon {
   newProject(): AddonProject
+  starterProject(): AddonProject
   openProject(data: Buffer): AddonProject
   exportMesh(format: MeshFormat, parts: ReturnType<EngineDocument['meshParts']>): Buffer
   exportStep(parts: Shape[]): Buffer
@@ -53,11 +54,13 @@ function readBase(): Base | undefined {
     return undefined
   }
 }
-const document = new EngineDocument(() => opened(addon.newProject()), (data) => opened(addon.openProject(buffer(data))),
+// A new project is empty. Most tests were written on the box it used to hold, and ask for it.
+const newProject = () => process.env.SIMPLECAD_STARTER_BOX === '1' ? addon.starterProject() : addon.newProject()
+const document = new EngineDocument(() => opened(newProject()), (data) => opened(addon.openProject(buffer(data))),
   () => {
     try { dropBase() } catch { /* the document's own check still refuses a base that does not match */ }
   })
-timing('new box made')
+timing('new project made')
 let port: PortLike | null = null
 let served = false
 

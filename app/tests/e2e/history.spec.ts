@@ -15,8 +15,9 @@ const opened = ({ bodies, notes, project }: any) => ({
   bodies: bodies.map((b: any) => ({ id: b.id, name: b.name, shape: b.shape ?? null })),
   visible: bodies.map((b: any) => b.visible), notes, project
 })
+/** A session on the starter box, which these tests are written on. */
 const session = (dropBase?: () => void) =>
-  new EngineDocument(() => opened(addon.newProject()), (data) => opened(addon.openProject(Buffer.from(data))), dropBase)
+  new EngineDocument(() => opened(addon.starterProject()), (data) => opened(addon.openProject(Buffer.from(data))), dropBase)
 
 /** What the engine process keeps beside its autosave, when the newest point is shown. */
 function takeBase(doc: EngineDocument) {

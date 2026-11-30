@@ -2652,15 +2652,21 @@ impl Model {
 
     /// A new project holding one box, as the Shape panel makes it (`ShapePanel.commit`
     /// then `MainWindow.add_feature`); `brep` is the box, 40 × 30 × 20 at the origin.
+    /// A new project, with nothing in it.
+    pub fn empty() -> Self {
+        Self::new(json!({
+            "title": "Untitled", "counters": {}, "retired_ids": [], "parameters": [], "features": [],
+            "bodies": [], "groups": [], "metadata": {}, "assets": [],
+        }))
+    }
+
+    /// A project holding one box, as the Python app's new project did.
     pub fn new_box(brep: Vec<u8>) -> Result<Self, String> {
         Self::new_box_as(&new_feature_id(), brep)
     }
 
     fn new_box_as(id: &str, brep: Vec<u8>) -> Result<Self, String> {
-        let mut model = Self::new(json!({
-            "title": "Untitled", "counters": {}, "retired_ids": [], "parameters": [], "features": [],
-            "bodies": [], "groups": [], "metadata": {}, "assets": [],
-        }));
+        let mut model = Self::empty();
         model.record_primitive(
             id,
             "box",

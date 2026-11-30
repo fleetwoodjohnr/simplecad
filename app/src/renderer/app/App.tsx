@@ -1943,6 +1943,7 @@ export function App() {
         )}
         <div className="flex min-h-0 flex-1">
           <Viewport
+            hint={model && !model.bodies.length && !preview ? 'Add a shape, draw a sketch or import a model to begin.' : undefined}
             shape={model?.shape} shown={preview} selected={selected} showEdges={showEdges} frame={frame}
             readViewFrame={readViewFrame}
             placingBody={stack ? movingBody : undefined}

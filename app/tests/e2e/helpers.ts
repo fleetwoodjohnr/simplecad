@@ -84,7 +84,17 @@ export async function quitCleanly(application: ElectronApplication) {
   }
 }
 
-export async function launch(opts: { env?: Record<string, string>; args?: string[]; userData?: string } = {}): Promise<Launched> {
+/** Makes a 40 × 30 × 20 box, as a user would, in an empty project. */
+export async function addFirstBox(page: Page) {
+  await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Shape', exact: true }).click()
+  const shape = page.getByRole('form', { name: 'Create shape' })
+  await shape.getByRole('button', { name: 'Create' }).click()
+  await expect(shape).toBeHidden()
+  await expect(page.getByTestId('engine-status')).toContainText('24000 mm³')
+}
+
+/** New projects start with the 40 × 30 × 20 box most tests are written on; `empty` starts them as users get them. */
+export async function launch(opts: { env?: Record<string, string>; args?: string[]; userData?: string; empty?: boolean } = {}): Promise<Launched> {
   const userData = opts.userData ?? scratchDir('scad-profile-')
   // SCAD_PACKAGED=path/to/binary runs the specs against an electron-builder output instead of the dev build.
   const packaged = process.env.SCAD_PACKAGED
@@ -93,7 +103,7 @@ export async function launch(opts: { env?: Record<string, string>; args?: string
     ...(packaged ? { executablePath: packaged, args } : { args: ['.', ...args] }),
     // Never the user's own recovery folder, which SimpleCAD 0.4 shares.
     // SCAD_WINDOW=1024x700 runs as on the Windows and macOS runners, whose small screens shrink the window.
-    env: { ...process.env, ...(process.env.SCAD_WINDOW ? { SIMPLECAD_WINDOW: process.env.SCAD_WINDOW } : {}), SIMPLECAD_TIMING: '1', SIMPLECAD_UPDATE_CHECK: '0', SIMPLECAD_RECOVERY_DIR: scratchDir('scad-recovery-'), SIMPLECAD_LEGACY_SETTINGS: path.join(userData, 'legacy-settings.json'), SIMPLECAD_PRINTER_PROFILE: path.join(userData, 'printer-profile.json'), ...opts.env, SIMPLECAD_USER_DATA: userData }
+    env: { ...process.env, ...(process.env.SCAD_WINDOW ? { SIMPLECAD_WINDOW: process.env.SCAD_WINDOW } : {}), SIMPLECAD_TIMING: '1', SIMPLECAD_UPDATE_CHECK: '0', SIMPLECAD_STARTER_BOX: opts.empty ? '0' : '1', SIMPLECAD_RECOVERY_DIR: scratchDir('scad-recovery-'), SIMPLECAD_LEGACY_SETTINGS: path.join(userData, 'legacy-settings.json'), SIMPLECAD_PRINTER_PROFILE: path.join(userData, 'printer-profile.json'), ...opts.env, SIMPLECAD_USER_DATA: userData }
   })
   if (process.env.SCAD_DEBUG) {
     app.process().stdout?.on('data', (d) => process.stdout.write(`main: ${d}`))
