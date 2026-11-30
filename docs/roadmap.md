@@ -5,7 +5,9 @@ Requirements and their results are in [specs/test-plan.md](specs/test-plan.md). 
 
 ## Standing decisions
 
-- Work is on branch `v0.7`. Nothing is pushed, merged, tagged for release or published without being asked.
+- Work is on branch `v0.7`, in the one checkout of the repository. `v0.7` and the `legacy-python` tag may be pushed
+  for CI and release dry runs. Merging, release tags, publishing and force-pushing each need a new request.
+- Archived work from the removed worktrees and the 0.6.0 compatibility record are in `build/archive` (ignored by git).
 - **Old projects open and edit in 0.7.0.** Files saved by 0.7.0 need not open in 0.4.4–0.6.0.
 - **A fix that changes what an existing step rebuilds to applies only to new steps**, chosen by a field the new
   step carries. Unmarked saved steps rebuild exactly as before.

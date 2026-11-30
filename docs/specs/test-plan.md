@@ -105,7 +105,7 @@ fillet that is too large.
 | `cargo fmt`, `clippy -D warnings`, `cargo test` | clean, all pass |
 | `npm run typecheck`, `npm test` | clean, 54/54 |
 | Window tests, isolated Xvfb | 119/119 |
-| Compatibility record, 15 Desktop projects | recorded with no errors (`~/project/simple-cad-archive/oracle-0.6.0`) |
+| Compatibility record, 15 Desktop projects | recorded with no errors (`build/archive/oracle-0.6.0`, ignored by git) |
 
 Reproduced:
 - **History limit:** `MAX_EDITS = 100` refuses the 101st edit of a session.
@@ -199,10 +199,17 @@ reopens in the real window.
 | `oracle.mjs check`, 15 projects | all match 0.6.0; originals unchanged |
 | Packaged app, window tests including `history.spec.ts` | 130/130 |
 
+### One folder, 2026-11-29
+
+The two checkouts and the archive became one checkout on `v0.7`. In it, after a clean `npm ci` and engine build:
+`cargo fmt` and `clippy` clean, 110 engine tests and 62/62 unit tests pass, the packaged app passes 130/130 window
+tests, and `oracle.mjs check` passes 15/15 with the originals unchanged.
+
 ## Open findings
 
-- **Quitting while a save is still being written** (seen in 0.6.0 and now, under Xvfb): the window closes but the
-  process does not exit, and the file is not rewritten. In 0.6.0 saving Atlas Box took about 9 s; it now takes
-  about 2 s in the window, which narrows the opening but does not close it. Quit after a finished save is normal.
-  Not yet checked on a real display.
+- **Quitting while a save is still being written** (under Xvfb, in 0.6.0 and `v0.7`): the window closes but the
+  process does not exit. In one `v0.7` run with the 336 MB fixture the file was also not rewritten; what happens
+  to the file in 0.6.0 was not checked. Saving Atlas Box took about 9 s in 0.6.0 and takes about 2 s in the window
+  now, which narrows the opening but does not close it. Quit after a finished save is normal. Not checked on a real
+  display.
 
