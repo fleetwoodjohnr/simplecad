@@ -535,3 +535,8 @@ throughout: window tests 1.64× the earlier run's median time, but also the Rust
 `npm run dist` (+50%) and the engine library's load (+55%), while Windows was unchanged. Local gate: 113 engine tests,
 typecheck, 63 unit tests, 145/145 packaged window tests with `--fail-on-flaky-tests`, `oracle.mjs check`, originals
 unchanged.
+
+Release dry run 46499460383 (`1bdb323`): at first every job passed but Windows, whose window tests passed and whose
+installer upgrade drill then hung until GitHub reported "The hosted runner lost communication with the server"; the
+drill runs only `--version` and `--self-test`, which open no window, and took 191 s on the two earlier runs. Rerunning
+the failed jobs: **every job passed**, the Windows installer drill among them. No tag or release was made.
