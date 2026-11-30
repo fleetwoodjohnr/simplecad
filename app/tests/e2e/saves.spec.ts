@@ -235,3 +235,37 @@ test('Quit during a save, then Save in the unsaved-changes box, writes the file 
   clearTimeout(left)
   expect(existsSync(target)).toBe(true)
 })
+
+// A close can arrive the moment the title changes: whether it must ask has to be right by then, not a frame later.
+test('closing asks about unsaved work from the moment the title says it is unsaved, and only until it says saved', async () => {
+  const { app, page } = await launch()
+  await expect(page.getByTestId('engine-status')).toContainText('24000 mm³')
+  /** Resolves, as the title first reads `title`, with whether a close then would be held back to ask. */
+  const askedWhenTitled = (title: string) => page.evaluate((title) => new Promise<boolean>((resolve) => {
+    const header = document.querySelector('header')!
+    new MutationObserver((_, observer) => {
+      if (![...header.querySelectorAll('span')].some((span) => span.textContent === title)) return
+      observer.disconnect()
+      const closing = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(closing)
+      resolve(closing.defaultPrevented)
+    }).observe(header, { subtree: true, childList: true, characterData: true })
+  }), title)
+  const target = path.join(scratchDir('simplecad-guard-'), 'Guard.scad3')
+  await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ filePath, canceled: false }) }, target)
+
+  for (let round = 1; round <= 5; round++) {
+    // An edit: the title gains its mark.
+    const unsaved = askedWhenTitled(round === 1 ? 'Untitled •' : 'Guard.scad3 •')
+    const field = page.getByLabel('Pull distance')
+    await page.getByLabel('Planar face').selectOption({ label: await page.getByLabel('Planar face').locator('option', { hasText: 'Top · ' }).first().innerText() })
+    await field.fill('1')
+    await field.press('Enter')
+    expect(await unsaved, `round ${round}: asks as soon as the title shows unsaved work`).toBe(true)
+    // A save: the mark goes.
+    const saved = askedWhenTitled('Guard.scad3')
+    await page.keyboard.press(round === 1 ? 'ControlOrMeta+Shift+s' : 'ControlOrMeta+s')
+    expect(await saved, `round ${round}: no longer asks once the title shows it saved`).toBe(false)
+  }
+  await app.close()
+})

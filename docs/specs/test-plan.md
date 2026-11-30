@@ -521,3 +521,17 @@ restart merges them the same way. `history.spec.ts` checks both actions, one Und
 Undo after a restart. Files saved before keep their separate entries. Multi-paste, multi-hole, multi-face and
 multi-colour actions will use the same grouping when they are built. Local gate: 113 engine tests, typecheck, 63 unit
 tests, 144/144 packaged window tests with `--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.
+
+### Closing just after a save or an edit, 2026-11-30
+
+Release dry run 46488982793 (`d71c7de`): every job passed except Apple Silicon macOS, where one window test passed only
+on retry. Its first attempt saved, saw the title show the saved name, then `app.close()` never finished (its trace);
+nothing quit. The "unsaved changes" guard was added and removed by an ordinary React effect, which runs after the
+screen changes, so a close right after saving was still held back to ask. A new test in `saves.spec.ts` watches the
+title and tries to close the moment it changes: on the old code, a close as soon as the title showed saved was still
+held back; with the guard updated as the screen is, five edits and saves in a row behave (and so does the other
+direction, where an edit's mark appears; that one was not seen to fail). The same run's Apple Silicon VM was slower
+throughout: window tests 1.64× the earlier run's median time, but also the Rust compile and tests (+17–22%),
+`npm run dist` (+50%) and the engine library's load (+55%), while Windows was unchanged. Local gate: 113 engine tests,
+typecheck, 63 unit tests, 145/145 packaged window tests with `--fail-on-flaky-tests`, `oracle.mjs check`, originals
+unchanged.

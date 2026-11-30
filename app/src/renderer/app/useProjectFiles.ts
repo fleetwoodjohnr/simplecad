@@ -1,5 +1,5 @@
 // New, open, save, export, import and recovery: everything that reads or writes a project file.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ExportFormat, ModelResult } from '@/shared/engine-protocol'
 import type { OfferedProject } from '@/shared/ipc-types'
 import { exportModel, importModel, markSaved, openProject, resetModel, saveModel } from '../state/engine'
@@ -21,16 +21,19 @@ export function useProjectFiles({ busy, dirty, revision, mutate }: {
   const [recovery, setRecovery] = useState<string>()
   /** Set once the close is allowed, so the unsaved-work guard lets it through. */
   const closing = useRef(false)
-  useEffect(() => {
-    if (!dirty) return
+  // Layout effects run as the screen changes, so a close right after a save or an edit goes by what the title shows.
+  // A guard added and removed by an ordinary effect ran after it: a close just after saving still asked.
+  const dirtyNow = useRef(dirty)
+  useLayoutEffect(() => { dirtyNow.current = dirty }, [dirty])
+  useLayoutEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
-      if (closing.current) return
+      if (closing.current || !dirtyNow.current) return
       event.preventDefault()
       event.returnValue = false
     }
     window.addEventListener('beforeunload', guard)
     return () => window.removeEventListener('beforeunload', guard)
-  }, [dirty])
+  }, [])
   const start = () => {
     if (revision === undefined) return
     mutate(async () => {
