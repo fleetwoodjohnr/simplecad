@@ -278,3 +278,10 @@ The 3,000 operations were moves only, not yet a mix, and without kill-and-recove
 The Stack drag window test was flaky before this change (2 of 12 without it, under load): it read the drag handles
 while a preview redraw had taken them down. It now waits for them to hold still (30/30). Local gate: typecheck,
 62 unit tests, 133/133 packaged window tests with `--fail-on-flaky-tests`. No Rust changed.
+
+Fourth dry run (46347826919, commit `629aaaa`): **every job passed**: audit; engine checks, unit tests and packaging
+on Linux, Windows and both Macs; packaged window tests (Linux job; Windows; macOS arm64; Intel macOS without the
+`@viewport` tests, which its VM cannot draw); installer upgrade drills from 0.4.4 and 0.5.1 on Windows and macOS;
+Linux packages; signing. The draft-release step was skipped: no release or tag was made, and the signed trial files
+are only workflow artifacts. Nothing was checked on real Mac or Windows hardware, and no ARM64 Windows or Linux
+package is built.
