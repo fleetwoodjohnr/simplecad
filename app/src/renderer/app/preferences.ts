@@ -37,3 +37,17 @@ export function usePreferences() {
   }, [loaded])
   return { preferences, apply, loaded }
 }
+
+/** Applies the chosen theme to the page, following the system's when asked to. */
+export function useTheme(chosen: Theme) {
+  const [query] = useState(() => window.matchMedia('(prefers-color-scheme: dark)'))
+  const [system, setSystem] = useState(query.matches)
+  useEffect(() => {
+    const update = () => setSystem(query.matches)
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [query])
+  const dark = chosen === 'system' ? system : chosen === 'dark'
+  useEffect(() => { document.documentElement.classList.toggle('dark', dark) }, [dark])
+  return dark
+}

@@ -473,3 +473,11 @@ unchanged; the every-command test was added after that run and passed on the sam
 window had no panel for it. Every other editable step type opens one (checked against the engine's two lists of
 editable fields). It now opens the settings panel, with the thread's own clearance choices and checkboxes. The tube
 case in `matching-part.spec.ts` edits the clearance, undoes it, and failed before the fix.
+
+### Phase 2, App.tsx split: code moved, 2026-11-30
+
+Moved out of `App.tsx` with no change of logic (2,183 → 1,769 lines): face and pick names and readings
+(`describe.ts`), the theme (`preferences.ts`), Stack & Place's settings, panel, guides and drag (`StackTool.tsx`),
+arrow-key nudge (`useNudge.ts`), the other keys (`useShortcuts.ts`) and the file actions (`useProjectFiles.ts`). The
+key handlers still subscribe again on every render, as before. Local gate: 113 engine tests, typecheck, 63 unit tests,
+142/142 packaged window tests with `--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.

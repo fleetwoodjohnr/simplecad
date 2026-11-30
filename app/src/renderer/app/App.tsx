@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Redo2, Search, Trash2, Undo2, Ungroup } from 'lucide-react'
-import type { ArrangeEdit, BodyHealth, BodyInfo, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, ExportFormat, FaceInfo, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, StackSettings, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
-import { displayLength, type DisplayUnit, type Theme } from '@/shared/preferences'
+import type { ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
+import { displayLength } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe, type SketchSolidEdit } from '@/shared/sketch'
-import type { OfferedProject } from '@/shared/ipc-types'
-import { deleteBodies, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, markSaved, measure, onEngineConnected, onEngineWarning, restartEngine, openProject, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, resetModel, saveModel, showBody, stepHistory } from '../state/engine'
+import { deleteBodies, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
 import { Ribbon } from './Ribbon'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
@@ -21,7 +20,6 @@ import { HingePanel } from './HingePanel'
 import { ClipJointPanel } from './ClipJointPanel'
 import { DraftPanel, type DraftInputs } from './DraftPanel'
 import { ThreadedConnectionPanel } from './ThreadedConnectionPanel'
-import { NUDGE_STEP, worldAxes } from './nudge'
 import { healthChecks, printChecks } from './printability'
 import { ConstructionPanel, constructionLabels, needs, type AxisFrom, type Construction } from './ConstructionPanel'
 import { Viewport, snapped, type ModelHandle } from '../viewport/Viewport'
@@ -30,110 +28,28 @@ import { TitleBar } from './TitleBar'
 import { CommandSearch } from './CommandSearch'
 import { ShapePanel } from './ShapePanel'
 import { SketchEditor } from './SketchEditor'
-import { profileOperations, SketchSolidPanel } from './SketchSolidPanel'
+import { SketchSolidPanel } from './SketchSolidPanel'
 import { defaultHoleSettings, defaultThreadSettings, HolePanel, ThreadPanel } from './HolePanel'
 import { MeasurePanel, type MeasureKind } from './MeasurePanel'
 import { MatchingPartPanel } from './MatchingPartPanel'
 import { PreferencesDialog } from './PreferencesDialog'
-import { usePreferences } from './preferences'
+import { usePreferences, useTheme } from './preferences'
+import { faceLabel, format, pickKey, pointReadings, sketchPlane } from './describe'
+import { defaultStack, StackPanel, stackDragOf, stackGuidesOf } from './StackTool'
+import { useNudge } from './useNudge'
+import { useShortcuts } from './useShortcuts'
+import { useProjectFiles } from './useProjectFiles'
 import { TransformPanel } from './TransformPanel'
 import { defaultTextSettings, TextPanel } from './TextPanel'
 import { defaultOffsetPlane, defaultResize, defaultShell, defaultVent, OffsetPlanePanel, ResizePanel, ShellPanel, VentPanel } from './OffsetPlanePanel'
 import { defaultTextureSettings, TexturePanel } from './TexturePanel'
-import { commands, matchesShortcut, type CommandActions, type CommandId } from './commands'
+import { commands, type CommandActions, type CommandId } from './commands'
 
-function useTheme(chosen: Theme) {
-  const [query] = useState(() => window.matchMedia('(prefers-color-scheme: dark)'))
-  const [system, setSystem] = useState(query.matches)
-  useEffect(() => {
-    const update = () => setSystem(query.matches)
-    query.addEventListener('change', update)
-    return () => query.removeEventListener('change', update)
-  }, [query])
-  const dark = chosen === 'system' ? system : chosen === 'dark'
-  useEffect(() => { document.documentElement.classList.toggle('dark', dark) }, [dark])
-  return dark
-}
-
-const labels = [['Left', 'Right'], ['Front', 'Back'], ['Bottom', 'Top']]
 /** The tools that change the chosen part: refused while the step it waits on has lost an input. */
 const changesBody: CommandId[] = ['move', 'rotate', 'scale', 'mirror', 'rectangularPattern', 'circularPattern', 'combine', 'split',
   'sectionReplace', 'shell', 'draft', 'vent', 'fillet', 'chamfer', 'hinge', 'clipJoint', 'threadedConnection', 'pushPull', 'hole',
   'thread', 'matchingPart', 'text', 'faceTexture', 'stack', 'arrange']
-const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, useGrouping: false })
-const defaultStack: StackSettings = {
-  operation: 'stack', offset: 0, rotation: 0, flip: false, horizontal: 'center', vertical: 'center',
-  horizontalGap: 0, verticalGap: 0
-}
-
-function sketchPlane(face: FaceInfo | undefined, point?: Vec3): SketchPlane | undefined {
-  if (!face?.planar) return
-  const normal = face.normal
-  const candidate: Vec3 = Math.abs(normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]
-  const alignment = candidate.reduce((sum, component, i) => sum + component * normal[i], 0)
-  const projected = candidate.map((component, i) => component - alignment * normal[i])
-  const length = Math.hypot(...projected)
-  return { origin: point ?? face.center, normal, x_axis: projected.map((component) => component / length) as Vec3 }
-}
-
 type ProfileTool = SketchSolidEdit['sketchSolid']['kind']
-
-function faceLabel(face: FaceInfo, bodies: BodyInfo[], unit: DisplayUnit) {
-  const axis = face.normal.findIndex((n) => Math.abs(n) > 0.9999)
-  const side = !face.planar ? 'Curved' : axis < 0 ? 'Slanted' : labels[axis][Number(face.normal[axis] > 0)]
-  const several = bodies.filter((b) => b.visible && !b.empty).length > 1
-  return `${several ? `${bodies[face.body].name} · ` : ''}${side} · ${format.format(displayLength(face.area, unit, 2))} ${unit}²`
-}
-
-function pickKey(pick: MeasurePick) {
-  return pick.kind === 'body' ? `body:${pick.body}` : pick.kind === 'face' ? `face:${pick.face}` :
-    pick.kind === 'edge' ? `edge:${pick.edge}` : `vertex:${pick.body}:${pick.point.map((v) => v.toFixed(4))}`
-}
-
-function StackOptions({ settings, onChange }: { settings: StackSettings; onChange: (next: StackSettings) => void }) {
-  const number = (key: 'offset' | 'rotation' | 'horizontalGap' | 'verticalGap', label: string) => (
-    <label className="grid min-w-0 gap-1">{label}
-      <input type="number" step="any" className={`${inputCls} w-full`} value={settings[key]}
-        onChange={(e) => onChange({ ...settings, [key]: Number(e.target.value) })} />
-    </label>
-  )
-  return <>
-    <label className="grid gap-1">Placement
-      <select className={inputCls} value={settings.operation}
-        onChange={(e) => onChange({ ...settings, operation: e.target.value as StackSettings['operation'] })}>
-        <option value="stack">Stack</option><option value="center">Center</option><option value="concentric">Concentric</option>
-      </select>
-    </label>
-    {settings.operation !== 'concentric' && <div className="grid grid-cols-2 gap-2">
-      <label className="grid gap-1">Horizontal
-        <select className={inputCls} value={settings.horizontal}
-          onChange={(e) => onChange({ ...settings, horizontal: e.target.value as StackSettings['horizontal'] })}>
-          <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
-        </select>
-      </label>
-      <label className="grid gap-1">Vertical
-        <select className={inputCls} value={settings.vertical}
-          onChange={(e) => onChange({ ...settings, vertical: e.target.value as StackSettings['vertical'] })}>
-          <option value="bottom">Bottom</option><option value="center">Center</option><option value="top">Top</option>
-        </select>
-      </label>
-      {number('horizontalGap', 'Horizontal gap')}
-      {number('verticalGap', 'Vertical gap')}
-    </div>}
-    <div className="grid grid-cols-2 gap-2">{number('offset', 'Offset (mm)')}{number('rotation', 'Rotation (°)')}</div>
-    <label className="flex items-center gap-2"><input type="checkbox" checked={settings.flip}
-      onChange={(e) => onChange({ ...settings, flip: e.target.checked })} />Flip</label>
-  </>
-}
-
-/** Two measured points: how far apart, and along each axis, as 0.2.0's point-to-point Measure reported. */
-function pointReadings(points: Vec3[]): Measurement[] {
-  if (points.length < 2) return []
-  const [a, b] = points
-  const d = [0, 1, 2].map((i) => Math.abs(b[i] - a[i]))
-  return [{ label: 'Distance', values: [Math.hypot(...d)], unit: 'mm' },
-    ...d.map((value, i) => ({ label: `Δ${'XYZ'[i]}`, values: [value], unit: 'mm' }))]
-}
 
 export function App() {
   const { preferences, apply: applyPreferences, loaded: preferencesLoaded } = usePreferences()
@@ -142,7 +58,6 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const toggle = () => applyPreferences({ ...preferences, theme: dark ? 'light' : 'dark' })
   const [model, setModel] = useState<ModelResult>()
-  const [fileName, setFileName] = useState('Untitled')
   const [preview, setPreview] = useState<DisplayShape>()
   const [selected, setSelected] = useState<number>()
   const [holePosition, setHolePosition] = useState<Vec3>()
@@ -231,24 +146,12 @@ export function App() {
   const [warnings, setWarnings] = useState<Partial<Record<EngineWarning['warning'], string>>>({})
   useEffect(() => onEngineWarning(({ warning, message }) => setWarnings((now) => ({ ...now, [warning]: message }))), [])
   const [printCheck, setPrintCheck] = useState(false)
-  /** An arrow-key nudge of bodies in progress; a face's lives in `distance`. */
-  const [nudge, setNudge] = useState<{ bodies: number[]; offset: Vec3 }>()
-  const [nudgeCommit, setNudgeCommit] = useState(0)
-  const faceNudge = useRef(false)
-  const nudgeAxes = useRef<[Vec3, Vec3, Vec3]>(undefined)
-  const nudgeKeys = useRef(new Set<string>())
-  const nudgeTimer = useRef(0)
   const [fitPanel, setFitPanel] = useState(false)
   /** The engine's half of the print check, for the shown model. */
   const [health, setHealth] = useState<BodyHealth[]>()
   const [viewportError, setViewportError] = useState('')
   const [busy, setBusy] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
-  const [projectRequested, setProjectRequested] = useState(true)
-  /** How long ago a crashed session left unsaved work, while that is on offer. */
-  const [recovery, setRecovery] = useState<string>()
-  /** Set once the close is allowed, so the unsaved-work guard lets it through. */
-  const closing = useRef(false)
   const busyRef = useRef(false)
   const historyList = useRef<HTMLOListElement>(null)
   const distanceField = useRef<HTMLInputElement>(null)
@@ -714,111 +617,8 @@ export function App() {
     const list = historyList.current
     if (list) list.scrollTop = list.scrollHeight
   }, [stepCount])
-  useEffect(() => {
-    if (!dirty) return
-    const guard = (event: BeforeUnloadEvent) => {
-      if (closing.current) return
-      event.preventDefault()
-      event.returnValue = false
-    }
-    window.addEventListener('beforeunload', guard)
-    return () => window.removeEventListener('beforeunload', guard)
-  }, [dirty])
-  const start = () => {
-    if (revision === undefined) return
-    mutate(async () => {
-      if (dirty && !await window.simplecad.confirmDiscard()) return
-      // Save must not write the new model over the file open until now.
-      await window.simplecad.newFile()
-      const next = await resetModel(revision)
-      setFileName('Untitled')
-      return next
-    }, true)
-  }
-
-  const open = () => {
-    if (revision === undefined) return
-    mutate(async () => {
-      if (dirty && !await window.simplecad.confirmDiscard()) return
-      const file = await window.simplecad.openProject()
-      return file ? finishOpen(revision, file) : undefined
-    }, true)
-  }
-  const finishOpen = async (revision: number, file: OfferedProject) => {
-    const next = await openProject(revision, file.data, file.name)
-    await window.simplecad.acceptProject(file.token)
-    setFileName(file.name)
-    return next
-  }
-  useEffect(() => window.simplecad.onProjectRequested(() => setProjectRequested(true)), [])
-  useEffect(() => {
-    if (busy || revision === undefined || !projectRequested) return
-    setProjectRequested(false)
-    mutate(async () => {
-      const file = await window.simplecad.pendingProject()
-      if (!file || (dirty && !await window.simplecad.confirmDiscard())) return
-      return finishOpen(revision, file)
-    }, true)
-  }, [busy, dirty, projectRequested, revision])
-
-  // Marked saved only once the file is written: a cancelled dialog or a failed write leaves the work unsaved.
-  const save = (saveAs: boolean, close = false) => {
-    if (revision === undefined) return
-    mutate(async () => {
-      const name = await window.simplecad.saveProject(await saveModel(revision), saveAs)
-      if (!name) return
-      setFileName(name)
-      const next = await markSaved(revision)
-      if (close) {
-        closing.current = true
-        void window.simplecad.windowClose()
-      }
-      return next
-    })
-  }
-  const saveRef = useRef(save)
-  const exportProject = (format: ExportFormat) => {
-    if (revision === undefined) return
-    mutate(async () => {
-      await window.simplecad.saveExport(await exportModel(revision, format), format)
-      return undefined
-    })
-  }
-  const importSolid = () => {
-    if (revision === undefined) return
-    mutate(async () => {
-      const file = await window.simplecad.openModel()
-      return file ? importModel(revision, file) : undefined
-    }, true)
-  }
-  saveRef.current = save
-  // The close box can ask while something is still running, a save included; it waits rather than being dropped.
-  const [saveAndClose, setSaveAndClose] = useState(false)
-  useEffect(() => window.simplecad.onSaveAndClose(() => setSaveAndClose(true)), [])
-  useEffect(() => {
-    if (!saveAndClose || busy) return
-    setSaveAndClose(false)
-    saveRef.current(false, true)
-  }, [saveAndClose, busy])
-
-  // Offered once, beside the work rather than in front of it (SimpleCAD 0.4's recovery_bar.py says why).
-  useEffect(() => { void window.simplecad.pendingRecovery().then(setRecovery) }, [])
-  const recover = () => {
-    if (revision === undefined) return
-    setRecovery(undefined)
-    mutate(async () => {
-      if (dirty && !await window.simplecad.confirmDiscard()) return
-      const work = await window.simplecad.recoverWork()
-      if (!work) return
-      const next = await openProject(revision, work.data, work.name, true)
-      setFileName('Recovered work')
-      return next
-    }, true)
-  }
-  const discardRecovery = () => {
-    setRecovery(undefined)
-    void window.simplecad.discardRecovery()
-  }
+  const { fileName, start, open, save, saveRef, exportProject, importSolid, recovery, recover, discardRecovery } =
+    useProjectFiles({ busy, dirty, revision, mutate })
   const toggleBody = (body: number, visible: boolean) => {
     if (revision !== undefined) mutate(() => showBody(revision, body, visible))
   }
@@ -946,46 +746,10 @@ export function App() {
         ? moveBodies(revision, chosenBodies, transform.values.map(Number) as Vec3)
         : applyTransform(revision, { body: chosenBodies[0], transform }), false, chosenBodies)
     } : undefined
-  // Stack & Place by face edges (0.2.0's Align guides): the placed part drags on the target face with its arrows and
-  // the magnets, letting go sets the two gaps, and lines from the face's chosen edges to the part show them.
   const placeNote = stack ? preview?.placement : undefined
-  const onFace = (u: number, v: number): Vec3 =>
-    [0, 1, 2].map((i) => placeNote!.center[i] + placeNote!.u[i] * u + placeNote!.v[i] * v + placeNote!.normal[i] * 0.05) as Vec3
-  /** The gap a side keeps when the part's mounting face's centre is at `at` (the engine's rule, the other way round). */
-  const sideGap = (side: string, at: number, face: [number, number], part: [number, number]) =>
-    side === 'left' || side === 'bottom' ? at + part[0] - face[0]
-      : side === 'right' || side === 'top' ? face[1] - at - part[1]
-      : at - ((face[0] + face[1]) / 2 - (part[0] + part[1]) / 2)
-  const stackGuides = placeNote ? (() => {
-    const { at: [cu, cv], face_u: fu, face_v: fv, part_u: pu, part_v: pv } = placeNote
-    const end = (side: string, face: [number, number], part: [number, number], at: number) =>
-      side === 'left' || side === 'bottom' ? [face[0], at + part[0]] : side === 'right' || side === 'top' ? [face[1], at + part[1]]
-        : [(face[0] + face[1]) / 2, at + (part[0] + part[1]) / 2]
-    const [u0, u1] = end(stackSettings.horizontal, fu, pu, cu)
-    const [v0, v1] = end(stackSettings.vertical, fv, pv, cv)
-    const name = (side: string) => side === 'center' ? 'Centre' : side[0].toUpperCase() + side.slice(1)
-    const mm = (value: number) => `${format.format(displayLength(value, unit))} ${unit}`
-    return {
-      lines: [[onFace(u0, cv), onFace(u1, cv)], [onFace(cu, v0), onFace(cu, v1)]],
-      labels: [
-        { at: onFace((u0 + u1) / 2, cv), text: `${name(stackSettings.horizontal)} ${mm(sideGap(stackSettings.horizontal, cu, fu, pu))}` },
-        { at: onFace(cu, (v0 + v1) / 2), text: `${name(stackSettings.vertical)} ${mm(sideGap(stackSettings.vertical, cv, fv, pv))}` }
-      ]
-    }
-  })() : undefined
-  const stackDrag: TransformView | undefined = placeNote && movingBody !== undefined && model ? {
-    kind: 'move', body: movingBody, bodies: [movingBody], enabled: ready, snap: 0.25, magnets: model.bodies.map((body) => body.name),
-    formatLength: (mm) => `${format.format(displayLength(mm, unit))} ${unit}`,
-    onCommit: ({ values }) => {
-      const delta = values.map(Number)
-      const along = (axis: Vec3) => axis[0] * delta[0] + axis[1] * delta[1] + axis[2] * delta[2]
-      const [cu, cv] = [placeNote.at[0] + along(placeNote.u), placeNote.at[1] + along(placeNote.v)]
-      const round = (value: number) => Math.round(value * 1e6) / 1e6
-      setStackSettings((settings) => ({ ...settings,
-        horizontalGap: round(sideGap(settings.horizontal, cu, placeNote.face_u, placeNote.part_u)),
-        verticalGap: round(sideGap(settings.vertical, cv, placeNote.face_v, placeNote.part_v)) }))
-    }
-  } : undefined
+  const stackGuides = placeNote && stackGuidesOf(placeNote, stackSettings, unit)
+  const stackDrag: TransformView | undefined = placeNote && movingBody !== undefined && model
+    ? stackDragOf(placeNote, movingBody, model.bodies.map((body) => body.name), ready, unit, setStackSettings) : undefined
   const keepStep = (step: StepInfo) => {
     if (revision !== undefined) mutate(() => keepLastGood(revision, { keepStepId: step.id }))
   }
@@ -1357,167 +1121,33 @@ export function App() {
     setMenu({ body: index, ...menuAt(event) })
   }
 
-  // SimpleCAD 0.4's arrow-key nudge. Up and Down push or pull a selected face; with bodies chosen, the arrows step
-  // them along the world axes nearest the screen's (Ctrl+Up and Down into it). A burst commits as one step
-  // 250 ms after the last arrow is let go; Escape drops it.
-  const nudgeBlocked = !!(stack || shapePanel || faceTool || transformKind || bodyTool || edgeTool || hinge || clip || threadPair || construction || arrange ||
-    section || measureKind || sketchTool || matchingPart || sketchEditor || searchOpen || settingsOpen)
-  const cancelNudge = () => {
-    window.clearTimeout(nudgeTimer.current)
-    nudgeKeys.current.clear()
-    nudgeAxes.current = undefined
-    if (faceNudge.current) setDistance('')
-    faceNudge.current = false
-    if (nudge) setPreview(undefined)
-    setNudge(undefined)
-    setNotice('')
+  // An open tool: Escape closes it.
+  const toolEscapable = !!(stack || shapePanel || faceTool || transformKind || bodyTool || edgeTool || hinge || clip || threadPair || construction || arrange ||
+    section || measureKind || sketchTool || matchingPart)
+  const nudgeBlocked = toolEscapable || !!sketchEditor || searchOpen || settingsOpen
+  useNudge({ nudgeBlocked, busy, busyRef, revision, model, selected, chosenBodies, distance, setDistance, setPreview, setNotice,
+    readViewFrame, pull, mutate })
+  const escapeTool = () => {
+    cancelPlacement()
+    cancelShapePanel()
+    closeSketchTool()
+    closeMatching()
+    cancelFaceTool()
+    cancelTransform()
+    closeBodyTool()
+    closeEdgeTool()
+    closeHinge()
+    closeClip()
+    closeDraft()
+    closeThreadPair()
+    closeConstruction()
+    closeArrange()
+    closeSection()
+    closeMeasure()
+    setError('')
   }
-  useEffect(() => {
-    const down = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && (nudge || faceNudge.current)) {
-        event.preventDefault()
-        cancelNudge()
-        return
-      }
-      const direction = ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as Record<string, string>)[event.key]
-      if (!direction || event.defaultPrevented || event.isComposing) return
-      const typing = event.target instanceof HTMLElement && event.target.matches('input, textarea, select, [contenteditable=true]')
-      if (typing || nudgeBlocked || busy || revision === undefined || document.querySelector('[role="menu"]')) return
-      if (event.repeat && !nudgeKeys.current.has(event.key)) return
-      const depth = (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey
-      const plain = !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
-      const vertical = direction === 'up' || direction === 'down'
-      if (!plain && !(depth && vertical)) return
-      const sign = direction === 'right' || direction === 'up' ? 1 : -1
-      const step = (value: number, by: number) => Math.round((value + by * NUDGE_STEP) * 1e9) / 1e9
-      // A clicked face is chosen with its part: Up and Down still push or pull the face, as in 0.5.1, and Left and
-      // Right (or Ctrl+Up/Down) move the part.
-      const faceFirst = selected !== undefined && (!chosenBodies.length ||
-        (chosenBodies.length === 1 && chosenBodies[0] === model?.shape.faces[selected]?.body))
-      if (!nudge && faceFirst && (!chosenBodies.length || (vertical && !depth))) {
-        if (depth || !vertical) return
-        faceNudge.current = true
-        const amount = step(Number(distance) || 0, sign)
-        setDistance(String(amount))
-        setNotice(`${amount >= 0 ? 'Adding' : 'Removing'} ${Math.abs(amount).toFixed(2)} mm — arrows continue, Esc cancels`)
-      } else {
-        const bodies = nudge?.bodies ?? chosenBodies
-        if (!bodies.length || faceNudge.current) return
-        if (!nudgeAxes.current) {
-          const view = readViewFrame.current?.()
-          if (!view) return
-          nudgeAxes.current = worldAxes(view)
-        }
-        const [right, up, forward] = nudgeAxes.current
-        const axis = depth ? forward : vertical ? up : right
-        const offset = (nudge?.offset ?? [0, 0, 0]).map((value, i) => step(value, axis[i] * sign)) as Vec3
-        setNudge({ bodies, offset })
-        setNotice(`Moving ${Math.hypot(...offset).toFixed(2)} mm — arrows continue, Esc cancels`)
-      }
-      event.preventDefault()
-      nudgeKeys.current.add(event.key)
-      window.clearTimeout(nudgeTimer.current)
-    }
-    const up = (event: KeyboardEvent) => {
-      if (!nudgeKeys.current.delete(event.key) || nudgeKeys.current.size) return
-      nudgeTimer.current = window.setTimeout(() => setNudgeCommit((n) => n + 1), 250)
-    }
-    window.addEventListener('keydown', down)
-    window.addEventListener('keyup', up)
-    return () => {
-      window.removeEventListener('keydown', down)
-      window.removeEventListener('keyup', up)
-    }
-  })
-  useEffect(() => {
-    if (!nudge || nudge.bodies.length !== 1 || revision === undefined) return
-    let active = true
-    const values = nudge.offset.map(String) as [string, string, string]
-    const timer = window.setTimeout(() => {
-      void previewTransform(revision, { body: nudge.bodies[0], transform: { kind: 'move', values } })
-        .then((next) => { if (active) setPreview(next) }, () => { if (active) setPreview(undefined) })
-    }, 48)
-    return () => { active = false; window.clearTimeout(timer) }
-  }, [nudge, revision])
-  useEffect(() => {
-    if (!nudgeCommit || revision === undefined) return
-    if (busyRef.current) {
-      nudgeTimer.current = window.setTimeout(() => setNudgeCommit((n) => n + 1), 100)
-      return
-    }
-    if (faceNudge.current) {
-      faceNudge.current = false
-      const amount = Number(distance)
-      if (amount) pull(amount)
-      else setDistance('')
-      return
-    }
-    const done = nudge
-    nudgeAxes.current = undefined
-    setNudge(undefined)
-    setPreview(undefined)
-    if (!done || done.offset.every((value) => Math.abs(value) < 1e-9)) return setNotice('')
-    const values = done.offset.map(String) as [string, string, string]
-    mutate(() => done.bodies.length === 1
-      ? applyTransform(revision, { body: done.bodies[0], transform: { kind: 'move', values } })
-      : moveBodies(revision, done.bodies, done.offset))
-  }, [nudgeCommit])
-
-  useEffect(() => {
-    const handle = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || event.isComposing || sketchEditor) return
-      if (matchesShortcut(event, 'Mod-K')) {
-        event.preventDefault()
-        setSearchOpen((shown) => !shown)
-        return
-      }
-      if (searchOpen || settingsOpen || document.querySelector('[role="menu"]')) return
-      if (!busy && (stack || shapePanel || faceTool || transformKind || bodyTool || edgeTool || hinge || clip || threadPair || construction || arrange || section || measureKind || sketchTool || matchingPart) && event.key === 'Escape') {
-        event.preventDefault()
-        cancelPlacement()
-        cancelShapePanel()
-        closeSketchTool()
-        closeMatching()
-        cancelFaceTool()
-        cancelTransform()
-        closeBodyTool()
-        closeEdgeTool()
-        closeHinge()
-        closeClip()
-        closeDraft()
-        closeThreadPair()
-        closeConstruction()
-        closeArrange()
-        closeSection()
-        closeMeasure()
-        setError('')
-        return
-      }
-      const typing = event.target instanceof HTMLElement && event.target.matches('input, textarea, select, [contenteditable=true]')
-      // As 0.2.0's tools: Enter applies the open one, wherever the focus is but a field or a button of its own.
-      if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !typing &&
-        // A segmented choice is a radio: Enter there applies, as it submits a form from a native radio.
-        !(event.target instanceof HTMLElement && event.target.matches('button:not([role="radio"]), a, [role="menuitem"], summary'))) {
-        const form = document.querySelector<HTMLFormElement>('[data-tool-panel] form')
-        if (form) {
-          event.preventDefault()
-          form.requestSubmit()
-          return
-        }
-      }
-      for (const id of ['newBox', 'open', 'save', 'saveAs', 'importModel', 'undo', 'redo', 'fit', 'delete', 'selectAll'] as const) {
-        if (!actions[id].enabled || (typing && ['undo', 'redo', 'fit', 'delete', 'selectAll'].includes(id))) continue
-        // A Mac's delete key is Backspace.
-        const backspace = id === 'delete' && event.key === 'Backspace' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
-        if (!backspace && !matchesShortcut(event, commands[id].shortcut)) continue
-        event.preventDefault()
-        actions[id].run()
-        return
-      }
-    }
-    window.addEventListener('keydown', handle)
-    return () => window.removeEventListener('keydown', handle)
-  })
+  useShortcuts({ busy, sketchEditorOpen: !!sketchEditor, searchOpen, settingsOpen, toggleSearch: () => setSearchOpen((shown) => !shown),
+    escape: toolEscapable ? escapeTool : undefined, actions })
 
 
   // As the rest of the Simple suite: look for a new release 10 s after start, then hourly; the main process lets one
@@ -1637,24 +1267,10 @@ export function App() {
               onRemove={(key) => key.startsWith('point:') ? setMeasurePoints((points) => points.filter((_, i) => `point:${i}` !== key))
                 : setMeasurePicks((picks) => picks.filter((pick) => pickKey(pick) !== key))}
               onClose={closeMeasure} />}
-            {stack && model && (
-              <section aria-label="Stack & Place" className="grid max-h-[50%] shrink-0 gap-2 overflow-auto text-xs">
-                <label className="grid gap-1">Target face
-                  <select value={target ?? ''} className={inputCls} disabled={busy}
-                    onChange={(e) => pickTarget(e.target.value === '' ? undefined : Number(e.target.value))}>
-                    <option value="">Select a target face</option>
-                    {model.shape.faces.map((face, i) => face.body === movingBody ? null : <option key={i} value={i}>{faceLabel(face, model.bodies, unit)}</option>)}
-                  </select>
-                </label>
-                <StackOptions settings={stackSettings} onChange={setStackSettings} />
-                <div className="flex gap-2">
-                  <Btn size="sm" variant="primary" disabled={!canPlace} onClick={() => {
-                    if (canPlace) mutate(() => applyStack(revision, placement))
-                  }}>Place</Btn>
-                  <Btn size="sm" disabled={busy} onClick={() => { cancelPlacement(); setError('') }}>Cancel</Btn>
-                </div>
-              </section>
-            )}
+            {stack && model && <StackPanel faces={model.shape.faces} movingBody={movingBody} label={(face) => faceLabel(face, model.bodies, unit)}
+              target={target} onTarget={pickTarget} settings={stackSettings} onSettings={setStackSettings} busy={busy} canPlace={canPlace}
+              onPlace={() => { if (canPlace) mutate(() => applyStack(revision, placement)) }}
+              onCancel={() => { cancelPlacement(); setError('') }} />}
             {model && transformKind && revision !== undefined && <TransformPanel key={transformKind}
               kind={transformKind} body={transformBody} bodies={model.bodies} busy={busy}
               snap={transformSnap} onSnap={setTransformSnap}
