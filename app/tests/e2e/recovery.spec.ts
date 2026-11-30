@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -48,6 +48,42 @@ test('unsaved work is autosaved, and offered back after a crash', async () => {
   await expect(offer).toBeHidden()
 
   // Closed without saving, on purpose: a clean exit, so no work is left to offer.
+  await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1 })
+  await closeWindow(app, page)
+  await expect.poll(() => readdirSync(recovery)).toEqual([])
+})
+
+test('a restarted engine starts from the kept base and undoes past it', async () => {
+  const recovery = mkdtempSync(path.join(tmpdir(), 'scad-recovery-'))
+  const { app, page } = await launch({ env: { SIMPLECAD_RECOVERY_DIR: recovery, SIMPLECAD_AUTOSAVE_SECONDS: '1', SIMPLECAD_ENGINE_DRILL: '1' } })
+  let log = ''
+  app.process().stderr?.on('data', (data) => { log += String(data) })
+  const status = page.getByTestId('engine-status')
+  await expect(status).toHaveText(/24000 mm³/)
+  await pullTop(page, '-2')
+  await expect(status).toHaveText(/21600 mm³/)
+  await pullTop(page, '-2')
+  await expect(status).toHaveText(/19200 mm³/)
+  await expect.poll(() => log).toContain('base kept at edit 2')
+  const session = readdirSync(recovery).find((f) => f.endsWith('.scad3'))!
+  expect(readdirSync(recovery).sort()).toEqual([session, `${session}.base`, `${session}.base.json`])
+  // Nothing changed since, so the autosaves that follow write nothing.
+  const written = statSync(path.join(recovery, session)).mtimeMs
+  await page.waitForTimeout(2500)
+  expect(statSync(path.join(recovery, session)).mtimeMs).toBe(written)
+  await page.evaluate(() =>
+    (window as unknown as { simplecadDrill: { crashEngine(): Promise<unknown> } }).simplecadDrill.crashEngine().catch(() => {}))
+  await expect(page.getByTestId('engine-connections')).toHaveText('2')
+  await expect(status).toHaveText(/19200 mm³/)
+  await expect.poll(() => log).toContain('restored 2 edits, 2 of them from the base')
+  const undo = page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Undo', exact: true })
+  await undo.click()
+  await expect(status).toHaveText(/21600 mm³/)
+  await undo.click()
+  await expect(status).toHaveText(/24000 mm³/)
+  // An edit made over the steps the base holds ends it.
+  await pullTop(page, '5')
+  await expect(status).toHaveText(/30000 mm³/)
   await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1 })
   await closeWindow(app, page)
   await expect.poll(() => readdirSync(recovery)).toEqual([])

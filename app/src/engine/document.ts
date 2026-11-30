@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto'
 import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared/sketch'
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
@@ -19,6 +20,9 @@ const LAYS = [[0, 0, 0], [90, 0, 0], [180, 0, 0], [270, 0, 0], [0, 90, 0], [0, 2
 const SEVERITY = { ok: 0, note: 1, warning: 2 }
 
 export { combine, type PartDisplay } from '../shared/display'
+
+const baseKey = (session: string, source: Source, historyOffset: number, edits: Step[]) =>
+  createHash('sha256').update(JSON.stringify([session, source, historyOffset, edits])).digest('hex')
 
 export interface Shape {
   /** The engine's shape behind this wrapper: a step hands back an unchanged body's shape in a new wrapper. */
@@ -94,7 +98,22 @@ function initialState({ bodies, visible, project }: Opened): State {
   return { bodies: bodies.map((body, index) => ({ ...body, visible: visible[index] })), project }
 }
 
+/** A saved copy of one point of the session, kept so a restarted engine need not replay the edits before it.
+ * `data` is the file `snapshot` writes when the newest point is shown. */
+export interface Base { data: Uint8Array; meta: BaseMeta }
+export interface BaseMeta {
+  /** Of the session, its source and the edits the copy holds. */
+  key: string
+  edits: number
+  /** The undo depth of every point up to the copy's own, relative to it. */
+  depths: number[]
+}
+
 export class EngineDocument {
+  /** This opened document, which a restarted engine carries on. */
+  private session: string = randomUUID()
+  /** How many edits the kept base holds; 0 when none is kept. */
+  private based = 0
   private source: Source = { kind: 'box' }
   /** The point where editing began and the points created in this session; those far from the shown one are let go
    * (`trim`). The first and the newest are always kept. */
@@ -131,7 +150,9 @@ export class EngineDocument {
 
   constructor(
     private newBox: () => Opened,
-    private read: (data: Uint8Array) => Opened
+    private read: (data: Uint8Array) => Opened,
+    /** Called when the kept base stops being part of this session. */
+    private dropBase: () => void = () => {}
   ) {
     this.states = [initialState(newBox())]
   }
@@ -173,12 +194,13 @@ export class EngineDocument {
   reset(revision: number): ModelResult {
     this.checkRevision(revision)
     this.install({ kind: 'box' }, this.newBox())
+    this.forgetBase()
     return this.model()
   }
 
   /** After an engine restart: the window's last checkpoint, with the file's bytes when it came from one. */
-  restore(checkpoint: Checkpoint, data?: Uint8Array, imported: ImportSource[] = []): ModelResult {
-    const steps = this.replay(checkpoint, data, imported)
+  restore(checkpoint: Checkpoint, data?: Uint8Array, imported: ImportSource[] = [], kept?: Base): ModelResult {
+    const steps = this.replay(checkpoint, data, imported, kept)
     let next
     while (!(next = steps.next()).done);
     return next.value
@@ -186,18 +208,25 @@ export class EngineDocument {
 
   /** `restore`, pausing after each replayed edit: states let go are only freed on a later turn of the event loop, so
    * a long replay run in one go held every one of them. */
-  *replay(checkpoint: Checkpoint, data?: Uint8Array, imported: ImportSource[] = []): Generator<void, ModelResult> {
+  *replay(checkpoint: Checkpoint, data?: Uint8Array, imported: ImportSource[] = [], kept?: Base): Generator<void, ModelResult> {
     if (this.revision !== 0) throw new Error('This session is already open.')
     if (checkpoint.source.kind === 'file' && !data) throw new Error('Open the project again to keep editing it.')
     const opened = checkpoint.source.kind === 'box' ? this.newBox() : this.read(data!)
     const { cursor, historyOffset, saved, shown } = checkpoint
     const initial = initialState(opened)
     const base = historyOffset ? this.moveInherited(initial, historyOffset) : initial
-    const states: (State | undefined)[] = [base]
+    let states: (State | undefined)[] = [base]
     const depths: number[] = []
+    // Replay starts at the kept base when it is this session's; the points before it are rebuilt when reached.
+    const resumed = kept && this.resume(kept, checkpoint, base)
+    const start = resumed ? kept.meta.edits : 0
+    if (resumed) {
+      states = [base, ...Array<undefined>(start - 1), resumed]
+      for (let i = 1; i < start; i++) depths[i] = undoDepth(resumed) + kept.meta.depths[i]
+    }
     const sources = new Map(imported.map(({ importId, data }) => [importId, data]))
     const window = historyWindow()
-    for (const step of checkpoint.edits) {
+    for (const step of checkpoint.edits.slice(start)) {
       this.replayHidden = new Set(step.hidden)
       try {
         states.push(this.execute(states[states.length - 1]!, step, sources))
@@ -205,7 +234,7 @@ export class EngineDocument {
         this.replayHidden = undefined
       }
       const old = states.length - 2 - window
-      if (old > 0) {
+      if (old > 0 && states[old]) {
         depths[old] = undoDepth(states[old]!)
         states[old] = undefined
       }
@@ -229,13 +258,57 @@ export class EngineDocument {
     this.saved = saved
     this.visibility = new Map(shown)
     this.imports = sources
+    this.session = checkpoint.session ?? this.session
+    if (resumed) this.based = start
+    else this.forgetBase()
     return this.model()
+  }
+
+  private resume({ data, meta }: Base, checkpoint: Checkpoint, first: State): State | undefined {
+    try {
+      const { session, source, historyOffset, edits } = checkpoint
+      if (!session || !(meta.edits > 0 && meta.edits <= edits.length) || meta.depths.length !== meta.edits + 1 ||
+          meta.key !== baseKey(session, source, historyOffset, edits.slice(0, meta.edits))) return
+      const state = initialState(this.read(data))
+      return undoDepth(state) + meta.depths[0] === undoDepth(first) ? state : undefined
+    } catch {
+      // Unreadable: every edit is replayed instead.
+      return
+    }
+  }
+
+  /** What to keep beside `snapshot()` as a base; nothing unless the newest point of this session is shown. */
+  baseMeta(): BaseMeta | undefined {
+    const edits = this.edits.length
+    if (!edits || this.inherited || this.cursor !== edits) return
+    const newest = undoDepth(this.states[edits]!)
+    return { key: baseKey(this.session, this.source, this.historyOffset, this.edits), edits,
+      depths: Array.from({ length: edits + 1 }, (_, i) => {
+        const state = this.states[i]
+        return (state ? undoDepth(state) : this.depths[i]) - newest
+      }) }
+  }
+
+  /** How many edits the base holds; after a restart, how many did not need replaying. */
+  get keptEdits() {
+    return this.based
+  }
+
+  /** The base for `meta` is written. */
+  keptBase(meta: BaseMeta) {
+    this.based = meta.edits
+  }
+
+  private forgetBase() {
+    this.based = 0
+    this.dropBase()
   }
 
   /** A recovered file is work never saved: it opens unsaved. */
   open(data: Uint8Array, name: string, revision: number, recovered = false): ModelResult {
     this.checkRevision(revision)
     this.install({ kind: 'file', name }, this.read(data), recovered ? null : 0)
+    this.forgetBase()
     return this.model()
   }
 
@@ -335,6 +408,11 @@ export class EngineDocument {
     return last.project.save(behind())
   }
 
+  /** Changes with everything that changes the model. */
+  get version() {
+    return this.revision
+  }
+
   get unsaved() {
     return this.cursor !== this.saved
   }
@@ -414,6 +492,8 @@ export class EngineDocument {
     const state = 'importId' in step ? this.execute(current, step, sources) : this.prepare(step)
     this.markStale([...(fork ? [] : this.states.slice(0, this.cursor)), current])
     this.imports = sources
+    // Its edits are about to be replaced: a restart must not start from it, even should the same edits be made again.
+    if (retained.length < this.based) this.forgetBase()
     const hidden = current.bodies.flatMap((body, i) => this.isVisible(body) ? [] : [i])
     this.edits = [...retained, hidden.length ? { ...step, hidden } : step]
     // The saved point is gone from the history once a new step replaces what followed it.
@@ -449,11 +529,12 @@ export class EngineDocument {
   }
 
   private checkpoint(): Checkpoint {
-    return { source: this.source, edits: this.edits, cursor: this.cursor, historyOffset: this.historyOffset,
+    return { session: this.session, source: this.source, edits: this.edits, cursor: this.cursor, historyOffset: this.historyOffset,
       shown: [...this.visibility], saved: this.saved }
   }
 
   private install(source: Source, opened: Opened, saved: number | null = 0) {
+    this.session = randomUUID()
     this.source = source
     this.states = [initialState(opened)]
     this.depths = []

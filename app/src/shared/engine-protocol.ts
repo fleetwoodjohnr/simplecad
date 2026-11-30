@@ -308,6 +308,8 @@ export type StackStep = { moving: FacePick; target: FacePick; settings: StackSet
 export type Step = { hidden?: number[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStep | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | DeleteEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
 
 export interface Checkpoint {
+  /** The opened document's own ID: a kept base is only used for the session that wrote it. */
+  session?: string
   source: Source
   edits: Step[]
   /** The saved history position where this session's first edit was made, relative to open. */
@@ -744,6 +746,7 @@ function isViewFrame(value: unknown): value is ViewFrame {
 export function isCheckpoint(value: unknown): value is Checkpoint {
   if (!value || typeof value !== 'object') return false
   const model = value as Partial<Checkpoint>
+  if (model.session !== undefined && !(typeof model.session === 'string' && model.session.length <= 64)) return false
   const offset = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && Math.abs(n) <= 0x7fffffff
   return isSource(model.source) && Array.isArray(model.edits) &&
     model.edits.every((step) => isStep(step) && (step.hidden === undefined ||

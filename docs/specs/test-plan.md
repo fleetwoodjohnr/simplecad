@@ -263,7 +263,7 @@ off (probe `build/probe/replay.test.ts`, not in the repository):
 
 | | before | now: a collection every 10th request or replayed edit |
 |---|---|---|
-| 3,000 live edits | killed after about 2,000 (over 4 GB) | finish, peak 2.5 GB |
+| 3,000 live edits, nothing written | killed after about 2,000 (over 4 GB) | finish, peak 2.5 GB (3.3 GB when a snapshot is also written) |
 | Replaying 800 edits after an engine restart | peak 8.2 GB (8 GB limit) | peak 1.0 GB |
 | Replaying 3,000 edits | not possible in 4 GB | peak 2.4 GB, **518 s** |
 
@@ -285,3 +285,34 @@ on Linux, Windows and both Macs; packaged window tests (Linux job; Windows; macO
 Linux packages; signing. The draft-release step was skipped: no release or tag was made, and the signed trial files
 are only workflow artifacts. Nothing was checked on real Mac or Windows hardware, and no ARM64 Windows or Linux
 package is built.
+
+### Phase 3, recovery from a base, 2026-11-29
+
+After an engine restart, replay now starts from a **base**: the newest autosave that held the newest point, kept as a
+hard link beside it, with the session's ID, a hash of its source and edits, and the undo depths below it. It is used
+only when all of these match and its undo depth agrees; otherwise every edit is replayed, as before. It is removed
+as soon as a new edit replaces a step it covers, and when another model is opened. Undo still takes one press per
+step, below the base too. It does not change what "Recover" offers after the whole app closes.
+
+Two related changes: requests now run one at a time (since replay learned to pause, a request could have run against
+a half-restored model; never observed), and autosave skips a model that has not changed (it rewrote the whole file
+every 90 s).
+
+Same probe and 4 GB limit, 3,000 moves on the Atlas Box copy, base written at edit 2,950:
+
+| | full replay | from the base |
+|---|---|---|
+| Restore after an engine restart | 518 s | about 15 s (42.9 s less the 28.1 s of undos timed with it) |
+| Peak memory of that process | 2.4 GB | 3.1 GB (includes the 120 undos) |
+
+**Open, measured here:** writing the base's snapshot (230 MB at 2,950 edits) took **6.8 s**, and an autosave blocks
+the engine for that long. Undo after the restart took about **234 ms** a step at that depth, including the probe's
+forced collection at every step: over the 150 ms Undo gate, and not yet compared with a live session at the same
+depth. Both, and the growth in edit time, need profiling. A replayed repair or keep of a step made in the same
+session may fail, since such steps get new IDs (not yet reproduced; edits of such steps are handled).
+
+Tests: `history.spec.ts` restarts from a base through random edits, undos, redos and saved files, walking every
+point afterwards, and refuses mismatched and damaged bases; each of four safeguards removed makes it fail.
+`recovery.spec.ts` crashes the real engine and checks that it starts from the base and undoes past it. Local gate:
+typecheck, 63 unit tests, 135/135 packaged window tests with `--fail-on-flaky-tests`, `oracle.mjs check`, originals
+unchanged.

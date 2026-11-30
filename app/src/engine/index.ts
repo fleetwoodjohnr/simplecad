@@ -1,10 +1,10 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { checkRendererRequest, type BodyHealth, type EngineResponse, type Measurement, type MeshFormat, type ModelResult } from '../shared/engine-protocol'
 import { defaultPrinter } from '../shared/printing'
-import { EngineDocument, type Project, type Shape } from './document'
+import { EngineDocument, type Base, type Project, type Shape } from './document'
 import { partsToSend } from '../shared/display'
 
 interface PortLike {
@@ -38,7 +38,24 @@ const opened = ({ bodies, notes, project }: AddonProject) => ({
   bodies: bodies.map(({ id, name, shape }) => ({ id, name, shape: shape ?? null })),
   visible: bodies.map((b) => b.visible), notes, project
 })
-const document = new EngineDocument(() => opened(addon.newProject()), (data) => opened(addon.openProject(buffer(data))))
+const autosaveFile = process.env.SIMPLECAD_AUTOSAVE_FILE
+/** The newest autosave kept as this session's base, so a restarted engine replays only the edits after it. */
+const baseFile = autosaveFile && `${autosaveFile}.base`
+function dropBase() {
+  // The description first: a base without one is never read.
+  if (baseFile) for (const file of [`${baseFile}.json`, baseFile]) rmSync(file, { force: true })
+}
+function readBase(): Base | undefined {
+  try {
+    return { meta: JSON.parse(readFileSync(`${baseFile}.json`, 'utf8')), data: readFileSync(baseFile!) }
+  } catch {
+    return undefined
+  }
+}
+const document = new EngineDocument(() => opened(addon.newProject()), (data) => opened(addon.openProject(buffer(data))),
+  () => {
+    try { dropBase() } catch { /* the document's own check still refuses a base that does not match */ }
+  })
 timing('new box made')
 let port: PortLike | null = null
 let served = false
@@ -64,6 +81,7 @@ async function restore(...args: Parameters<EngineDocument['replay']>) {
     const steps = document.replay(...args)
     let next
     while (!(next = steps.next()).done) if (reclaim()) await new Promise((resolve) => setImmediate(resolve))
+    timing(`restored ${args[0].edits.length} edits, ${document.keptEdits} of them from the base`)
     return next.value
   } finally {
     restoring = false
@@ -111,7 +129,7 @@ async function onRenderer(channel: PortLike, data: unknown) {
     switch (req.op) {
       case 'model': result = document.model(); break
       case 'reset': result = document.reset(req.revision); break
-      case 'restore': result = await restore(req.checkpoint, req.data, req.imports); break
+      case 'restore': result = await restore(req.checkpoint, req.data, req.imports, readBase()); break
       case 'open': result = document.open(req.data, req.name, req.revision, req.recovered); break
       case 'preview':
       case 'previewFace':
@@ -189,19 +207,47 @@ async function onRenderer(channel: PortLike, data: unknown) {
 
 // Unsaved work goes to this session's recovery file every so often, beside the requests: written whole and
 // moved into place, so a crash mid-write leaves the last one. Saved work needs none.
-const autosaveFile = process.env.SIMPLECAD_AUTOSAVE_FILE
+/** The model last written: writing a large project holds up every request, so not again until it changes. */
+let autosaved: number | undefined
 function autosave(file: string) {
   if (restoring) return
   try {
-    if (!document.unsaved) return rmSync(file, { force: true })
+    if (!document.unsaved) {
+      autosaved = undefined
+      return rmSync(file, { force: true })
+    }
+    if (document.version === autosaved) return
     mkdirSync(path.dirname(file), { recursive: true })
     writeFileSync(`${file}.part`, document.snapshot())
     renameSync(`${file}.part`, file)
+    keepBase(file)
+    autosaved = document.version
   } catch {
     // Autosave must never interrupt the work it protects.
   }
 }
+/** The autosave just written is also the base when it holds the newest point: linked, so it costs no second write. */
+function keepBase(file: string) {
+  const meta = document.baseMeta()
+  if (!meta) return
+  dropBase()
+  rmSync(`${baseFile}.part`, { force: true })
+  try {
+    linkSync(file, `${baseFile}.part`)
+  } catch {
+    // A file system without hard links.
+    copyFileSync(file, `${baseFile}.part`)
+  }
+  renameSync(`${baseFile}.part`, baseFile!)
+  writeFileSync(`${baseFile}.json.part`, JSON.stringify(meta))
+  renameSync(`${baseFile}.json.part`, `${baseFile}.json`)
+  document.keptBase(meta)
+  timing(`base kept at edit ${meta.edits}`)
+}
 if (autosaveFile) setInterval(() => autosave(autosaveFile), Number(process.env.SIMPLECAD_AUTOSAVE_SECONDS) * 1000 || 90_000)
+
+// One request at a time: a replay pauses, and nothing may see or change the half-restored session.
+let requests = Promise.resolve()
 
 parent.on('message', (e) => {
   const m = e.data as { type?: string }
@@ -211,6 +257,6 @@ parent.on('message', (e) => {
   held = new Set()
   const channel = e.ports[0]
   port = channel
-  channel.on('message', (ev) => onRenderer(channel, ev.data))
+  channel.on('message', (ev) => { requests = requests.then(() => onRenderer(channel, ev.data)) })
   channel.start()
 })

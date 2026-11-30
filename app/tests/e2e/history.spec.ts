@@ -15,7 +15,37 @@ const opened = ({ bodies, notes, project }: any) => ({
   bodies: bodies.map((b: any) => ({ id: b.id, name: b.name, shape: b.shape ?? null })),
   visible: bodies.map((b: any) => b.visible), notes, project
 })
-const session = () => new EngineDocument(() => opened(addon.newProject()), (data) => opened(addon.openProject(Buffer.from(data))))
+const session = (dropBase?: () => void) =>
+  new EngineDocument(() => opened(addon.newProject()), (data) => opened(addon.openProject(Buffer.from(data))), dropBase)
+
+/** What the engine process keeps beside its autosave, when the newest point is shown. */
+function takeBase(doc: EngineDocument) {
+  const meta = doc.baseMeta()
+  if (!meta) return undefined
+  const base = { data: doc.snapshot(), meta }
+  doc.keptBase(meta)
+  return base
+}
+/** How many edits a restored session did not replay. */
+const startedFrom = (doc: EngineDocument) => doc.keptEdits
+
+/** A restart from the base shows every point of the session as it was first shown. */
+function resumes(checkpoint: any, file: Uint8Array | undefined, base: NonNullable<ReturnType<typeof takeBase>>, timeline: string[], cursor: number, label: string) {
+  const doc = session()
+  let model = doc.restore(checkpoint, file, [], base)
+  expect(startedFrom(doc), `${label}: started from the base`).toBe(base.meta.edits)
+  expect(shown(model), label).toBe(timeline[cursor])
+  for (const to of [0, timeline.length - 1, cursor]) {
+    let at = cursor
+    while (at !== to) {
+      const direction = to > at ? 1 : -1
+      model = doc.step(direction, model.revision)
+      at += direction
+      expect(shown(model), `${label}: point ${at} going ${direction}`).toBe(timeline[at])
+    }
+    cursor = to
+  }
+}
 
 /** What the window shows: each body with its bounds. */
 function shown(model: ModelResult) {
@@ -151,6 +181,7 @@ for (const hidden of [false, true]) {
     let model = doc.apply({ shapeKind: 'cylinder', values: { radius: '8', height: '12' } } as any, doc.model().revision)
     model = doc.apply({ body: 1, transform: { kind: 'move', values: ['40', '0', '0'] } } as any, model.revision)
     if (hidden) model = doc.setVisible(0, false, model.revision)
+    const before = takeBase(doc)!
     // The first edge of the cylinder that takes a fillet; with the box hidden the numbering starts at the cylinder.
     const first = hidden ? 0 : 12
     let filleted: ModelResult | undefined
@@ -163,6 +194,10 @@ for (const hidden of [false, true]) {
     // The window's checkpoint passes the engine's check of what the window may send.
     expect(() => checkRendererRequest({ id: 1, op: 'restore', checkpoint: filleted!.checkpoint })).not.toThrow()
     expect(shown(session().restore(filleted!.checkpoint))).toBe(shown(filleted!))
+    // And from a base kept before that step, whose bodies are read from a saved file.
+    const resumed = session()
+    expect(shown(resumed.restore(filleted!.checkpoint, undefined, [], before))).toBe(shown(filleted!))
+    expect(startedFrom(resumed)).toBe(before.meta.edits)
   })
 }
 
@@ -178,7 +213,10 @@ for (const window of [1, 2, 5]) for (const seed of [1, 2, 3]) {
       let serial = 0
       const move = (doc: EngineDocument, model: ModelResult) =>
         doc.apply({ body: 0, transform: { kind: 'move', values: [String(++serial % 37 + 1), String(serial), '0'] } } as any, model.revision)
-      let doc = session()
+      let base: ReturnType<typeof takeBase>
+      const drop = () => { base = undefined }
+      let resumedChecks = 0
+      let doc = session(drop)
       let model = doc.model()
       let timeline = [shown(model)], cursor = 0
       let file: Uint8Array | undefined
@@ -189,8 +227,9 @@ for (const window of [1, 2, 5]) for (const seed of [1, 2, 3]) {
         file = doc.save(model.revision)
         // In a saved file the starting box is a step too: undone, nothing is left.
         timeline = [JSON.stringify([[0]]), ...timeline]
-        doc = session()
+        doc = session(drop)
         model = doc.open(file, 'x.scad3', doc.model().revision)
+        base = undefined
         cursor = 4
         expect(shown(model)).toBe(timeline[cursor])
       }
@@ -201,6 +240,7 @@ for (const window of [1, 2, 5]) for (const seed of [1, 2, 3]) {
           model = move(doc, model)
           timeline = [...timeline.slice(0, ++cursor), shown(model)]
           log.push('edit')
+          if (random(3) === 0) base = takeBase(doc) ?? base
         } else {
           const direction = choice < 7 ? -1 : 1
           // A run of steps, so the walk reaches past the window.
@@ -222,11 +262,48 @@ for (const window of [1, 2, 5]) for (const seed of [1, 2, 3]) {
             expect(shown(reopened), `redo of the file saved at step ${i}`).toBe(timeline[at])
           }
           expect(shown(session().restore(model.checkpoint, file)), `restart at step ${i}`).toBe(timeline[cursor])
+          // The base still kept is a prefix of this session, however the walk has gone since it was taken.
+          if (base) {
+            resumes(model.checkpoint, file, base, timeline, cursor, `restart from the base at step ${i}`)
+            resumedChecks++
+          }
         }
       }
+      expect(resumedChecks, 'restarts from a base were checked').toBeGreaterThan(0)
     } finally {
       if (before === undefined) delete process.env.SIMPLECAD_HISTORY_WINDOW
       else process.env.SIMPLECAD_HISTORY_WINDOW = before
     }
   })
 }
+
+test('a base that no longer matches the session is dropped, and is not used if it is offered anyway', () => {
+  let drops = 0
+  const doc = session(() => drops++)
+  const add = (model: any, radius: number) => doc.apply({ shapeKind: 'cylinder', values: { radius: String(radius), height: '4' } } as any, model.revision)
+  let model = add(add(doc.model(), 5), 6)
+  const base = takeBase(doc)!
+  expect(base.meta.edits).toBe(2)
+  drops = 0
+  // Undone and redone, the base still holds; another edit made over a step it covers ends it.
+  model = doc.step(1, doc.step(-1, model.revision).revision)
+  model = add(model, 7)
+  expect(drops).toBe(0)
+  model = doc.step(-1, doc.step(-1, model.revision).revision)
+  model = add(model, 8)
+  expect(drops).toBe(1)
+  const check = (offered: typeof base, label: string) => {
+    const fresh = session()
+    expect(shown(fresh.restore(model.checkpoint, undefined, [], offered)), label).toBe(shown(model))
+    expect(startedFrom(fresh), label).toBe(0)
+  }
+  check(base, 'another branch')
+  const current = takeBase(doc)!
+  check({ ...current, data: current.data.slice(0, 100) }, 'a damaged file')
+  check({ ...current, meta: { ...current.meta, depths: current.meta.depths.map((d) => d - 1) } }, 'another undo depth')
+  // The same edits in another document are not this session.
+  const other = session()
+  let twin = other.model()
+  for (const radius of [5, 8]) twin = other.apply({ shapeKind: 'cylinder', values: { radius: String(radius), height: '4' } } as any, twin.revision)
+  check(takeBase(other)!, 'another document')
+})

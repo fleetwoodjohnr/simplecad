@@ -23,7 +23,7 @@ Requirements and their results are in [specs/test-plan.md](specs/test-plan.md). 
 |---|---|---|
 | 1 | Baseline: tests, compatibility record, timings, reproductions | done except timings and memory (taken before the history change) |
 | 2 | Repository cleanup: worktrees, one codebase, versions, docs, split `App.tsx` | done except splitting `App.tsx` |
-| 3 | History, empty project, grouped steps, delete, display modes, snapping, panels, threads on shells | in progress: history limit removed; 3,000 edits and their recovery fit in 4 GB; recovery is still slow |
+| 3 | History, empty project, grouped steps, delete, display modes, snapping, panels, threads on shells | in progress: history limit removed; 3,000 edits and their recovery fit in 4 GB; restart replays only the edits since a base. Open: autosave pause, Undo and edit time on very long histories |
 | 4 | Stack and Align as 0.2.0 worked; one Connect tool | not started |
 | 5 | Clipboard, holes, textures, colour, views, controls, measure | not started |
 | 6 | Acceptance tests, long session, performance | not started |
