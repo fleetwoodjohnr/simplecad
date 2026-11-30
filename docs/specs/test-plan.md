@@ -331,3 +331,7 @@ Where edit time grows (probe `build/probe/profile.test.ts`, moves on the Atlas B
 | Other measured parts | under 1 | under 1 | under 1 |
 
 So most of the growth is inside the Rust engine's Move, in proportion to the number of steps. Not yet fixed.
+
+Dry run 46357130070: **every job passed** on the base-recovery code (audit; engine checks, unit tests and packaging
+on Linux, Windows and both Macs; packaged window tests; installer upgrade drills on Windows and macOS; Linux packages;
+signing). The draft-release step was skipped; nothing was released or tagged.
