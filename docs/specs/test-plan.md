@@ -481,3 +481,25 @@ Moved out of `App.tsx` with no change of logic (2,183 → 1,769 lines): face and
 arrow-key nudge (`useNudge.ts`), the other keys (`useShortcuts.ts`) and the file actions (`useProjectFiles.ts`). The
 key handlers still subscribe again on every render, as before. Local gate: 113 engine tests, typecheck, 63 unit tests,
 142/142 packaged window tests with `--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.
+
+### Phase 2, App.tsx split: one open tool, 2026-11-30
+
+About twenty flags became one `ActiveTool` (`activeTool.ts`). The lists that repeated them disagreed, so two panels
+could stack in the view. Reproduced on the old build, one case at a time: Draft then Shape; a saved Move's settings
+then Hole; Clip Joint then History's Edit; and Stack & Place, which is offered over a Clip Joint with a face picked.
+Opening a tool now closes the open one (`tools.spec.ts`).
+
+Where the lists differed on purpose or by habit, each keeps its behaviour under a named rule:
+
+- Choosing nothing (an empty click, or a tool that clears the choice as it opens) leaves Hinge, Clip Joint, Draft and
+  Threaded connection open.
+- A restarted engine also leaves the sketch solid tool, Matching Part and step settings open.
+- With Draft or step settings open, the rest of the window behaves as with no tool: parts can be chosen, dragged,
+  nudged and deleted, and Escape does not close them.
+- A typed pull waits only for Stack, Shape, a face tool, Move/Rotate or Measure; Stack & Place is offered over every
+  tool except Shape, a face tool, Move/Rotate and Measure.
+
+**Open, to decide with the display manager** (each tool needs a clean start and end there): whether Delete and Escape
+should treat Draft and step settings like other tools, and whether a restarted engine should close the tools whose
+picks it keeps. Local gate: 113 engine tests, typecheck, 63 unit tests, 143/143 packaged window tests with
+`--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.

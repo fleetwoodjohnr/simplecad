@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Redo2, Search, Trash2, Undo2, Ungroup } from 'lucide-react'
 import type { ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { displayLength } from '@/shared/preferences'
-import { basePlanes, type SketchPlane, type SketchRecipe, type SketchSolidEdit } from '@/shared/sketch'
+import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
 import { deleteBodies, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
 import { Ribbon } from './Ribbon'
@@ -10,7 +10,7 @@ import { HistoryList, canEdit, keepLabel } from './HistoryList'
 import { SelectionMenu, isMenuKey, type MenuEntry } from './SelectionMenu'
 import { ContextBar, barLabel, selectionTools, type BarActions, type BarTool, type SelectionKind } from './ContextBar'
 import { BodyOperationPanel, bodyOperationLabels, type BodyOperation } from './BodyOperationPanel'
-import { EdgeFinishPanel, type EdgeFinish } from './EdgeFinishPanel'
+import { EdgeFinishPanel } from './EdgeFinishPanel'
 import { ArrangePanel, type ArrangeRole } from './ArrangePanel'
 import { SectionReplacePanel } from './SectionReplacePanel'
 import { StepSettingsPanel } from './StepSettingsPanel'
@@ -21,7 +21,7 @@ import { ClipJointPanel } from './ClipJointPanel'
 import { DraftPanel, type DraftInputs } from './DraftPanel'
 import { ThreadedConnectionPanel } from './ThreadedConnectionPanel'
 import { healthChecks, printChecks } from './printability'
-import { ConstructionPanel, constructionLabels, needs, type AxisFrom, type Construction } from './ConstructionPanel'
+import { ConstructionPanel, constructionLabels, needs, type Construction } from './ConstructionPanel'
 import { Viewport, snapped, type ModelHandle } from '../viewport/Viewport'
 import type { TransformView } from '../viewport/transform'
 import { TitleBar } from './TitleBar'
@@ -30,10 +30,11 @@ import { ShapePanel } from './ShapePanel'
 import { SketchEditor } from './SketchEditor'
 import { SketchSolidPanel } from './SketchSolidPanel'
 import { defaultHoleSettings, defaultThreadSettings, HolePanel, ThreadPanel } from './HolePanel'
-import { MeasurePanel, type MeasureKind } from './MeasurePanel'
+import { MeasurePanel } from './MeasurePanel'
 import { MatchingPartPanel } from './MatchingPartPanel'
 import { PreferencesDialog } from './PreferencesDialog'
 import { usePreferences, useTheme } from './preferences'
+import { blocksPull, blocksStack, keptOnRestart, keptOnSelect, leavesIdle, toolOf, type ActiveTool, type ProfileTool, type ToolOf, type ToolType } from './activeTool'
 import { faceLabel, format, pickKey, pointReadings, sketchPlane } from './describe'
 import { defaultStack, StackPanel, stackDragOf, stackGuidesOf } from './StackTool'
 import { useNudge } from './useNudge'
@@ -49,7 +50,6 @@ import { commands, type CommandActions, type CommandId } from './commands'
 const changesBody: CommandId[] = ['move', 'rotate', 'scale', 'mirror', 'rectangularPattern', 'circularPattern', 'combine', 'split',
   'sectionReplace', 'shell', 'draft', 'vent', 'fillet', 'chamfer', 'hinge', 'clipJoint', 'threadedConnection', 'pushPull', 'hole',
   'thread', 'matchingPart', 'text', 'faceTexture', 'stack', 'arrange']
-type ProfileTool = SketchSolidEdit['sketchSolid']['kind']
 
 export function App() {
   const { preferences, apply: applyPreferences, loaded: preferencesLoaded } = usePreferences()
@@ -61,51 +61,50 @@ export function App() {
   const [preview, setPreview] = useState<DisplayShape>()
   const [selected, setSelected] = useState<number>()
   const [holePosition, setHolePosition] = useState<Vec3>()
-  const [stack, setStack] = useState(false)
-  const [measureKind, setMeasureKind] = useState<MeasureKind>()
+  /** The open tool and what it was opened with; its picks are kept apart. */
+  const [tool, setTool] = useState<ActiveTool>()
+  const stack = tool?.type === 'stack'
+  const shapePanel = tool?.type === 'shape'
+  const editingShape = toolOf(tool, 'shape')?.editing
+  const faceTool = toolOf(tool, 'face')?.op
+  const editingFace = toolOf(tool, 'face')?.editing
+  const transformKind = toolOf(tool, 'transform')?.kind
+  const bodyTool = toolOf(tool, 'body')
+  const edgeTool = toolOf(tool, 'edgeFinish')
+  const hinge = tool?.type === 'hinge'
+  const clip = tool?.type === 'clip'
+  const draftPicks = toolOf(tool, 'draft')?.picks
+  const threadPair = tool?.type === 'threadPair'
+  const construction = toolOf(tool, 'construction')
+  const arrange = toolOf(tool, 'arrange')
+  const section = toolOf(tool, 'section')
+  const measureKind = toolOf(tool, 'measure')?.kind
+  const sketchTool = toolOf(tool, 'sketchSolid')?.kind
+  const matchingPart = tool?.type === 'matchingPart'
+  const editingMove = toolOf(tool, 'stepSettings')?.step
+  /** A tool that takes over the view's clicks and the keys is open. */
+  const toolEngaged = !!tool && !leavesIdle(tool)
+  /** Closes the open tool if it is this one. */
+  const closeTool = (type: ToolType) => setTool((open) => open?.type === type ? undefined : open)
+  /** Changes the open tool's settings if it is this one. */
+  const updateTool = <T extends ToolType>(type: T, change: (open: ToolOf<T>) => Partial<ToolOf<T>>) =>
+    setTool((open) => open?.type === type ? { ...open, ...change(open as ToolOf<T>) } : open)
   /** 0.2.0's point-to-point Measure: the snapped points clicked (a third click starts again). */
   const [measurePoints, setMeasurePoints] = useState<Vec3[]>([])
   const [measurePicks, setMeasurePicks] = useState<MeasurePick[]>([])
   const [measurements, setMeasurements] = useState<Measurement[]>([])
   const [measuring, setMeasuring] = useState(false)
   const [sketchEditor, setSketchEditor] = useState<{ id: string; creating: boolean; recipe: SketchRecipe; facePlane?: SketchPlane }>()
-  const [sketchTool, setSketchTool] = useState<ProfileTool>()
-  const [matchingPart, setMatchingPart] = useState(false)
-  const [shapePanel, setShapePanel] = useState(false)
-  const [editingShape, setEditingShape] = useState<string>()
-  const [transformKind, setTransformKind] = useState<Transform['kind']>()
-  /** A body operation's panel; a Combine opened from the bar starts with its tools and operation. */
-  const [bodyTool, setBodyTool] = useState<{ kind: BodyOperation; editing?: string; tools?: number[]; operation?: string }>()
-  const [edgeTool, setEdgeTool] = useState<{ kind: EdgeFinish; editing?: string }>()
   const [edgePicks, setEdgePicks] = useState<number[]>([])
-  /** The Hinge tool: open or not, its picked edge on the fixed part, and the part that swings. */
-  const [hinge, setHinge] = useState(false)
+  /** The Hinge tool's picked edge on the fixed part, and the part that swings. */
   const [hingeEdge, setHingeEdge] = useState<number>()
   const [hingeSwing, setHingeSwing] = useState<number>()
-  /** The Clip Joint tool: open or not, its two picked faces, and the printer's clearance for each fit. */
-  const [clip, setClip] = useState(false)
-  // Draft: the faces to taper, all of one body; undefined while the tool is closed.
-  const [draftPicks, setDraftPicks] = useState<number[]>()
+  /** Clip Joint's two picked faces, and the printer's clearance for each fit. */
   const [clipPicks, setClipPicks] = useState<number[]>([])
   const [clipFits, setClipFits] = useState<Record<string, number>>()
-  /** The Threaded connection tool: open or not, and its two picked round faces. */
-  const [threadPair, setThreadPair] = useState(false)
+  /** The Threaded connection's two picked round faces. */
   const [threadPicks, setThreadPicks] = useState<number[]>([])
-  /** Arrange's bodies, taken as it opens (or the saved step History is editing), and a face pattern's picks: the
-   * target face or the build plate, a face for bodies to stand on (by body), edges to keep the margin from, and how
-   * far the pattern was dragged. `repicked`: which saved picks an edit makes again. */
-  const [arrange, setArrange] = useState<{
-    bodies: number[]; editing?: string; role?: ArrangeRole; target?: number; targetName?: string; plate: boolean
-    /** A Grid opened from the selection bar, waiting for the face (or the plate) it goes on. */
-    pattern?: 'grid'
-    contacts: Record<number, number>; edges: number[]; move: Vec3; repicked: { target?: true; contacts?: true; edges?: true }
-  }>()
-  /** Section Replace: its picks (the replacement's face, then the target's), or the saved step History is editing. */
-  const [section, setSection] = useState<{ editing?: string }>()
-  /** A saved Move, Rotate, Pull or placement whose settings History is editing. */
-  const [editingMove, setEditingMove] = useState<string>()
   const [sectionPicks, setSectionPicks] = useState<number[]>([])
-  const [construction, setConstruction] = useState<{ kind: Construction; editing?: string; axisFrom: AxisFrom }>()
   const [constructPicks, setConstructPicks] = useState<{ faces: number[]; edges: number[]; points: Vec3[] }>({ faces: [], edges: [], points: [] })
   /** Bodies chosen in the view or the Bodies list (Shift, Ctrl or Cmd adds), e.g. to group them. */
   const [chosenBodies, setChosenBodies] = useState<number[]>([])
@@ -122,8 +121,6 @@ export function App() {
   const [transformBody, setTransformBody] = useState<number>()
   const [transformSnap, setTransformSnap] = useState(0)
   const [transformPivot, setTransformPivot] = useState<Vec3>()
-  const [faceTool, setFaceTool] = useState<FaceOperation['faceOperation']>()
-  const [editingFace, setEditingFace] = useState<string>()
   const [repairing, setRepairing] = useState<string>()
   /** The right-click menu: what was clicked, and where. */
   const [menu, setMenu] = useState<{ x: number; y: number } & ({ face: number } | { body: number } | { step: string } | { view: true })>()
@@ -168,7 +165,7 @@ export function App() {
     setBusy(active)
   }
   const closeMeasure = () => {
-    setMeasureKind(undefined)
+    closeTool('measure')
     setMeasurePoints([])
     setMeasurePicks([])
     setMeasurements([])
@@ -192,25 +189,13 @@ export function App() {
       setPickedFaces([])
       cancelPlacement()
       closeMeasure()
-      setTransformKind(undefined)
-      setBodyTool(undefined)
-      setEdgeTool(undefined)
-      setConstruction(undefined)
-      setArrange(undefined)
-      setSection(undefined)
-      setEditingMove(undefined)
-      setShapePanel(false)
+      setTool((open) => keptOnSelect(open) ? open : undefined)
       setSketchEditor(undefined)
-      setSketchTool(undefined)
-      setMatchingPart(false)
-      setEditingShape(undefined)
-      setFaceTool(undefined)
-      setEditingFace(undefined)
       setRepairing(undefined)
     }
   }
   const cancelPlacement = () => {
-    setStack(false)
+    closeTool('stack')
     setTarget(undefined)
     setTargetView(undefined)
     setStackPrepared(undefined)
@@ -235,16 +220,7 @@ export function App() {
     setDistance('')
     cancelPlacement()
     closeMeasure()
-    setTransformKind(undefined)
-    setBodyTool(undefined)
-    setEdgeTool(undefined)
-    setConstruction(undefined)
-    setArrange(undefined)
-    setSection(undefined)
-    setShapePanel(false)
-    setEditingShape(undefined)
-    setFaceTool(undefined)
-    setEditingFace(undefined)
+    setTool((open) => keptOnRestart(open) ? open : undefined)
     setRepairing(undefined)
     setError('')
     void openSession(generation > 1).then(
@@ -269,7 +245,7 @@ export function App() {
       : undefined,
   [stack, selected, target, stackSettings, targetView])
   useEffect(() => {
-    if (stack || shapePanel || faceTool || transformKind || bodyTool || edgeTool || hinge || clip || threadPair || construction || arrange || section || measureKind || sketchTool || matchingPart) return
+    if (toolEngaged) return
     setPreview(undefined)
     if (busy || selected === undefined || revision === undefined || !Number.isFinite(value) || value === 0) return
     let active = true
@@ -284,7 +260,7 @@ export function App() {
       )
     }, 48)
     return () => { active = false; window.clearTimeout(timer) }
-  }, [busy, selected, revision, value, stack, shapePanel, faceTool, transformKind, bodyTool, edgeTool, hinge, clip, threadPair, construction, arrange, section, measureKind, sketchTool, matchingPart])
+  }, [busy, selected, revision, value, toolEngaged ? tool : undefined])
   // The edge bar's typed size previews as the pull distance does; Enter or its button applies.
   const edgeSize = Number(edgeFinish.size)
   useEffect(() => {
@@ -439,26 +415,26 @@ export function App() {
     }
   }
 
-  const cancelFaceTool = () => { setFaceTool(undefined); setEditingFace(undefined); clearPreview() }
-  const cancelShapePanel = () => { setShapePanel(false); setEditingShape(undefined); clearPreview() }
-  const cancelTransform = () => { setTransformKind(undefined); clearPreview() }
-  const closeBodyTool = () => { setBodyTool(undefined); clearPreview() }
+  const cancelFaceTool = () => { closeTool('face'); clearPreview() }
+  const cancelShapePanel = () => { closeTool('shape'); clearPreview() }
+  const cancelTransform = () => { closeTool('transform'); clearPreview() }
+  const closeBodyTool = () => { closeTool('body'); clearPreview() }
   const measuredEdges = useMemo(() => measurePicks.flatMap((pick) => pick.kind === 'edge' ? [pick.edge] : []), [measurePicks])
   const hingeEdges = useMemo(() => hingeEdge === undefined ? [] : [hingeEdge], [hingeEdge])
-  const closeEdgeTool = () => { setEdgeTool(undefined); setEdgePicks([]); clearPreview() }
-  const closeHinge = () => { setHinge(false); setHingeEdge(undefined); setHingeSwing(undefined); clearPreview() }
-  const closeClip = () => { setClip(false); setClipPicks([]); clearPreview() }
-  const closeDraft = () => { setDraftPicks(undefined); clearPreview() }
+  const closeEdgeTool = () => { closeTool('edgeFinish'); setEdgePicks([]); clearPreview() }
+  const closeHinge = () => { closeTool('hinge'); setHingeEdge(undefined); setHingeSwing(undefined); clearPreview() }
+  const closeClip = () => { closeTool('clip'); setClipPicks([]); clearPreview() }
+  const closeDraft = () => { closeTool('draft'); clearPreview() }
   /** Toggle a face to taper; a face of another body starts a new pick, since one draft tapers one body. */
   const pickDraftFace = (face: number) => {
     const body = model?.shape.faces[face]?.body
     if (body === undefined) return
     setSelected(face)
     clearPreview()
-    setDraftPicks((picks = []) => picks.includes(face) ? picks.filter((pick) => pick !== face)
-      : picks.length && model?.shape.faces[picks[0]]?.body !== body ? [face] : [...picks, face])
+    updateTool('draft', ({ picks }) => ({ picks: picks.includes(face) ? picks.filter((pick) => pick !== face)
+      : picks.length && model?.shape.faces[picks[0]]?.body !== body ? [face] : [...picks, face] }))
   }
-  const closeThreadPair = () => { setThreadPair(false); setThreadPicks([]); clearPreview() }
+  const closeThreadPair = () => { closeTool('threadPair'); setThreadPicks([]); clearPreview() }
   const pickThreadFace = (face: number) => {
     if (threadPicks.length >= 2 || threadPicks.includes(face)) return
     setSelected(face)
@@ -511,26 +487,26 @@ export function App() {
   const openConstruction = (kind: Construction) => {
     select()
     setConstructPicks({ faces: [], edges: [], points: [] })
-    setConstruction({ kind, axisFrom: 'edge' })
+    setTool({ type: 'construction', kind, axisFrom: 'edge' })
   }
   /** Arrange; from the selection bar, as 0.2.0's, a Grid that waits for the face (or the plate) to go on. */
   const openArrange = (fromBar = false) => {
     const shown = model?.bodies.flatMap((body, index) => body.visible && !body.empty ? [index] : []) ?? []
     const bodies = chosenBodies.length >= 2 ? chosenBodies : shown
     select()
-    setArrange({ bodies, plate: false, contacts: {}, edges: [], move: [0, 0, 0], repicked: {},
+    setTool({ type: 'arrange', bodies, plate: false, contacts: {}, edges: [], move: [0, 0, 0], repicked: {},
       ...(fromBar ? { pattern: 'grid' as const, role: 'target' as const } : {}) })
   }
   /** Lay the arrangement out on the build plate (or not); a click on empty space while it waits for a face does too. */
   const arrangeOnPlate = (plate: boolean) => {
     clearPreview()
-    setArrange((tool) => tool && { ...tool, plate, role: undefined, target: undefined, targetName: undefined, edges: [],
-      repicked: { ...tool.repicked, target: true, edges: true } })
+    updateTool('arrange', (open) => ({ plate, role: undefined, target: undefined, targetName: undefined, edges: [],
+      repicked: { ...open.repicked, target: true, edges: true } }))
   }
   const arrangeRole = (role?: ArrangeRole) => {
     // Picks are of the model as it is, not of a preview.
     clearPreview()
-    setArrange((tool) => tool && { ...tool, role })
+    updateTool('arrange', () => ({ role }))
   }
   const pickArrangeFace = (face: number) => {
     if (!arrange || !model) return
@@ -543,8 +519,8 @@ export function App() {
       }
       setError('')
       setSelected(face)
-      setArrange({ ...arrange, role: undefined, target: face, targetName: faceLabel(info, model.bodies, unit), plate: false, edges: [],
-        repicked: { ...arrange.repicked, target: true, edges: true } })
+      updateTool('arrange', () => ({ role: undefined, target: face, targetName: faceLabel(info, model.bodies, unit), plate: false, edges: [],
+        repicked: { ...arrange.repicked, target: true, edges: true } }))
     } else if (arrange.role === 'contact') {
       if (!arrange.bodies.includes(info.body) || !info.planar) {
         setError('Click a flat face on one of the objects being arranged.')
@@ -553,7 +529,7 @@ export function App() {
       setError('')
       setSelected(face)
       const kept = arrange.repicked.contacts ? arrange.contacts : {}
-      setArrange({ ...arrange, contacts: { ...kept, [info.body]: face }, repicked: { ...arrange.repicked, contacts: true } })
+      updateTool('arrange', () => ({ contacts: { ...kept, [info.body]: face }, repicked: { ...arrange.repicked, contacts: true } }))
     }
   }
   const pickArrangeEdge = (edge: number) => {
@@ -563,23 +539,23 @@ export function App() {
     }
     setError('')
     const kept = arrange.repicked.edges ? arrange.edges : []
-    setArrange({ ...arrange, edges: kept.includes(edge) ? kept.filter((e) => e !== edge) : [...kept, edge],
-      repicked: { ...arrange.repicked, edges: true } })
+    updateTool('arrange', () => ({ edges: kept.includes(edge) ? kept.filter((e) => e !== edge) : [...kept, edge],
+      repicked: { ...arrange.repicked, edges: true } }))
   }
   /** What Arrange asks for: a row of the bodies, or a face pattern with the picks made (an edit sends only those made again). */
   const arrangeRequest = (inputs: ArrangeEdit['inputs']): ArrangeEdit => {
-    const tool = arrange!
-    if ('mode' in inputs) return { arrange: tool.bodies, inputs }
-    const editing = tool.editing
-    const request: ArrangeEdit = { arrange: editing ? [] : tool.bodies, inputs, ...(editing ? { editing } : {}) }
-    if (tool.plate) request.target = 'plate'
-    else if (tool.target !== undefined && (!editing || tool.repicked.target)) request.target = tool.target
-    if (!editing || tool.repicked.contacts) request.contacts = Object.values(tool.contacts)
-    if (!editing || tool.repicked.edges) request.edges = tool.edges
+    const picked = arrange!
+    if ('mode' in inputs) return { arrange: picked.bodies, inputs }
+    const editing = picked.editing
+    const request: ArrangeEdit = { arrange: editing ? [] : picked.bodies, inputs, ...(editing ? { editing } : {}) }
+    if (picked.plate) request.target = 'plate'
+    else if (picked.target !== undefined && (!editing || picked.repicked.target)) request.target = picked.target
+    if (!editing || picked.repicked.contacts) request.contacts = Object.values(picked.contacts)
+    if (!editing || picked.repicked.edges) request.edges = picked.edges
     return request
   }
-  const closeArrange = () => { setArrange(undefined); clearPreview() }
-  const closeSection = () => { setSection(undefined); setSectionPicks([]); clearPreview() }
+  const closeArrange = () => { closeTool('arrange'); clearPreview() }
+  const closeSection = () => { closeTool('section'); setSectionPicks([]); clearPreview() }
   /** Section Replace takes two faces in order: the replacement's, then the target's. */
   const pickSectionFace = (face: number) => {
     if (sectionPicks.length >= 2 || sectionPicks.includes(face)) return
@@ -587,7 +563,7 @@ export function App() {
     clearPreview()
     setSectionPicks((picks) => [...picks, face])
   }
-  const closeConstruction = () => { setConstruction(undefined); setConstructPicks({ faces: [], edges: [], points: [] }); clearPreview() }
+  const closeConstruction = () => { closeTool('construction'); setConstructPicks({ faces: [], edges: [], points: [] }); clearPreview() }
   const pickConstructionEdge = (edge: number, point: Vec3) => setConstructPicks((picks) => constructionPhase === 'edges'
     ? { ...picks, edges: [...picks.edges, edge] } : { ...picks, points: [...picks.points, nearestEnd(edge, point)] })
   /** Every real edge of the picked body, or of the only visible one. */
@@ -603,7 +579,7 @@ export function App() {
   }
 
   const pull = (amount: number) => {
-    if (stack || shapePanel || faceTool || transformKind || measureKind || missingInput || revision === undefined || selected === undefined || !Number.isFinite(amount) || amount === 0) return
+    if (blocksPull(tool) || missingInput || revision === undefined || selected === undefined || !Number.isFinite(amount) || amount === 0) return
     if (!model?.shape.faces[selected]?.planar) {
       mutate(() => applyFace(revision, { face: selected, faceOperation: 'resize_round', settings: { delta: String(amount) } }))
       return
@@ -629,7 +605,7 @@ export function App() {
   const canRedo = !!model?.canRedo && !busy
   const ready = !!model && !busy
   const movingBody = selected === undefined ? undefined : model?.shape.faces[selected]?.body
-  const canStack = ready && !shapePanel && !faceTool && !transformKind && !measureKind && movingBody !== undefined && model.shape.faces.some((face) => face.body !== movingBody)
+  const canStack = ready && !blocksStack(tool) && movingBody !== undefined && model.shape.faces.some((face) => face.body !== movingBody)
   // A face pattern's preview drags as one: the move, along the face's U, V and normal, goes into its offsets.
   const arrangeNote = arrange && !arrange.role ? preview?.arrangement : undefined
   const arrangeDrag: TransformView | undefined = arrangeNote && model ? {
@@ -640,13 +616,13 @@ export function App() {
       const delta = values.map(Number)
       const along = (axis: Vec3) => axis[0] * delta[0] + axis[1] * delta[1] + axis[2] * delta[2]
       const [u, v, n] = arrangeNote.axes
-      setArrange((tool) => tool && { ...tool, move: [tool.move[0] + along(u), tool.move[1] + along(v), tool.move[2] + along(n)] })
+      updateTool('arrange', ({ move }) => ({ move: [move[0] + along(u), move[1] + along(v), move[2] + along(n)] }))
     }
   } : undefined
-  const canUseFaceTool = ready && !stack && !shapePanel && !faceTool && !transformKind && !bodyTool && !edgeTool && !hinge && !clip && !threadPair && !construction && !arrange && !section && !measureKind && !sketchTool && !sketchEditor && !matchingPart
+  const canUseFaceTool = ready && !toolEngaged && !sketchEditor
   const patternBodies = model?.bodies.filter((body) => body.visible && !body.empty).map((body) => body.name) ?? []
   const sketches = model?.steps.filter((step) => !step.undone && step.kind === 'sketch' && step.state === 'ok') ?? []
-  const closeSketchTool = () => { setSketchTool(undefined); clearPreview() }
+  const closeSketchTool = () => { closeTool('sketchSolid'); clearPreview() }
   const closeSketchEditor = () => { setSketchEditor(undefined); setError('') }
   const openSketch = async (id?: string) => {
     if (revision === undefined || busyRef.current) return
@@ -670,7 +646,7 @@ export function App() {
   }
   const openSketchTool = (kind: ProfileTool) => {
     select()
-    setSketchTool(kind)
+    setTool({ type: 'sketchSolid', kind })
   }
   const matchable = model?.steps.filter((step) => !step.undone && step.matchingThread) ?? []
   // Two round faces clicked on two parts, a shaft and a hole: the bar leads with Thread together, as 0.2.0's did.
@@ -688,7 +664,7 @@ export function App() {
   }, [roundPair])
   /** A threaded hole's settings from the thread it matches, for the Hole tool opened by Matching Part on a flat face. */
   const [holeInitial, setHoleInitial] = useState<Partial<HoleSettings>>()
-  const closeMatching = () => { setMatchingPart(false); clearPreview() }
+  const closeMatching = () => { closeTool('matchingPart'); clearPreview() }
   const canTransform = canUseFaceTool && model.bodies.some((body) => body.visible && !body.empty)
   const openTransform = (kind: Transform['kind']) => {
     const visible = model?.bodies.flatMap((body, index) => body.visible && !body.empty ? [index] : [])
@@ -697,7 +673,7 @@ export function App() {
     setTransformBody(body)
     setTransformSnap(preferences.snap ? kind === 'move' ? preferences.moveStep : preferences.rotationSnap : 0)
     setTransformPivot(undefined)
-    setTransformKind(kind)
+    setTool({ type: 'transform', kind })
   }
   const openBodyTool = (kind: BodyOperation) => {
     const visible = model?.bodies.flatMap((body, index) => body.visible && !body.empty ? [index] : [])
@@ -705,7 +681,7 @@ export function App() {
     select()
     setTransformBody(body)
     if (kind === 'split') setSplit({ axis: 'z', position: '0' })
-    setBodyTool({ kind })
+    setTool({ type: 'body', kind })
   }
   /** Combine is open on new parts (not a History edit): the view shows which part is kept and which are the tools. */
   const combining = bodyTool?.kind === 'boolean' && !bodyTool.editing
@@ -714,15 +690,14 @@ export function App() {
     const [body, ...tools] = chosenBodies
     select()
     setTransformBody(body)
-    setBodyTool({ kind: 'boolean', tools, operation })
+    setTool({ type: 'body', kind: 'boolean', tools, operation })
   }
-  const openFaceTool = (tool: FaceOperation['faceOperation']) => {
+  const openFaceTool = (op: FaceOperation['faceOperation']) => {
     setDistance('')
     clearPreview()
-    setEditingFace(undefined)
-    setFaceTool(tool)
+    setTool({ type: 'face', op })
   }
-  const idle = !stack && !shapePanel && !faceTool && !transformKind && !bodyTool && !edgeTool && !hinge && !clip && !threadPair && !construction && !arrange && !section && !measureKind && !sketchTool && !matchingPart && !missingInput
+  const idle = !toolEngaged && !missingInput
   const selectedFace = selected === undefined ? undefined : model?.shape.faces[selected]
   // A chosen part whose step lost an input keeps its last good shape and refuses changes (as 0.4.4 keeps it in
   // place): what blocks it, said beside it, with the fix.
@@ -759,7 +734,7 @@ export function App() {
     setStackSettings(defaultStack)
     setDistance('')
     setPreview(undefined)
-    setStack(true)
+    setTool({ type: 'stack' })
   }
   /** The Bodies list: each group with the bodies not already shown under an earlier group, then the rest. */
   const bodyTree = useMemo(() => {
@@ -881,7 +856,7 @@ export function App() {
     // SimpleCAD 0.4's Delete: the chosen bodies, else the body of the selected face.
     delete: { enabled: ready && idle && (chosenBodies.length > 0 || !!selectedFace), hint: 'Select a body',
       run: () => removeBodies(chosenBodies.length ? chosenBodies : selectedFace ? [selectedFace.body] : []) },
-    shape: { enabled: canUseFaceTool, run: () => { select(); setShapePanel(true) } },
+    shape: { enabled: canUseFaceTool, run: () => { select(); setTool({ type: 'shape' }) } },
     importModel: { enabled: ready, run: () => importSolid() },
     // After whatever opened it (command search) has closed and let the focus go.
     pushPull: { enabled: canPullFace, hint: 'Select a face', run: () => requestAnimationFrame(() => distanceField.current?.focus()) },
@@ -911,11 +886,11 @@ export function App() {
         return
       }
       setPreview(undefined)
-      setMatchingPart(true)
+      setTool({ type: 'matchingPart' })
     } },
     measure: { enabled: canUseFaceTool, run: () => {
       // On a selected face, that face; with nothing selected, two points on the model (0.2.0's point-to-point).
-      setMeasureKind(selected === undefined ? 'point' : 'face')
+      setTool({ type: 'measure', kind: selected === undefined ? 'point' : 'face' })
       setMeasurePoints([])
       setPreview(undefined)
       setDistance('')
@@ -934,22 +909,22 @@ export function App() {
     tangentPlane: { enabled: canTransform, hint: 'Show a body first', run: () => openConstruction('tangent_plane') },
     axis: { enabled: canTransform, hint: 'Show a body first', run: () => openConstruction('construction_axis') },
     point: { enabled: canTransform, hint: 'Show a body first', run: () => openConstruction('construction_point') },
-    fillet: { enabled: canTransform, hint: 'Show a body first', run: () => { select(); setEdgePicks([]); setEdgeTool({ kind: 'fillet' }) } },
+    fillet: { enabled: canTransform, hint: 'Show a body first', run: () => { select(); setEdgePicks([]); setTool({ type: 'edgeFinish', kind: 'fillet' }) } },
     hinge: { enabled: canTransform && model.bodies.filter((body) => body.visible && !body.empty).length > 1, hint: 'Show the two parts to join',
-      run: () => { select(); setHingeEdge(undefined); setHingeSwing(undefined); setHinge(true) } },
+      run: () => { select(); setHingeEdge(undefined); setHingeSwing(undefined); setTool({ type: 'hinge' }) } },
     threadedConnection: { enabled: canTransform && model.bodies.filter((body) => body.visible && !body.empty).length > 1,
-      hint: 'Show the two parts to join', run: () => { select(); setThreadPicks([]); setThreadPair(true) } },
+      hint: 'Show the two parts to join', run: () => { select(); setThreadPicks([]); setTool({ type: 'threadPair' }) } },
     clipJoint: { enabled: canTransform && model.bodies.filter((body) => body.visible && !body.empty).length > 1, hint: 'Show the two parts to join',
       run: () => {
         select()
         setClipPicks([])
-        setClip(true)
+        setTool({ type: 'clip' })
         void window.simplecad.readCalibration().then((calibration) => setClipFits(calibration.fits), () => setClipFits(undefined))
       } },
-    chamfer: { enabled: canTransform, hint: 'Show a body first', run: () => { select(); setEdgePicks([]); setEdgeTool({ kind: 'chamfer' }) } },
-    draft: { enabled: canTransform, hint: 'Show a body first', run: () => { select(); setDraftPicks([]) } },
+    chamfer: { enabled: canTransform, hint: 'Show a body first', run: () => { select(); setEdgePicks([]); setTool({ type: 'edgeFinish', kind: 'chamfer' }) } },
+    draft: { enabled: canTransform, hint: 'Show a body first', run: () => { select(); setTool({ type: 'draft', picks: [] }) } },
     sectionReplace: { enabled: canTransform && model.bodies.filter((body) => body.visible && !body.empty).length > 1,
-      hint: 'Show two bodies first', run: () => { select(); setSectionPicks([]); setSection({}) } },
+      hint: 'Show two bodies first', run: () => { select(); setSectionPicks([]); setTool({ type: 'section' }) } },
     split: { enabled: canTransform, hint: 'Show a body first', run: () => openBodyTool('split') },
     combine: { enabled: canTransform && model.bodies.filter((body) => body.visible && !body.empty).length > 1,
       hint: 'Show two bodies first', run: () => openBodyTool('boolean') },
@@ -1013,7 +988,7 @@ export function App() {
       const faces = [...pickedFaces]
       select()
       setThreadPicks(faces)
-      setThreadPair(true)
+      setTool({ type: 'threadPair' })
     } },
     // A clicked edge is the one rounded or bevelled.
     fillet: { ...actions.fillet, run: () => { const edges = selectedEdge?.edges; actions.fillet.run(); if (edges) setEdgePicks(edges) } },
@@ -1076,9 +1051,9 @@ export function App() {
   }
 
   // SimpleCAD 0.4.4's right-click menu: the actions valid for what was clicked, then what can be done to its part.
-  const tool = (id: BarTool): MenuEntry[] => barActions[id].enabled ? [{ label: barLabel(id), run: barActions[id].run }] : []
+  const barEntry = (id: BarTool): MenuEntry[] => barActions[id].enabled ? [{ label: barLabel(id), run: barActions[id].run }] : []
   /** The bar's tools for a menu; the part's own items (Hide, Group, Delete…) come after, named for it. */
-  const menuTools = (kinds: SelectionKind[]) => selectionTools(kinds).filter((id) => !['hide', 'delete', 'group', 'ungroup', 'clear'].includes(id)).flatMap(tool)
+  const menuTools = (kinds: SelectionKind[]) => selectionTools(kinds).filter((id) => !['hide', 'delete', 'group', 'ungroup', 'clear'].includes(id)).flatMap(barEntry)
   const stepItems = (step: StepInfo): MenuEntry[] => [
     ...(canEdit(step) ? [{ label: `Edit ${step.name}`, run: () => editHistoryStep(step) }] : []),
     ...(!step.undone && (step.missingInput || step.state === 'failed') ? [{ label: keepLabel(step), run: () => keepStep(step) }] : []),
@@ -1121,10 +1096,7 @@ export function App() {
     setMenu({ body: index, ...menuAt(event) })
   }
 
-  // An open tool: Escape closes it.
-  const toolEscapable = !!(stack || shapePanel || faceTool || transformKind || bodyTool || edgeTool || hinge || clip || threadPair || construction || arrange ||
-    section || measureKind || sketchTool || matchingPart)
-  const nudgeBlocked = toolEscapable || !!sketchEditor || searchOpen || settingsOpen
+  const nudgeBlocked = toolEngaged || !!sketchEditor || searchOpen || settingsOpen
   useNudge({ nudgeBlocked, busy, busyRef, revision, model, selected, chosenBodies, distance, setDistance, setPreview, setNotice,
     readViewFrame, pull, mutate })
   const escapeTool = () => {
@@ -1147,7 +1119,7 @@ export function App() {
     setError('')
   }
   useShortcuts({ busy, sketchEditorOpen: !!sketchEditor, searchOpen, settingsOpen, toggleSearch: () => setSearchOpen((shown) => !shown),
-    escape: toolEscapable ? escapeTool : undefined, actions })
+    escape: toolEngaged ? escapeTool : undefined, actions })
 
 
   // As the rest of the Simple suite: look for a new release 10 s after start, then hourly; the main process lets one
@@ -1179,22 +1151,22 @@ export function App() {
     }
     select()
     if (step.shapeSettings) {
-      setEditingShape(step.id)
-      setShapePanel(true)
+      setTool({ type: 'shape', editing: step.id })
     } else {
       if (step.kind === 'move' || step.kind === 'push_pull' || step.kind === 'align' || step.kind === 'hinge' || step.kind === 'clip_joint' || step.kind === 'threaded_connection' || step.kind === 'draft' || step.kind === 'matching_thread') {
-        setEditingMove(step.id)
+        setTool({ type: 'stepSettings', step: step.id })
         return
       }
       if (step.kind === 'section_replace') {
-        setSection({ editing: step.id })
+        setTool({ type: 'section', editing: step.id })
         return
       }
       if (step.kind === 'arrange') {
         const settings = step.faceSettings ?? {}
         const names: string[] = settings.bodies ? JSON.parse(settings.bodies) : []
         const pattern = (settings.pattern ?? 'row') !== 'row'
-        setArrange({
+        setTool({
+          type: 'arrange',
           bodies: names.map((name) => model?.bodies.findIndex((body) => body.name === name) ?? -1).filter((index) => index >= 0),
           editing: step.id, plate: pattern && !settings.target_body, targetName: settings.target_body ? `a face of ${settings.target_body}` : undefined,
           contacts: {}, edges: [], repicked: {},
@@ -1203,20 +1175,19 @@ export function App() {
         return
       }
       if (step.kind in constructionLabels) {
-        setConstruction({ kind: step.kind as Construction, editing: step.id, axisFrom: 'edge' })
+        setTool({ type: 'construction', kind: step.kind as Construction, editing: step.id, axisFrom: 'edge' })
         return
       }
       if (step.kind === 'fillet' || step.kind === 'chamfer') {
-        setEdgeTool({ kind: step.kind, editing: step.id })
+        setTool({ type: 'edgeFinish', kind: step.kind, editing: step.id })
         return
       }
       if (step.kind in bodyOperationLabels) {
-        setBodyTool({ kind: step.kind as BodyOperation, editing: step.id })
+        setTool({ type: 'body', kind: step.kind as BodyOperation, editing: step.id })
         return
       }
-      setEditingFace(step.id)
       if (step.kind === 'text' || step.kind === 'face_texture' || step.kind === 'hole' || step.kind === 'thread' || step.kind === 'offset_plane' || step.kind === 'shell' || step.kind === 'resize_round' || step.kind === 'vent_cut') {
-        setFaceTool(step.kind)
+        setTool({ type: 'face', op: step.kind, editing: step.id })
       }
     }
   }
@@ -1263,7 +1234,7 @@ export function App() {
                   pick.kind === 'vertex' ? `${model.bodies[pick.body]?.name ?? 'Body'} · Corner ${pick.point.map((v) => format.format(displayLength(v, unit))).join(', ')}` :
                   model.shape.faces[pick.face] ? faceLabel(model.shape.faces[pick.face], model.bodies, unit) : 'Face'
               }))}
-              onKind={(kind) => { setMeasureKind(kind); setMeasurePoints([]) }}
+              onKind={(kind) => { setTool({ type: 'measure', kind }); setMeasurePoints([]) }}
               onRemove={(key) => key.startsWith('point:') ? setMeasurePoints((points) => points.filter((_, i) => `point:${i}` !== key))
                 : setMeasurePicks((picks) => picks.filter((pick) => pickKey(pick) !== key))}
               onClose={closeMeasure} />}
@@ -1310,7 +1281,7 @@ export function App() {
             {model && editingMove && revision !== undefined && (() => {
               const step = model.steps.find((entry) => entry.id === editingMove && !entry.undone)
               return step?.faceSettings && <StepSettingsPanel key={step.id} kind={step.kind} name={step.name} busy={busy} preset={step.faceSettings}
-                onCancel={() => setEditingMove(undefined)}
+                onCancel={() => closeTool('stepSettings')}
                 onEdit={(changes) => mutate(() => editSavedStep(revision, { editStepId: step.id, changes }))} />
             })()}
             {model && section && revision !== undefined && <SectionReplacePanel key={section.editing ?? 'new'} busy={busy}
@@ -1332,7 +1303,7 @@ export function App() {
                 edges={arrange.repicked.edges ? arrange.edges.length : saved('boundary_edges')}
                 onRole={arrangeRole}
                 onPlate={arrangeOnPlate} pattern={arrange.pattern}
-                onReset={() => { clearPreview(); setArrange({ ...arrange, move: [0, 0, 0] }) }}
+                onReset={() => { clearPreview(); updateTool('arrange', () => ({ move: [0, 0, 0] })) }}
                 onChange={keepPreview} onCancel={closeArrange}
                 onPreview={(inputs) => livePreview(() => previewArrange(revision, arrangeRequest(inputs)))}
                 onApply={(inputs) => mutate(async () => {
@@ -1346,7 +1317,7 @@ export function App() {
               kind={construction.kind} busy={busy} axisFrom={construction.axisFrom}
               picked={{ faces: constructPicks.faces.length, edges: constructPicks.edges.length, points: constructPicks.points.length }}
               preset={model.steps.find((step) => step.id === construction.editing && !step.undone)?.faceSettings}
-              onAxisFrom={(axisFrom) => setConstruction({ ...construction, axisFrom })}
+              onAxisFrom={(axisFrom) => updateTool('construction', () => ({ axisFrom }))}
               onClear={() => { setSelected(undefined); setConstructPicks({ faces: [], edges: [], points: [] }) }} onCancel={closeConstruction}
               onApply={(values) => mutate(() => applyConstruction(revision, { construction: construction.kind,
                 faces: constructPicks.faces, edges: constructPicks.edges,
@@ -1382,7 +1353,7 @@ export function App() {
               const request = (inputs: DraftInputs) => ({ bodyOperation: 'draft' as const, body, inputs: { ...inputs, faces: draftPicks } })
               return <DraftPanel busy={busy}
                 picked={draftPicks.map((face) => model.shape.faces[face] ? faceLabel(model.shape.faces[face], model.bodies, unit) : 'Face')}
-                onClear={() => { setDraftPicks([]); setSelected(undefined); clearPreview() }} onChange={keepPreview} onCancel={closeDraft}
+                onClear={() => { updateTool('draft', () => ({ picks: [] })); setSelected(undefined); clearPreview() }} onChange={keepPreview} onCancel={closeDraft}
                 onPreview={(inputs) => livePreview(() => previewBodyOperation(revision, request(inputs)))}
                 onApply={(inputs) => mutate(async () => {
                   const next = await applyBodyOperation(revision, request(inputs))
@@ -1414,8 +1385,8 @@ export function App() {
             {model && bodyTool && revision !== undefined && <BodyOperationPanel key={`${bodyTool.kind}:${bodyTool.editing ?? 'new'}`}
               kind={bodyTool.kind} bodies={model.bodies} body={transformBody} busy={busy} centre={bodyCentre}
               tools={bodyTool.tools} operation={bodyTool.operation}
-              onTools={bodyTool.kind === 'boolean' && !bodyTool.editing ? (tools) => { clearPreview(); setBodyTool((tool) => tool && { ...tool, tools }) } : undefined}
-              onOperation={(operation) => setBodyTool((tool) => tool && { ...tool, operation })}
+              onTools={bodyTool.kind === 'boolean' && !bodyTool.editing ? (tools) => { clearPreview(); updateTool('body', () => ({ tools })) } : undefined}
+              onOperation={(operation) => updateTool('body', () => ({ operation }))}
               split={bodyTool.kind === 'split' ? { ...split, onAxis: (axis) => setSplit((s) => ({ ...s, axis })), onPosition: (position) => setSplit((s) => ({ ...s, position })) } : undefined}
               preset={model.steps.find((step) => step.id === bodyTool.editing && !step.undone)?.faceSettings}
               onBody={(body) => { clearPreview(); setTransformBody(body) }} onChange={keepPreview} onCancel={closeBodyTool}
@@ -1511,7 +1482,7 @@ export function App() {
               </div>
             </form>}
   </>
-  const toolOpen = !idle || !!draftPicks || !!editingMove || printCheck || fitPanel
+  const toolOpen = !!tool || !!missingInput || printCheck || fitPanel
 
   return (
     <TooltipProvider>
@@ -1676,7 +1647,7 @@ export function App() {
                 if (transformBody === undefined) setTransformBody(body)
                 else if (body !== transformBody) {
                   const tools = bodyTool.tools ?? []
-                  setBodyTool({ ...bodyTool, tools: tools.includes(body) ? tools.filter((tool) => tool !== body) : [...tools, body] })
+                  updateTool('body', () => ({ tools: tools.includes(body) ? tools.filter((entry) => entry !== body) : [...tools, body] }))
                 }
               } else if (transformKind || bodyTool) {
                 if (face !== undefined) {
