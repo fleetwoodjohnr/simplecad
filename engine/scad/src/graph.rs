@@ -6,6 +6,7 @@
 //! files it changes nothing but defaults.
 
 use serde_json::{Map, Value, json};
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 /// `graph.output_id`: the id a step's output gets when first allocated.
@@ -212,6 +213,112 @@ fn output_ref(feature_id: &str, object_id: &str) -> Value {
     json!({ "feature_id": feature_id, "object_id": object_id })
 }
 
+thread_local! {
+    /// By step ID, the last normal form worked out.
+    // ponytail: never trimmed; a session holds one step's JSON per ID it has seen.
+    static NORMAL: RefCell<HashMap<String, Value>> = RefCell::default();
+}
+
+/// One step as `normalise` holds it; `latest` is each body's step and object before this one.
+fn normal_feature(raw: &Value, latest: &HashMap<String, (String, String)>) -> Value {
+    let id = raw
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let kind = raw
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let name = raw
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let inputs = inputs(raw.get("inputs").unwrap_or(&json!({})));
+    let mut outputs: Vec<String> = raw
+        .get("outputs")
+        .and_then(Value::as_array)
+        .map(|l| l.iter().map(alias).collect())
+        .unwrap_or_default();
+    if outputs.is_empty() {
+        outputs = declared_outputs(&kind, &name, &inputs);
+    }
+    let needed = input_names(&kind, &inputs);
+    let mut bindings: Map<String, Value> = raw
+        .get("bindings")
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .filter(|(n, _)| needed.contains(n))
+                .map(|(n, r)| {
+                    let field = |k| r.get(k).and_then(Value::as_str).unwrap_or("");
+                    (
+                        n.clone(),
+                        output_ref(field("feature_id"), field("object_id")),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut refs = Vec::new();
+    body_refs(&inputs, &mut refs);
+    let mut explicit: HashMap<String, (String, String)> = HashMap::new();
+    for (alias, value) in refs {
+        let object = value.get("object_id").and_then(Value::as_str).unwrap_or("");
+        if !object.is_empty() {
+            let feature = value
+                .get("feature_id")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            explicit
+                .entry(alias)
+                .or_insert((feature.into(), object.into()));
+        }
+    }
+    for name in &needed {
+        if let Some((feature, object)) = explicit.get(name)
+            && bindings
+                .get(name)
+                .and_then(|r| r.get("object_id")?.as_str())
+                != Some(object)
+        {
+            bindings.insert(name.clone(), output_ref(feature, object));
+        }
+        if !bindings.contains_key(name) {
+            let (feature, object) = latest
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| (String::new(), output_id(&id, &format!("missing:{name}"))));
+            bindings.insert(name.clone(), output_ref(&feature, &object));
+        }
+    }
+    let mut output_ids: Map<String, Value> = raw
+        .get("output_ids")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    for name in &outputs {
+        if !output_ids.contains_key(name) {
+            let object = match bindings
+                .get(name)
+                .and_then(|r| r.get("object_id")?.as_str())
+            {
+                Some(source) => source.to_string(),
+                None => output_id(&id, name),
+            };
+            output_ids.insert(name.clone(), json!(object));
+        }
+    }
+    json!({
+        "id": id, "type": kind, "name": name, "inputs": inputs, "outputs": outputs,
+        "output_ids": output_ids, "bindings": bindings,
+        "suppressed": raw.get("suppressed").cloned().unwrap_or(json!(false)),
+        "dropped": raw.get("dropped").cloned().unwrap_or(json!([])),
+    })
+}
+
 /// Rewrites `model`'s document parts (`DOCUMENT_KEYS`) as the Python app saves
 /// them after loading; the rest (format, history, cache, geometry) is untouched.
 pub fn normalise(model: &mut Value) {
@@ -247,99 +354,27 @@ pub fn normalise(model: &mut Value) {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        let kind = raw
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let name = raw
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let inputs = inputs(raw.get("inputs").unwrap_or(&json!({})));
-        let mut outputs: Vec<String> = raw
-            .get("outputs")
-            .and_then(Value::as_array)
-            .map(|l| l.iter().map(alias).collect())
-            .unwrap_or_default();
-        if outputs.is_empty() {
-            outputs = declared_outputs(&kind, &name, &inputs);
+        // A step normalised before is normal wherever it stands: nothing in it is left to take from earlier steps.
+        // Rebuilding every step after each undo was a large part of an undo on a long history.
+        let known = NORMAL.with(|normal| normal.borrow().get(&id) == Some(&raw));
+        let feature = if known {
+            debug_assert_eq!(raw, normal_feature(&raw, &latest));
+            raw
+        } else {
+            let feature = normal_feature(&raw, &latest);
+            NORMAL.with(|normal| normal.borrow_mut().insert(id.clone(), feature.clone()));
+            feature
+        };
+        for name in feature["outputs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            let object = feature["output_ids"][name].as_str().unwrap_or("");
+            latest.insert(name.to_string(), (id.clone(), object.to_string()));
         }
-        let needed = input_names(&kind, &inputs);
-        let mut bindings: Map<String, Value> = raw
-            .get("bindings")
-            .and_then(Value::as_object)
-            .map(|m| {
-                m.iter()
-                    .filter(|(n, _)| needed.contains(n))
-                    .map(|(n, r)| {
-                        let field = |k| r.get(k).and_then(Value::as_str).unwrap_or("");
-                        (
-                            n.clone(),
-                            output_ref(field("feature_id"), field("object_id")),
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut refs = Vec::new();
-        body_refs(&inputs, &mut refs);
-        let mut explicit: HashMap<String, (String, String)> = HashMap::new();
-        for (alias, value) in refs {
-            let object = value.get("object_id").and_then(Value::as_str).unwrap_or("");
-            if !object.is_empty() {
-                let feature = value
-                    .get("feature_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                explicit
-                    .entry(alias)
-                    .or_insert((feature.into(), object.into()));
-            }
-        }
-        for name in &needed {
-            if let Some((feature, object)) = explicit.get(name)
-                && bindings
-                    .get(name)
-                    .and_then(|r| r.get("object_id")?.as_str())
-                    != Some(object)
-            {
-                bindings.insert(name.clone(), output_ref(feature, object));
-            }
-            if !bindings.contains_key(name) {
-                let (feature, object) = latest
-                    .get(name)
-                    .cloned()
-                    .unwrap_or_else(|| (String::new(), output_id(&id, &format!("missing:{name}"))));
-                bindings.insert(name.clone(), output_ref(&feature, &object));
-            }
-        }
-        let mut output_ids: Map<String, Value> = raw
-            .get("output_ids")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        for name in &outputs {
-            if !output_ids.contains_key(name) {
-                let object = match bindings
-                    .get(name)
-                    .and_then(|r| r.get("object_id")?.as_str())
-                {
-                    Some(source) => source.to_string(),
-                    None => output_id(&id, name),
-                };
-                output_ids.insert(name.clone(), json!(object));
-            }
-            let object = output_ids[name].as_str().unwrap_or("").to_string();
-            latest.insert(name.clone(), (id.clone(), object));
-        }
-        features.push(json!({
-            "id": id, "type": kind, "name": name, "inputs": inputs, "outputs": outputs,
-            "output_ids": output_ids, "bindings": bindings,
-            "suppressed": raw.get("suppressed").cloned().unwrap_or(json!(false)),
-            "dropped": raw.get("dropped").cloned().unwrap_or(json!([])),
-        }));
+        features.push(feature);
     }
 
     // Bodies by name, the last of a repeated name winning as in Python's dict.

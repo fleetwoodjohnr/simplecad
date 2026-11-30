@@ -405,3 +405,22 @@ middle, and reorders, each forward, back and forward again; `tests/long_history.
 every undo and redo. The two comparisons with files the Python app saved now ignore patch orders. Local gate:
 `cargo fmt` and `clippy`, 113 engine tests, typecheck, 63 unit tests, 137/137 packaged window tests with
 `--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.
+
+### Phase 3, Undo on long histories, 2026-11-30
+
+An Undo past the 25 points kept ready spent 31 of about 145 ms (1,500 edits) applying its patch, nearly all of it
+putting every step back into its standard form. A step identical to one already in that form is now left as it is;
+debug builds also work each of those out in full and compare, so every engine test checks the shortcut.
+
+| 60–120 undos past the kept points, median | before | after |
+|---|---|---|
+| 1,500 edits | 145 ms | 125 ms |
+| 3,000 edits, live | 240 ms | 203 ms (p95 233, max 777) |
+
+**Open:** the 150 ms target is **not met at 3,000 edits**, and nothing has been timed in the app window or on native
+Wayland. What is left walks or copies the whole step list several times per Undo (at 1,500 edits: copying the model
+18 ms, rebuild setup 14, assembling the result 14, working out what the patch touches 11, the step list for the window
+26). Removing it needs steps shared between points rather than copied, and a step list sent as changes.
+
+Local gate: 113 engine tests, typecheck, 63 unit tests, 137/137 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check`, originals unchanged.
