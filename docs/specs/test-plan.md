@@ -316,3 +316,18 @@ point afterwards, and refuses mismatched and damaged bases; each of four safegua
 `recovery.spec.ts` crashes the real engine and checks that it starts from the base and undoes past it. Local gate:
 typecheck, 63 unit tests, 135/135 packaged window tests with `--fail-on-flaky-tests`, `oracle.mjs check`, originals
 unchanged.
+
+Dry run 46354720090 (base recovery): Linux, both Macs and the Linux window job passed. Windows failed one window
+test, the new base test, only because the engine process's log does not reach the tests there; its other window
+tests passed, the base cases in `history.spec.ts` among them. The test now watches the files; it reads the engine log
+only off Windows. 24/24 repeats locally.
+
+Where edit time grows (probe `build/probe/profile.test.ts`, moves on the Atlas Box copy, mean ms per edit over 50):
+
+| | edit 100 | edit 800 | edit 1,500 |
+|---|---|---|---|
+| The engine's native Move | 48 | 91 | 136 |
+| Step list and per-body step information (`model()`) | 7 | 14 | 22 |
+| Other measured parts | under 1 | under 1 | under 1 |
+
+So most of the growth is inside the Rust engine's Move, in proportion to the number of steps. Not yet fixed.

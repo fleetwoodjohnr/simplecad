@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -64,18 +64,27 @@ test('a restarted engine starts from the kept base and undoes past it', async ()
   await expect(status).toHaveText(/21600 mm³/)
   await pullTop(page, '-2')
   await expect(status).toHaveText(/19200 mm³/)
-  await expect.poll(() => log).toContain('base kept at edit 2')
-  const session = readdirSync(recovery).find((f) => f.endsWith('.scad3'))!
-  expect(readdirSync(recovery).sort()).toEqual([session, `${session}.base`, `${session}.base.json`])
+  // The files say so on every system; on Windows the engine process's log never reaches the test.
+  const session = () => readdirSync(recovery).find((f) => f.endsWith('.scad3'))
+  await expect.poll(() => {
+    try {
+      return JSON.parse(readFileSync(path.join(recovery, `${session()}.base.json`), 'utf8')).edits
+    } catch {
+      return 0
+    }
+  }, { timeout: 10_000 }).toBe(2)
+  const autosave = session()!
+  expect(readdirSync(recovery).sort()).toEqual([autosave, `${autosave}.base`, `${autosave}.base.json`])
   // Nothing changed since, so the autosaves that follow write nothing.
-  const written = statSync(path.join(recovery, session)).mtimeMs
+  const written = statSync(path.join(recovery, autosave)).mtimeMs
   await page.waitForTimeout(2500)
-  expect(statSync(path.join(recovery, session)).mtimeMs).toBe(written)
+  expect(statSync(path.join(recovery, autosave)).mtimeMs).toBe(written)
   await page.evaluate(() =>
     (window as unknown as { simplecadDrill: { crashEngine(): Promise<unknown> } }).simplecadDrill.crashEngine().catch(() => {}))
   await expect(page.getByTestId('engine-connections')).toHaveText('2')
   await expect(status).toHaveText(/19200 mm³/)
-  await expect.poll(() => log).toContain('restored 2 edits, 2 of them from the base')
+  // history.spec.ts checks starting from a base on every system.
+  if (process.platform !== 'win32') await expect.poll(() => log).toContain('restored 2 edits, 2 of them from the base')
   const undo = page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Undo', exact: true })
   await undo.click()
   await expect(status).toHaveText(/21600 mm³/)
