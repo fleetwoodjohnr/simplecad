@@ -227,3 +227,19 @@ The probe did find a real bug: answering **Save** while a save was still running
 stayed open (the file was written). The page now waits until it is idle, saves and closes. The new test in
 `saves.spec.ts` failed before the fix; `saves.spec.ts` and `recovery.spec.ts` pass 13/13. Not checked on a real
 display.
+
+### CI and release dry run, 2026-11-29
+
+First `release.yml` dry run on `v0.7` (run 46331504166, commit `b069170`, nothing published):
+
+| Job | Result |
+| --- | --- |
+| preflight, audit | passed |
+| ubuntu-22.04: engine checks, unit tests, package | passed |
+| macos-15 (arm64), macos-15-intel: engine checks, unit tests, package, window tests (no WebGL on Intel), upgrade drill from 0.4.4 and 0.5.1 | passed |
+| windows-2025 | failed in `npm test`: the version check did not read CRLF line endings (fixed, `8b679b7`). Window tests and installer drill did not run |
+| linux-window | failed before any test: `history.spec.ts` loaded the addon from `app/native`, which that job does not have |
+| linux-packages, publish | skipped |
+
+Fix for linux-window: a packaged run loads the packaged addon. Local, on `8b679b7` plus this fix: typecheck, 62 unit
+tests, `npm run dist`, and 133/133 packaged window tests under Xvfb with `app/native` moved away.

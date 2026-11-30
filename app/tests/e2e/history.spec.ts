@@ -6,7 +6,11 @@ import path from 'node:path'
 import { EngineDocument } from '../../src/engine/document'
 import { checkRendererRequest, type ModelResult } from '../../src/shared/engine-protocol'
 
-const addon = createRequire(__filename)(path.resolve(__dirname, '../../native/scad_engine.node'))
+// A packaged run uses the addon that ships; CI's Linux window job has no other.
+const packaged = process.env.SCAD_PACKAGED
+const addon = createRequire(__filename)(packaged
+  ? path.resolve(path.dirname(packaged), process.platform === 'darwin' ? '../Resources' : 'resources', 'app.asar.unpacked/native/scad_engine.node')
+  : path.resolve(__dirname, '../../native/scad_engine.node'))
 const opened = ({ bodies, notes, project }: any) => ({
   bodies: bodies.map((b: any) => ({ id: b.id, name: b.name, shape: b.shape ?? null })),
   visible: bodies.map((b: any) => b.visible), notes, project
