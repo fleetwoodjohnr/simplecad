@@ -895,7 +895,12 @@ export class EngineDocument {
         case 'resize_round': return { ...pick, faceOperation: 'resize_round', settings: edit.settings }
         case 'vent_cut': return { ...pick, faceOperation: 'vent_cut', settings: edit.settings }
         case 'text': return { ...pick, faceOperation: 'text', settings: edit.settings }
-        case 'face_texture': return { ...pick, faceOperation: 'face_texture', settings: edit.settings, also: edit.also }
+        case 'face_texture': return { ...pick, faceOperation: 'face_texture', settings: edit.settings, also: edit.also?.map((face) => {
+          // As the window numbers faces, across every shown part: the step keeps each as its own part numbers it.
+          const other = this.pick(face)
+          if (other.body !== pick.body) throw new Error('Other faces to texture must be on the same part.')
+          return other.face
+        }) }
         case 'hole': return { ...pick, faceOperation: 'hole', settings: edit.settings, position: edit.position, untilBody: edit.untilBody }
         case 'thread': return { ...pick, faceOperation: 'thread', settings: edit.settings }
         case 'matching_thread': return { ...pick, faceOperation: 'matching_thread', settings: edit.settings }

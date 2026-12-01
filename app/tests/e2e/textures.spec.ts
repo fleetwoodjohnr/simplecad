@@ -1,6 +1,6 @@
 // Face textures: one step can cover several faces, and a textured face leads back to its step to edit or remove.
 import type { Page } from '@playwright/test'
-import { command, errors, expect, launch, test } from './helpers'
+import { addBox, command, errors, expect, launch, test } from './helpers'
 
 const status = (page: Page) => page.getByTestId('engine-status')
 const history = (page: Page) => page.getByRole('list', { name: 'Model history' }).locator('li')
@@ -75,3 +75,51 @@ test('Edit texture changes the step for every face it covers; Remove texture tak
   await expect(status(page)).toContainText('24000 mm³')
   await expect(errors(page)).toHaveCount(0)
 })
+
+test('the other faces ticked are the chosen part\'s own, on a second part too, and they replay after the engine restarts', { tag: '@viewport' }, async () => {
+  const { page } = await launch()
+  await expect(status(page)).toContainText('24000 mm³')
+  // A second part, 20 × 20 × 10 beside the first: its faces are numbered after the first part's.
+  await addBox(page, '60')
+  await expect(status(page)).toContainText('28000 mm³')
+  const faces = page.getByLabel('Planar face')
+  const choose = async (label: RegExp) => {
+    await faces.focus()
+    await faces.selectOption({ label: (await faces.locator('option', { hasText: label }).first().innerText()).trim() })
+    await faces.blur()
+  }
+  await choose(/^Box2 · Top/)
+  await command(page, 'Face Texture')
+  const panel = page.getByRole('form', { name: 'Face Texture settings' })
+  await panel.getByLabel('Pattern').selectOption('grid')
+  await panel.getByText('Other faces of this part', { exact: false }).click()
+  await panel.getByRole('list', { name: 'Other faces to texture' }).getByLabel(/^Box2 · Front/).check()
+  await expect(status(page)).toHaveAttribute('data-preview', 'shown')
+  await panel.getByRole('button', { name: 'Apply' }).click()
+  await expect(panel).toHaveCount(0)
+  await expect(errors(page)).toHaveCount(0)
+  await expect(history(page).last()).toContainText('Face Texture')
+
+  // The first box is as it was; the second took the texture on both faces.
+  const whole = await status(page).textContent()
+  const hide = (name: string) => page.getByRole('button', { name: `Hide ${name}`, exact: true })
+  const show = (name: string) => page.getByRole('button', { name: `Show ${name}`, exact: true })
+  await hide('Box2').click()
+  await expect(status(page)).toContainText('24000 mm³')
+  await show('Box2').click()
+  await hide('Box').click()
+  await expect.poll(() => volume(page)).toBeGreaterThan(4000 + 1)
+  const both = await volume(page)
+  await show('Box').click()
+  await expect(status(page)).toHaveText(whole!)
+
+  // The same step replays as it was made, after the engine restarts.
+  await page.evaluate(() =>
+    (window as unknown as { simplecadDrill: { crashEngine(): Promise<unknown> } }).simplecadDrill.crashEngine().catch(() => {}))
+  await expect(status(page)).toHaveText(whole!, { timeout: 30_000 })
+  await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Face Texture'])
+  await hide('Box').click()
+  await expect.poll(() => volume(page)).toBe(both)
+  await expect(errors(page)).toHaveCount(0)
+})
+

@@ -722,18 +722,21 @@ export function App() {
     return () => { active = false }
   }, [curvedPick])
   const onCylinder = !!curvedPick && cylinderFace === curvedPick
+  // What a click on a face leads back to (a hole's step, a texture's) takes a rebuild a step, so it is only asked while
+  // nothing else is open: a tool's own preview would wait behind it.
+  const askingAbout = !toolEngaged && !missingInput
   // The Hole steps behind the chosen round face, when it is a hole's wall: asked once per face.
   const [wallOf, setWallOf] = useState<{ key: string } & HoleWall>()
   useEffect(() => {
-    if (!onCylinder || !curvedPick || revision === undefined || selected === undefined) return
+    if (!askingAbout || !onCylinder || !curvedPick || revision === undefined || selected === undefined) return
     let active = true
     void holeSteps(revision, selected).then((wall) => { if (active) setWallOf({ key: curvedPick, ...wall }) }, () => {})
     return () => { active = false }
-  }, [curvedPick, onCylinder])
-  const holeOfWall = onCylinder && wallOf?.key === curvedPick ? wallOf.steps : []
+  }, [curvedPick, onCylinder, askingAbout])
+  const holeOfWall = askingAbout && onCylinder && wallOf?.key === curvedPick ? wallOf.steps : []
   // The Texture steps behind the chosen face, when it was textured: asked once per face, and only if the project has any.
   const [texturedBy, setTexturedBy] = useState<{ key: string; steps: string[] }>()
-  const texturePick = selected !== undefined && revision !== undefined && model?.steps.some((step) => !step.undone && step.kind === 'face_texture')
+  const texturePick = askingAbout && selected !== undefined && revision !== undefined && model?.steps.some((step) => !step.undone && step.kind === 'face_texture')
     ? `${revision}:${selected}` : undefined
   useEffect(() => {
     if (!texturePick || revision === undefined || selected === undefined || !model) return

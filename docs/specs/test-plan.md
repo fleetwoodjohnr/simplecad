@@ -1142,12 +1142,16 @@ rebuild as they always did. Editing the step changes the pattern on every face i
 them all, as one step. Adding or removing faces of a saved step isn't offered: delete it and texture again. A pattern
 keeps clear of its face's edges, so each face is textured in turn on the part as the one before left it
 (`textures.rs`: two faces together add what each adds alone; editing the depth does the same to both).
+The faces ticked are numbered across every shown part in the window; the step keeps each as its own part numbers it
+(a first version passed them on unconverted, which only the starter box's matching numbers hid: `textures.spec.ts` now
+textures a second box, checks the first is untouched and that the step replays after the engine restarts).
 
 **From the face.** Choosing a textured face (a face of the step, or the base it sits on) offers "Edit texture", which
 opens the newest Texture step that made it, and "Remove texture", which deletes that step (a step that something later
 depends on asks first, as for any step). The window finds the step by trying each Texture step at 1.1 times its size and
 seeing whose face as clicked is gone, one step per request, newest first, after a 0.3 s pause, and stopping if another
-face is chosen. A try in which the texture step itself fails says nothing. On your Addi Glasses Holder the texture's
+face is chosen. It, and the hole lookup, only run while no tool or History edit is open, so they never queue rebuilds
+around a tool's own preview. A try in which the texture step itself fails says nothing. On your Addi Glasses Holder the texture's
 face led to its step in about 5 s (four steps tried); three other large faces led nowhere, after the same four; each
 try is 0.5–3 s there. Dish Soap Holder's steps rebuild with later steps failing at the new size (they depend on the
 texture), which is allowed; Spondge Holder's are on blocked parts and refuse edits, as everything there does.
@@ -1163,6 +1167,6 @@ themes.
 The first full run found the list of other faces had a scrollbar of its own, which `panels.spec.ts` forbids (one scroll
 area per panel): it now has none, and lists the 24 largest faces.
 
-Local gate: 223 engine tests, typecheck, 104 unit tests, 200/200 packaged window tests with `--fail-on-flaky-tests`,
+Local gate: 223 engine tests, typecheck, 104 unit tests, 201/201 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged.
 
