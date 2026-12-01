@@ -223,6 +223,8 @@ export async function addBox(page: Page, x: string) {
   await move.getByLabel('Body').selectOption({ index: (await move.getByLabel('Body').locator('option').count()) - 1 })
   await move.getByLabel('X (mm)').fill(x)
   await move.getByRole('button', { name: 'Apply' }).click()
+  // The move done first: on a slow machine, an Escape or a click while it runs does something else.
+  await expect(move).toHaveCount(0)
   await page.keyboard.press('Escape')
 }
 
