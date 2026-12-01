@@ -21,7 +21,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 14 | Empty new project | opens with a box | done: `empty.spec.ts` |
 | 15 | Snapping and measurement | partial | open |
 | 16 | Object colour | stored, never shown or edited | open |
-| 17 | X-ray and wireframe, per object and project | missing | open |
+| 17 | X-ray and wireframe, per object and project | missing | done: `display.test.ts`, `display.spec.ts`. The five modes per part or several, and the project's from the toolbar; hiding is as before. View settings, hiding included, are not saved with the project |
 | 18 | Reliable, atomic deletion | reported inconsistent | done: `delete_dependents.rs`, `delete.spec.ts`. On large projects, the question takes up to 8–24 s to appear (below) |
 | 19 | Simpler workflows | | open |
 | 20 | Real parametric features, shared infrastructure | | open |
@@ -59,8 +59,8 @@ ARM64 for Linux and Windows is **not supported**: it is neither built nor valida
 | New project | empty | `empty.spec.ts` (packaged app) | done |
 | Measure hole centre to hole centre | exact, snapped | | open |
 | Object colours | independent, persist | | open |
-| X-ray one object | others unchanged | | open |
-| Global wireframe | individual settings kept | | open |
+| X-ray one object | others unchanged | `display.spec.ts` (packaged app) | done |
+| Global wireframe | individual settings kept | `display.spec.ts`, `display.test.ts` | done |
 | Delete complex objects | no input or state errors | `delete_dependents.rs` (arranged, combined, stacked, joined, hinged, imported, grouped, holed, shelled, textured, threaded and plane-referenced parts; History steps; a delete that fails), `delete.spec.ts` (packaged app), and a one-off probe on copies of 15 real projects | done |
 | Undo / redo | geometry and state consistent | | open |
 | Older project | opens and works | `scripts/oracle.mjs` | open |
@@ -499,9 +499,8 @@ Where the lists differed on purpose or by habit, each keeps its behaviour under 
 - A typed pull waits only for Stack, Shape, a face tool, Move/Rotate or Measure; Stack & Place is offered over every
   tool except Shape, a face tool, Move/Rotate and Measure.
 
-**Decided since:** Delete is off while any tool is open, Draft and step settings included. **Still open, for the display
-manager** (each tool needs a clean start and end there): Escape closing Draft and step settings, as the approved plan
-says it should, and whether a restarted engine should close the tools whose picks it keeps. Local gate: 113 engine tests, typecheck, 63 unit tests, 143/143 packaged window tests with
+**Decided since:** Delete is off while any tool is open, and Escape closes any tool, Draft, step settings and Repair
+included (below). **Still open:** whether a restarted engine should close the tools whose picks it keeps. Local gate: 113 engine tests, typecheck, 63 unit tests, 143/143 packaged window tests with
 `--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.
 
 ### Phase 2, App.tsx split: face tools and Repair, 2026-11-30
@@ -594,3 +593,28 @@ Local gate, with the four fixes: 134 engine tests, typecheck, 63 unit tests, 151
 `--fail-on-flaky-tests`, `oracle.mjs check` on all 15 projects, originals unchanged. The question and History were
 checked in screenshots at 800×600 to 1600×1000, light and dark. Not yet run on GitHub: the next dry run is at the end
 of group A.
+
+### Phase 3, view modes, 2026-11-30
+
+Each part, several at once or the whole project can be drawn solid, solid with edges (as before), X-ray or wireframe,
+from the toolbar (project) and a part's right-click menu. (The project control was first in the view's bottom left
+corner, where it covered two tests' clicks on empty space; the corner now shows only the X-ray slider, while something
+is X-ray, and a joint tool's switch.) X-ray and wireframe edges are mid-blue, which reads on the light and the dark
+background. The project mode lies over
+the parts' own and gives them back when turned off; X-ray's see-through has a slider. A click goes through see-through
+parts to a solid one behind. While Clip Joint, Hinge or Threaded Connection is open, the parts it joins are X-ray (or,
+by its switch, wireframe or solid) and every way of closing it gives their views back, because the view is worked out
+from the open tool rather than stored. The footer's "Hide edges" became the project's Solid. Escape now closes any tool,
+Draft, a History step's settings and Repair too (`tools.spec.ts` failed first).
+
+View settings are not part of the project: `display.spec.ts` checks that changing them leaves no unsaved mark, no
+History step and a byte-identical saved file. They last while the project is open. **Hiding a part is the same: Save
+does not record it,** as in 0.6.0; a file that already has hidden parts opens with them hidden. (The plan said hiding was
+saved; it is not.)
+
+**Cost** (`build/probe/view-perf.spec.ts`, packaged, a UPS Atlas copy, 59,000 triangles): 4–6 draw calls a frame in any
+mode, whatever the face count; building the per-mode meshes after a change takes 10–19 ms. Dragging now draws only the
+dragged parts; the rest stay as they are drawn. Screenshots from 800×600 to 1600×1000, light and dark.
+Local gate: 134 engine tests, typecheck, 70 unit tests, 157/157 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` on all 15 projects, originals unchanged.
+

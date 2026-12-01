@@ -190,8 +190,8 @@ describe('EngineDocument', () => {
     const doc = new EngineDocument(box, opened)
     let model = doc.open(new Uint8Array(1), 'Atlas.scad3', doc.model().revision)
     expect(model.bodies).toEqual([
-      { name: 'A', visible: true, empty: false }, { name: 'C', visible: false, empty: false },
-      { name: 'B', visible: true, empty: false }, { name: 'Empty', visible: true, empty: true }])
+      { name: 'A', key: 'A', visible: true, empty: false }, { name: 'C', key: 'C', visible: false, empty: false },
+      { name: 'B', key: 'B', visible: true, empty: false }, { name: 'Empty', key: 'Empty', visible: true, empty: true }])
     expect(model.shape.volume).toBe(15)
     expect(model.notes).toHaveLength(1)
     // Face 3 of the shown model is B's second face.

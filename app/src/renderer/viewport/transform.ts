@@ -4,7 +4,7 @@ import {
 } from 'three'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import type { DisplayShape, Transform, Vec3 } from '@/shared/engine-protocol'
-import { edgeGeometry, indexedGeometry } from './geometry'
+import { edgeGeometry, indexedGeometry, indicesOf } from './geometry'
 import { axisTargets, bodyBox, moveCapture, snapAngle, snapAxis, snapPoints, type AxisTarget, type MoveLock, type SnapPoint } from './snapping'
 
 export interface TransformView {
@@ -56,18 +56,26 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
   const moving = new Group()
   const mesh = new Mesh(new BufferGeometry(), surface)
   const edges = new LineSegments(new BufferGeometry(), wire)
-  const rest = new Mesh(new BufferGeometry(), surface)
-  const restEdges = new LineSegments(new BufferGeometry(), wire)
   // While dragging, the body is tinted and a faint copy stays where it started; both share the body's geometry.
   const tinted = surface.clone()
   tinted.color.lerp(new Color(0xe8a33a), 0.45)
   const chosen = surface.clone()
   chosen.color.lerp(new Color(0xe8a33a), 0.22)
+  // The same two for parts drawn see-through, so choosing or dragging one does not turn it solid.
+  const [thinTinted, thinChosen] = [tinted, chosen].map((solid) => {
+    const thin = solid.clone()
+    thin.transparent = true
+    thin.opacity = 0.35
+    thin.depthWrite = false
+    return thin
+  })
+  let thin = false
+  const resting = () => config?.highlight ? (thin ? thinChosen : chosen) : thin ? thinTinted : surface
   const ghost = new Mesh(mesh.geometry, new MeshBasicMaterial({ color: 0x8a93a3, transparent: true, opacity: 0.22, depthWrite: false }))
   ghost.visible = false
   ghost.renderOrder = 1
   moving.add(mesh, edges)
-  scene.add(hub, moving, rest, restEdges, ghost, handle)
+  scene.add(hub, moving, ghost, handle)
   // The live reading beside the handle; digits typed during a drag set it exactly.
   const label = document.createElement('div')
   label.className = 'pointer-events-none absolute left-0 top-0 z-20 hidden -translate-x-1/2 rounded-md bg-[#1c1c22]/90 px-2 py-1 text-[11.5px] font-medium tabular-nums text-white shadow-lg'
@@ -239,7 +247,7 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
   }
   const dragging = (on: boolean) => {
     ghost.visible = on
-    mesh.material = on ? tinted : config?.highlight ? chosen : surface
+    mesh.material = on ? (thin ? thinTinted : tinted) : resting()
     if (!on) typed = ''
   }
 
@@ -424,12 +432,13 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
     part.geometry.dispose()
     part.geometry = geometry
   }
+  /** Shows the handles on `next`'s parts and draws those parts, as `look` says; returns whether it draws them. */
   const set = (shape: DisplayShape | undefined, geometry: BufferGeometry, next: TransformView | undefined,
-    showEdges: boolean) => {
+    look: { edges: boolean; seeThrough: boolean }) => {
     const model = geometry
     // A newer result arriving mid-drag (a live preview landing) waits for the drag to end instead of cancelling it.
     if (active && shape && drawn !== shape && next?.enabled) {
-      later = [shape, model, next, showEdges]
+      later = [shape, model, next, look]
       return true
     }
     later = undefined
@@ -444,20 +453,10 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
       arrows.detach()
       rings.detach()
       if (shape && next && ranges.some((range) => range.indices[0] < range.indices[1])) {
-        const pick = (keep: boolean) => {
-          const parts = shape.ranges.filter((range) => ranges.includes(range) === keep)
-          const out = new Uint32Array(parts.reduce((total, range) => total + range.indices[1] - range.indices[0], 0))
-          parts.reduce((at, range) => { out.set(shape.indices.subarray(...range.indices), at); return at + range.indices[1] - range.indices[0] }, 0)
-          return { indices: out, edges: parts.map((range) => range.edges) }
-        }
-        const moved = pick(true)
-        const still = pick(false)
-        const selected = indexedGeometry(model, moved.indices)
+        const selected = indexedGeometry(model, indicesOf(shape, ranges))
         replace(mesh, selected)
         ghost.geometry = selected
-        replace(edges, edgeGeometry(shape, moved.edges))
-        replace(rest, indexedGeometry(model, still.indices))
-        replace(restEdges, edgeGeometry(shape, still.edges))
+        replace(edges, edgeGeometry(shape, ranges.map((range) => range.edges)))
         if (next.pivot) pivot.fromArray(next.pivot)
         else selected.boundingBox!.getCenter(pivot)
         restorePose()
@@ -465,7 +464,7 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
         if (next.kind !== 'move') rings.attach(hub)
         kind = next.kind ?? 'move'
       } else if (hadGeometry) {
-        for (const part of [mesh, edges, rest, restEdges]) replace(part, new BufferGeometry())
+        for (const part of [mesh, edges]) replace(part, new BufferGeometry())
         ghost.geometry = mesh.geometry
       }
     } else if (config && !config.enabled && next?.enabled) {
@@ -474,16 +473,16 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
     }
     drawn = shape
     config = next
-    if (!active) mesh.material = next?.highlight ? chosen : surface
+    thin = look.seeThrough
+    if (!active) mesh.material = resting()
     const shown = arrows.object !== undefined || rings.object !== undefined
     if (!next?.enabled) cancel('handles turned off')
     live = shown && !!next?.enabled
     handle.visible = live
     arrows.enabled = live && !!arrows.object
     rings.enabled = live && !!rings.object
-    moving.visible = rest.visible = shown
-    restEdges.visible = shown && showEdges
-    edges.visible = showEdges
+    moving.visible = shown
+    edges.visible = look.edges
     return shown
   }
   const at = new Vector3()
@@ -543,13 +542,15 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
     canvas.removeEventListener('lostpointercapture', cancel)
     window.removeEventListener('keydown', key, true)
     window.removeEventListener('keyup', key, true)
-    for (const part of [mesh, edges, rest, restEdges, met]) part.geometry.dispose()
+    for (const part of [mesh, edges, met]) part.geometry.dispose()
+    thinTinted.dispose()
+    thinChosen.dispose()
     met.material.dispose()
     tinted.dispose()
     chosen.dispose()
     ghost.material.dispose()
     label.remove()
-    scene.remove(hub, handle, moving, rest, restEdges, ghost)
+    scene.remove(hub, handle, moving, ghost)
   }
   return { set, publish, reach, claimed: () => claimed, dispose }
 }

@@ -38,6 +38,13 @@ export function edgeGeometry(mesh: MeshData, ranges = [[0, mesh.edgeStart.length
   return geometry
 }
 
+/** The triangle indices of these ranges of parts, one list. */
+export function indicesOf(mesh: MeshData, ranges: { indices: [number, number] }[]) {
+  const out = new Uint32Array(ranges.reduce((total, { indices: [start, end] }) => total + end - start, 0))
+  ranges.reduce((at, { indices: [start, end] }) => { out.set(mesh.indices.subarray(start, end), at); return at + end - start }, 0)
+  return out
+}
+
 /** Share the model's vertex buffers, supplying a separate index list per part. */
 export function indexedGeometry(model: BufferGeometry, indices: Uint32Array) {
   const geometry = new BufferGeometry()

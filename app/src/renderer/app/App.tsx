@@ -8,6 +8,8 @@ import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider
 import { Ribbon } from './Ribbon'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
 import { DeleteDialog } from './DeleteDialog'
+import { ProjectView, ViewCorner } from './ViewBar'
+import { defaultMode, effectiveModes, initialViews, viewLabels, viewMenuLabels, withParts } from '../viewport/display'
 import { SelectionMenu, isMenuKey, type MenuEntry } from './SelectionMenu'
 import { ContextBar, barLabel, selectionTools, type BarActions, type BarTool, type SelectionKind } from './ContextBar'
 import { BodyOperationPanel, bodyOperationLabels, type BodyOperation } from './BodyOperationPanel'
@@ -138,7 +140,9 @@ export function App() {
   const [stackSettings, setStackSettings] = useState(defaultStack)
   const [stackPrepared, setStackPrepared] = useState<{ edit: StackEdit; revision: number }>()
   const [distance, setDistance] = useState('')
-  const [showEdges, setShowEdges] = useState(true)
+  /** How parts are drawn: view settings only, kept while the project is open. */
+  const [views, setViews] = useState(initialViews)
+  useEffect(() => setViews((now) => ({ ...initialViews, opacity: now.opacity })), [model?.checkpoint.session])
   const [frame, setFrame] = useState(0)
   const [connections, setConnections] = useState(0)
   const [error, setError] = useState('')
@@ -843,6 +847,7 @@ export function App() {
               onClick={(event) => chooseBody(index, event.ctrlKey || event.metaKey || event.shiftKey)}
               onContextMenu={(event) => openBodyMenu(index, event)}
               onKeyDown={(event) => { if (isMenuKey(event)) openBodyMenu(index, event) }}>{body.name}</button>}
+        {views.parts[body.key] && <span className="shrink-0 text-[10.5px] text-text-2">{viewLabels[views.parts[body.key]]}</span>}
         <IconBtn label={`${body.visible ? 'Hide' : 'Show'} ${body.name}`} tip={false} aria-pressed={body.visible}
           disabled={!ready || body.empty} onClick={() => toggleBody(index, !body.visible)}>
           {body.visible ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
@@ -944,14 +949,14 @@ export function App() {
     point: { enabled: canTransform, hint: 'Show a body first', run: () => openConstruction('construction_point') },
     fillet: { enabled: canTransform, hint: 'Show a body first', run: () => { select(); setEdgePicks([]); setTool({ type: 'edgeFinish', kind: 'fillet' }) } },
     hinge: { enabled: canTransform && model.bodies.filter((body) => body.visible && !body.empty).length > 1, hint: 'Show the two parts to join',
-      run: () => { select(); setHingeEdge(undefined); setHingeSwing(undefined); setTool({ type: 'hinge' }) } },
+      run: () => { select(); setHingeEdge(undefined); setHingeSwing(undefined); setTool({ type: 'hinge', entry: chosenBodies }) } },
     threadedConnection: { enabled: canTransform && model.bodies.filter((body) => body.visible && !body.empty).length > 1,
-      hint: 'Show the two parts to join', run: () => { select(); setThreadPicks([]); setTool({ type: 'threadPair' }) } },
+      hint: 'Show the two parts to join', run: () => { select(); setThreadPicks([]); setTool({ type: 'threadPair', entry: chosenBodies }) } },
     clipJoint: { enabled: canTransform && model.bodies.filter((body) => body.visible && !body.empty).length > 1, hint: 'Show the two parts to join',
       run: () => {
         select()
         setClipPicks([])
-        setTool({ type: 'clip' })
+        setTool({ type: 'clip', entry: chosenBodies })
         void window.simplecad.readCalibration().then((calibration) => setClipFits(calibration.fits), () => setClipFits(undefined))
       } },
     chamfer: { enabled: canTransform, hint: 'Show a body first', run: () => { select(); setEdgePicks([]); setTool({ type: 'edgeFinish', kind: 'chamfer' }) } },
@@ -1021,7 +1026,7 @@ export function App() {
       const faces = [...pickedFaces]
       select()
       setThreadPicks(faces)
-      setTool({ type: 'threadPair' })
+      setTool({ type: 'threadPair', entry: [] })
     } },
     // A clicked edge is the one rounded or bevelled.
     fillet: { ...actions.fillet, run: () => { const edges = selectedEdge?.edges; actions.fillet.run(); if (edges) setEdgePicks(edges) } },
@@ -1092,6 +1097,13 @@ export function App() {
     ...(!step.undone && (step.missingInput || step.state === 'failed') ? [{ label: keepLabel(step), run: () => keepStep(step) }] : []),
     ...(!step.undone && step.missingInput ? [{ label: 'Repair input', run: () => repairHistoryStep(step) }] : [])
   ]
+  /** The other ways these parts can be drawn. */
+  const viewItems = (targets: number[]): MenuEntry[] => {
+    const keys = targets.flatMap((b) => model?.bodies[b] ? [model.bodies[b].key] : [])
+    return (['edges', 'solid', 'xray', 'wireframe'] as const)
+      .filter((mode) => keys.some((key) => (views.parts[key] ?? defaultMode) !== mode))
+      .map((mode, at) => ({ label: viewMenuLabels[mode], group: at === 0, run: () => setViews((now) => withParts(now, keys, mode)) }))
+  }
   const partItems = (index: number): MenuEntry[] => {
     const body = model?.bodies[index]
     if (!body) return []
@@ -1103,6 +1115,7 @@ export function App() {
       ...(chosenBodies.length > 1 && chosenBodies.includes(index) && revision !== undefined
         ? [{ label: 'Group', run: () => mutate(() => groupBodies(revision, chosenBodies)) }] : []),
       ...(group && revision !== undefined ? [{ label: `Ungroup ${group.name}`, run: () => mutate(() => ungroup(revision, group.name)) }] : []),
+      ...viewItems(chosenBodies.includes(index) ? chosenBodies : [index]),
       ...(canDelete ? [{ label: `Delete ${body.name}`, run: () => removeBodies(chosenBodies.includes(index) ? chosenBodies : [index]) }] : [])
     ]
     return items.map((item, i) => i === 0 ? { ...item, group: true } : item)
@@ -1154,11 +1167,14 @@ export function App() {
     closeArrange()
     closeSection()
     closeMeasure()
+    // Draft, a History step's settings and a repair close too.
+    setTool(undefined)
+    setRepairing(undefined)
     setError('')
   }
   useShortcuts({ busy, sketchEditorOpen: !!sketchEditor, searchOpen, dialogOpen: settingsOpen || !!asking,
     toggleSearch: () => setSearchOpen((shown) => !shown),
-    escape: toolEngaged ? escapeTool : undefined, actions })
+    escape: tool || missingInput ? escapeTool : undefined, actions })
 
 
   // As the rest of the Simple suite: look for a new release 10 s after start, then hourly; the main process lets one
@@ -1265,6 +1281,18 @@ export function App() {
   const menuHistoryStep = useMemo(() => (step: StepInfo, at: { x: number; y: number }) => setMenu({ step: step.id, ...at }), [])
 
   // An open tool's panel: beside what was clicked, in the view (the side panel keeps the Bodies list and History).
+  // While a joint tool is open, the parts it joins are drawn its way, X-ray unless told otherwise: those picked in it,
+  // and until both are picked, those chosen as it opened too. Worked out from the open tool, so every way of closing
+  // it gives the parts their own views back.
+  const joint = tool?.type === 'hinge' || tool?.type === 'clip' || tool?.type === 'threadPair' ? tool : undefined
+  const jointPicks = !joint || !model ? []
+    : joint.type === 'hinge' ? hingeEdge === undefined ? [] : [edgeBody(hingeEdge), hingeSwing]
+    : (joint.type === 'clip' ? clipPicks : threadPicks).map((face) => model.shape.faces[face]?.body)
+  const jointBodies = !joint ? [] : [...new Set([...(jointPicks.length < 2 ? joint.entry : []), ...jointPicks]
+    .filter((b): b is number => b !== undefined && b >= 0))]
+  const jointView = joint && jointBodies.length ? { bodies: jointBodies, mode: joint.view ?? 'xray' as const } : undefined
+  const modes = model ? effectiveModes(model.bodies.map((body) => body.key), views, jointView) : []
+
   const toolPanels = <>
             {measureKind && model && <MeasurePanel kind={measureKind} displayUnit={unit}
               readings={measureKind === 'point' ? pointReadings(measurePoints) : measurements} loading={measureKind !== 'point' && measuring}
@@ -1497,7 +1525,8 @@ export function App() {
           }} />
           <IconBtn label={commands.undo.label} shortcut={commands.undo.shortcut} disabled={!actions.undo.enabled} onClick={actions.undo.run}><Undo2 className="size-4" /></IconBtn>
           <IconBtn label={commands.redo.label} shortcut={commands.redo.shortcut} disabled={!actions.redo.enabled} onClick={actions.redo.run}><Redo2 className="size-4" /></IconBtn>
-          <div className="ml-auto flex items-center">
+          <div className="ml-auto flex items-center gap-1">
+            {model && model.bodies.length > 0 && <ProjectView views={views} onChange={setViews} />}
             <IconBtn label={commands.fit.label} shortcut={commands.fit.shortcut} disabled={!actions.fit.enabled} onClick={actions.fit.run}><Focus className="size-4" /></IconBtn>
             <IconBtn label="Command search" shortcut="Mod-K" onClick={() => setSearchOpen(true)}><Search className="size-4" /></IconBtn>
           </div>
@@ -1512,7 +1541,10 @@ export function App() {
         <div className="flex min-h-0 flex-1">
           <Viewport
             hint={model && !model.bodies.length && !preview ? 'Add a shape, draw a sketch or import a model to begin.' : undefined}
-            shape={model?.shape} shown={preview} selected={selected} showEdges={showEdges} frame={frame}
+            shape={model?.shape} shown={preview} selected={selected} frame={frame}
+            modes={modes} xrayOpacity={views.opacity}
+            corner={modes.includes('xray') || jointView ? <ViewCorner views={views} onChange={setViews} xray={modes.includes('xray')}
+              joint={jointView && joint ? { mode: jointView.mode, onChange: (view) => updateTool(joint.type, () => ({ view })) } : undefined} /> : undefined}
             readViewFrame={readViewFrame}
             placingBody={stack ? movingBody : undefined}
             transform={transformKind && transformBody !== undefined && revision !== undefined ? {
@@ -1728,7 +1760,6 @@ export function App() {
             <Menu>
               <MenuTrigger asChild><IconBtn label="More actions" tip={false}><Ellipsis className="size-4" /></IconBtn></MenuTrigger>
               <MenuContent side="top" align="end">
-                <MenuItem onSelect={() => setShowEdges((v) => !v)}>{showEdges ? 'Hide edges' : 'Show edges'}</MenuItem>
                 <MenuItem disabled={!actions.fit.enabled} onSelect={actions.fit.run}>{commands.fit.label}</MenuItem>
                 <MenuItem disabled={!actions.selectAll.enabled} onSelect={actions.selectAll.run}>{commands.selectAll.label}</MenuItem>
                 <MenuItem disabled={!actions.clear.enabled} onSelect={actions.clear.run}>{commands.clear.label}</MenuItem>

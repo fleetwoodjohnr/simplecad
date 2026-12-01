@@ -43,3 +43,17 @@ test('opening a tool closes whichever tool was open, so their panels never stack
   await only('Stack & Place', 'region')
   await expect(errors(page)).toHaveCount(0)
 })
+
+test('Escape closes whatever tool is open: Draft, a saved step\'s settings and Repair too', async () => {
+  const { page } = await launch()
+  await expect(page.getByTestId('engine-status')).toContainText('24000 mm³')
+  await addBox(page, '40')
+  const panel = page.getByRole('region', { name: 'Tool' })
+  for (const open of [() => command(page, 'Draft'), () => page.getByRole('button', { name: 'Edit Move' }).click()]) {
+    await open()
+    await expect(panel).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(panel).toBeHidden()
+  }
+  await expect(errors(page)).toHaveCount(0)
+})

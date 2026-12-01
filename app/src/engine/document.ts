@@ -189,7 +189,7 @@ export class EngineDocument {
     if (process.env.SIMPLECAD_TIMING) console.error(`[timing] engine shown in ${Math.round(performance.now() - started)} ms`)
     return {
       shape,
-      bodies: bodies.map((b): BodyInfo => ({ name: b.name, visible: this.isVisible(b), empty: !b.shape, ...this.bodySteps().get(b.name) })),
+      bodies: bodies.map((b): BodyInfo => ({ name: b.name, key: this.visibilityKey(b), visible: this.isVisible(b), empty: !b.shape, ...this.bodySteps().get(b.name) })),
       unsaved: this.unsaved,
       canUndo: this.canStep(-1),
       canRedo: this.canStep(1),

@@ -2,6 +2,7 @@
 // Print Check, Fit & Clearance, the sketch editor, a repair and the dialogs are not tools: they can be open beside one.
 import type { FaceOperation, Transform, Vec3 } from '@/shared/engine-protocol'
 import type { SketchSolidEdit } from '@/shared/sketch'
+import type { ViewMode } from '../viewport/display'
 import type { ArrangeRole } from './ArrangePanel'
 import type { BodyOperation } from './BodyOperationPanel'
 import type { AxisFrom, Construction } from './ConstructionPanel'
@@ -37,11 +38,12 @@ export type ActiveTool =
   /** A body operation's panel; a Combine opened from the bar starts with its tools and operation. */
   | { type: 'body'; kind: BodyOperation; editing?: string; tools?: number[]; operation?: string }
   | { type: 'edgeFinish'; kind: EdgeFinish; editing?: string }
-  | { type: 'hinge' }
-  | { type: 'clip' }
+  /** A joint tool: the parts chosen as it opened, and how it draws those it joins (X-ray unless told otherwise). */
+  | { type: 'hinge'; entry: number[]; view?: ViewMode }
+  | { type: 'clip'; entry: number[]; view?: ViewMode }
   /** The faces to taper, all of one body. */
   | { type: 'draft'; picks: number[] }
-  | { type: 'threadPair' }
+  | { type: 'threadPair'; entry: number[]; view?: ViewMode }
   | { type: 'construction'; kind: Construction; editing?: string; axisFrom: AxisFrom }
   | ({ type: 'arrange' } & ArrangeState)
   /** Section Replace, or the saved step History is editing. */
@@ -67,7 +69,7 @@ const among = (...types: ToolType[]) => (tool: ActiveTool | undefined) => !!tool
 export const keptOnSelect = among('hinge', 'clip', 'draft', 'threadPair')
 /** The tools a restarted engine leaves open. */
 export const keptOnRestart = among('sketchSolid', 'matchingPart', 'hinge', 'clip', 'draft', 'threadPair', 'stepSettings')
-/** Beside these the model is handled as with no tool open: parts are chosen, dragged, nudged and deleted. */
+/** Beside these the model is handled as with no tool open: parts are chosen, dragged and nudged (not deleted). */
 export const leavesIdle = among('draft', 'stepSettings')
 /** A typed pull waits while one of these is open. */
 export const blocksPull = among('stack', 'shape', 'face', 'transform', 'measure')

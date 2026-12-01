@@ -7,7 +7,8 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { ArrowUpDown } from 'lucide-react'
 import type { DisplayShape, Vec3, ViewFrame } from '@/shared/engine-protocol'
-import { bodiesInRect, edgeGeometry, faceAtTriangle, facePrism, indexedGeometry, surfaceGeometry } from './geometry'
+import { defaultMode, pickThrough, rangesIn, seeThrough, type ViewMode } from './display'
+import { bodiesInRect, edgeGeometry, faceAtTriangle, facePrism, indexedGeometry, indicesOf, surfaceGeometry } from './geometry'
 import { nearestSnap, snapPoints, type SnapKind, type SnapPoint } from './snapping'
 import { viewportTransform, type TransformView } from './transform'
 
@@ -37,7 +38,11 @@ interface Props {
   selected?: number
   placingBody?: number
   transform?: TransformView
-  showEdges: boolean
+  /** How each body is drawn, by index (`display.ts`); bodies it does not list are drawn the default way. */
+  modes: ViewMode[]
+  xrayOpacity: number
+  /** The view's own controls while it needs them, in its bottom left corner. */
+  corner?: ReactNode
   canPull: boolean
   frame: number
   readViewFrame: RefObject<(() => ViewFrame) | undefined>
@@ -234,7 +239,20 @@ export function Viewport(props: Props) {
     }))
     plane.renderOrder = 2
     plane.visible = false
-    scene.add(body, highlight, hover, edges, ghost, toolGhost, prism, chosen, edgeHover, outline, marked, parts, plane)
+    // What is drawn: the parts by how they are shown. `body` and `edges` hold the whole displayed shape, numbered as
+    // the engine numbers it, for picking and highlights; they are never drawn (a raycast finds hidden objects too).
+    body.visible = false
+    edges.visible = false
+    const solidParts = new Mesh(new BufferGeometry(), body.material)
+    const xrayParts = new Mesh(new BufferGeometry(), new MeshStandardMaterial({
+      color: 0x8fa6c9, roughness: 0.7, metalness: 0.05, transparent: true, opacity: 0.3, depthWrite: false, side: DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+    }))
+    const partEdges = new LineSegments(new BufferGeometry(), edges.material)
+    // See-through parts are read by their lines, often against the background: a mid blue shows on light and dark.
+    const wireEdges = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0x6d8fd1 }))
+    let modeKey = ''
+    scene.add(body, solidParts, xrayParts, partEdges, wireEdges, highlight, hover, edges, ghost, toolGhost, prism, chosen, edgeHover, outline, marked, parts, plane)
     // The selection box, drawn over the view while dragged from empty space.
     // Measure's snap indicator, rubber band and length, drawn over the view in window pixels.
     const measureLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -291,9 +309,12 @@ export function Viewport(props: Props) {
         at = pinned === 'dock' ? undefined : pinned
       } else pinned = undefined
       const tool = current.current.toolOverlay
+      // ponytail: the view's corner controls are one row, so a fixed 44 px keeps panels above them; measure them if
+      // they ever wrap.
+      const floor = height - (current.current.corner ? 44 : 0)
       // A tall panel scrolls inside the view rather than running off its bottom.
       const content = panel.firstElementChild as HTMLElement | null
-      const tallest = tool ? `${Math.max(120, height - 24)}px` : ''
+      const tallest = tool ? `${Math.max(120, floor - 24)}px` : ''
       if (content && content.style.maxHeight !== tallest) content.style.maxHeight = tallest
       // Its size as last observed (read once for a panel not yet observed).
       if (panelSize?.panel !== panel) panelSize = { panel, w: panel.offsetWidth, h: panel.offsetHeight }
@@ -310,12 +331,12 @@ export function Viewport(props: Props) {
       let x: number, y: number
       if (gizmo && gizmo.x >= 0 && gizmo.x <= width && gizmo.y >= 0 && gizmo.y <= height) {
         x = clamp(gizmo.x - w / 2, width - w)
-        const clear = (top: number) => top >= 8 && top + h <= height - 8 &&
+        const clear = (top: number) => top >= 8 && top + h <= floor - 8 &&
           !(at && at.x > x - 20 && at.x < x + w + 20 && at.y > top - 20 && at.y < top + h + 20)
-        y = [gizmo.y - gizmo.r - 8 - h, gizmo.y + gizmo.r + 8].find(clear) ?? height - h - 12
+        y = [gizmo.y - gizmo.r - 8 - h, gizmo.y + gizmo.r + 8].find(clear) ?? floor - h - 12
       } else {
         x = at ? clamp(at.x + 24, width - w) : tool ? Math.max(8, width - w - 12) : Math.max(8, (width - w) / 2)
-        y = at ? clamp(at.y + 24, height - h) : tool ? 12 : height - h - 12
+        y = at ? clamp(at.y + 24, height - h) : tool ? 12 : floor - h - 12
         // Kept into the view, it can land on the point it sits beside (a handle): then above it, else to its left.
         const covers = () => !!at && at.x > x - 20 && at.x < x + w + 20 && at.y > y - 20 && at.y < y + h + 20
         if (at && !tool && covers()) y = clamp(at.y - 24 - h, height - h)
@@ -472,6 +493,7 @@ export function Viewport(props: Props) {
         animation = 0
         light.position.copy(camera.position)
         renderer.render(scene, camera)
+        canvas.dataset.calls = String(renderer.info.render.calls)
         // The renderer brings the camera's matrices up to date only when it draws (not while its context is lost);
         // what is published and drawn over the view below is projected through them, as a click's raycast is.
         camera.updateMatrixWorld()
@@ -551,7 +573,7 @@ export function Viewport(props: Props) {
     }
 
     sync.current = () => {
-      const { shape, shown, selected, showEdges, placingBody, transform: tool } = current.current
+      const { shape, shown, selected, modes, placingBody, transform: tool } = current.current
       const next = shown ?? shape
       if (displayed !== next) {
         hovered = undefined
@@ -623,7 +645,10 @@ export function Viewport(props: Props) {
       markedKey = tint(marked, next ? current.current.marked ?? [] : [], markedKey)
       partsKey = tint(parts, next && displayed === shape ? current.current.chosen ?? [] : [], partsKey)
       // A group drag (Arrange) moves bodies of the preview; any other moves the model's.
-      const transforming = transform.set(tool?.bodies ? next : shown ? undefined : shape, body.geometry, tool, showEdges)
+      const dragged = tool ? tool.bodies ?? [tool.body] : []
+      const modeOf = (index: number) => modes[index] ?? defaultMode
+      const transforming = transform.set(tool?.bodies ? next : shown ? undefined : shape, body.geometry, tool,
+        { edges: dragged.some((index) => modeOf(index) !== 'solid'), seeThrough: dragged.length > 0 && dragged.every((index) => seeThrough(modeOf(index))) })
       marked.visible = !!markedKey && !transforming
       parts.visible = !!partsKey && !transforming
       const cut = current.current.plane
@@ -634,8 +659,33 @@ export function Viewport(props: Props) {
         plane.scale.setScalar(cut.size)
       }
       const picking = !!current.current.onPickEdge
-      body.visible = !transforming
-      edges.visible = (showEdges || picking) && !transforming
+      // While parts are dragged the drag draws them; the others stay as they are.
+      const skip = transforming ? dragged : []
+      const nextModeKey = `${body.geometry.id}:${modes.join(',')}:${skip.join(',')}:${picking}`
+      if (nextModeKey !== modeKey) {
+        modeKey = nextModeKey
+        const wanted = (kinds: ViewMode[]) => next ? rangesIn(next, modes, kinds, skip) : []
+        const surface = (mesh: Mesh, kinds: ViewMode[]) => {
+          const ranges = wanted(kinds)
+          mesh.geometry.dispose()
+          mesh.geometry = ranges.length ? indexedGeometry(body.geometry, indicesOf(next!, ranges)) : new BufferGeometry()
+        }
+        const lines = (mesh: LineSegments, kinds: ViewMode[]) => {
+          mesh.geometry.dispose()
+          mesh.geometry = next ? edgeGeometry(next, wanted(kinds).map((range) => range.edges)) : new BufferGeometry()
+        }
+        surface(solidParts, ['solid', 'edges'])
+        surface(xrayParts, ['xray'])
+        // While edges are being picked, every part shows its own.
+        lines(partEdges, picking ? ['solid', 'edges'] : ['edges'])
+        lines(wireEdges, ['xray', 'wireframe'])
+        // For scripted checks: how each shown body is drawn; the triangles drawn solid and see-through, and the edge
+        // segments drawn dark and blue.
+        canvas.dataset.display = next ? JSON.stringify(Object.fromEntries(next.ranges.map((range) => [range.body, modeOf(range.body)]))) : ''
+        canvas.dataset.drawn = [solidParts, xrayParts].map((mesh) => (mesh.geometry.index?.count ?? 0) / 3)
+          .concat([partEdges, wireEdges].map((mesh) => (mesh.geometry.getAttribute('position')?.count ?? 0) / 2)).join(',')
+      }
+      xrayParts.material.opacity = current.current.xrayOpacity
       // Picked edges show while a tool picks them, and a clicked edge while it is the selection.
       const picked = displayed === shape ? current.current.pickedEdges ?? [] : []
       const pickedKey = picked.length && shape ? `${picked.join(',')}:${shape.edgeStart.length}` : ''
@@ -714,11 +764,14 @@ export function Viewport(props: Props) {
       const rect = canvas.getBoundingClientRect()
       camera.updateMatrixWorld()
       ray.setFromCamera(new Vector2((x - rect.left) / rect.width * 2 - 1, 1 - (y - rect.top) / rect.height * 2), camera)
+      const hits: { face: number; point: Vector3 }[] = []
       for (const hit of ray.intersectObject(displayed === shape ? body : committed)) {
         if (hit.faceIndex == null) continue
         const face = faceAtTriangle(shape.faceTriStart, hit.faceIndex)
-        if (face !== undefined && shape.faces[face]?.body !== placingBody) return { face, point: hit.point }
+        if (face !== undefined && shape.faces[face]?.body !== placingBody) hits.push({ face, point: hit.point })
       }
+      // A click goes through see-through parts to a solid one behind them.
+      return hits.length ? hits[pickThrough(hits.map((hit) => shape.faces[hit.face].body), current.current.modes)] : undefined
     }
     /** The model edge nearest a window point, within a few pixels, or undefined. */
     const edgeAt = (x: number, y: number) => {
@@ -867,7 +920,7 @@ export function Viewport(props: Props) {
     }
   }, [])
 
-  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, props.showEdges, props.frame, props.canPull, props.placingBody, props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, props.toolOverlay])
+  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, props.placingBody, props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, props.toolOverlay])
 
   /** The handle rides along the face normal with the drag, carrying the distance beside it. */
   const follow = (distance?: number) => {
@@ -996,6 +1049,7 @@ export function Viewport(props: Props) {
         <ArrowUpDown className="size-4" />
         <span ref={reading} hidden aria-hidden className="pointer-events-none absolute left-9 whitespace-nowrap rounded-md bg-[#1c1c22]/90 px-2 py-1 text-[11.5px] font-medium tabular-nums text-white shadow-lg" />
       </button>
+      {props.corner && <div className="absolute bottom-2 left-2 z-10 max-w-[calc(100%-16px)]">{props.corner}</div>}
       {props.overlay && <div ref={bar} className="absolute z-20" style={{ left: 8, top: 8 }}>{props.overlay}</div>}
     </div>
   )

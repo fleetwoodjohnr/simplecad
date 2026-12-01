@@ -49,6 +49,8 @@ export interface PlacementNote {
 
 export interface BodyInfo {
   name: string
+  /** Stays the part's own through edits, Undo and an engine restart: what the window keys its view settings by. */
+  key: string
   visible: boolean
   /** The file has no readable geometry for it. */
   empty: boolean
