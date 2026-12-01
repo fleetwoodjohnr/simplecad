@@ -43,8 +43,8 @@ pub struct DeletePlan {
     /// The steps that use what is being deleted.
     pub users: Vec<String>,
     pub delete: Choice,
-    /// Or why their shapes cannot be kept.
-    pub keep: Result<Choice, String>,
+    /// With users to keep the shapes of: that choice, or why it cannot be done.
+    pub keep: Option<Result<Choice, String>>,
 }
 
 /// One choice, already carried out on a copy: what it does, and the model and rebuild it leaves. Taking it costs
@@ -81,30 +81,30 @@ struct Taken {
 }
 
 impl Model {
-    /// The steps that use what `removal` takes, and what each choice would do. `None`: nothing does, so there is
-    /// nothing to ask. This model is not changed.
+    /// The steps that use what `removal` takes, and what each choice would do. `None`: the delete rebuilds nothing,
+    /// so nothing can use it. A plan with no users has nothing to ask either, and its `delete` is ready to take.
+    /// This model is not changed.
     pub fn delete_plan(
         &self,
         removal: Removal<'_>,
         original: &[u8],
         shown: &HashMap<String, Shape>,
     ) -> Result<Option<DeletePlan>, String> {
-        // Without a rebuild when nothing can be affected: no step is left without an input and, for one History
-        // step, none now reads an earlier result instead.
+        // Answered without a rebuild, which takes seconds on a large project, only when none is needed: no step
+        // that stays is without an input, or would run again. One that runs again can turn out not to build.
         let before = Standing::of(self);
         let taken = self.take(removal)?;
-        let rereads = matches!(removal, Removal::Step(_))
-            && taken.changed.iter().any(|id| !taken.retired.contains(id));
-        if !rereads && taken.model.unsound(&before, &taken.gone).is_empty() {
+        let reruns = super::dependents(&taken.model.payload, &taken.changed)
+            .iter()
+            .any(|id| taken.model.recipe(id).is_ok());
+        if !reruns && taken.model.unsound(&before, &taken.gone).is_empty() {
             return Ok(None);
         }
         let (users, delete) = self.try_delete(removal, Dependents::Delete, original, shown)?;
-        if users.is_empty() {
-            return Ok(None);
-        }
-        let keep = self
-            .try_delete(removal, Dependents::Keep, original, shown)
-            .map(|(_, choice)| choice);
+        let keep = (!users.is_empty()).then(|| {
+            self.try_delete(removal, Dependents::Keep, original, shown)
+                .map(|(_, choice)| choice)
+        });
         Ok(Some(DeletePlan {
             users,
             delete,
@@ -213,7 +213,16 @@ impl Model {
                         .iter()
                         .find(|id| !model.parts_written(id).is_empty())
                         .unwrap_or(&broken[0]);
-                    if model.keep_step(id, self, original, retired, changed)? {
+                    let broken_already = before.lost.contains(id);
+                    if model.keep_step(
+                        id,
+                        self,
+                        original,
+                        shown,
+                        broken_already,
+                        retired,
+                        changed,
+                    )? {
                         kept.insert(id.clone());
                     }
                 }
@@ -233,6 +242,9 @@ impl Model {
             }
             // Then whatever only building shows.
             let stale = super::dependents(&model.payload, &changed);
+            // A rebuild writes a note only for the steps it runs: one it did not reach would keep saying it failed,
+            // and be removed as if it were broken. Notes from before the delete stay.
+            model.forget_notes(stale.iter().filter(|id| !before.lost.contains(*id)));
             let report = crate::rebuild::rebuild(&mut model, original, shown, &stale)?;
             changed.clear();
             let broken = model.broken(&before.lost, &gone);
@@ -307,9 +319,11 @@ impl Model {
         if dependents == Dependents::Keep {
             // Keeping means no part moves or goes. (Deleting one step does change the parts that step shaped.)
             let lost = match removal {
+                // A part no step makes any more was deleted before: only a broken step's fallback still showed it.
                 Removal::Bodies(..) => consequences
                     .deleted
-                    .first()
+                    .iter()
+                    .find(|name| !self.is_ghost(name))
                     .or(consequences.changed.first()),
                 Removal::Step(_) => consequences
                     .changed
@@ -332,6 +346,15 @@ impl Model {
         Ok((users.unwrap_or_default(), choice))
     }
 
+    /// Drops what the last rebuild said about these steps (`diagnostics`).
+    fn forget_notes<'a>(&mut self, ids: impl IntoIterator<Item = &'a String>) {
+        if let Some(notes) = self.payload["diagnostics"].as_object_mut() {
+            for id in ids {
+                notes.shift_remove(id);
+            }
+        }
+    }
+
     /// The parts the model lists, as object id and name.
     fn parts(&self) -> Vec<(String, String)> {
         self.payload["bodies"]
@@ -345,6 +368,12 @@ impl Model {
                 ))
             })
             .collect()
+    }
+
+    /// Whether no step makes the part called `name` any more: it was deleted, and only the fallback of a step that
+    /// could not rebuild still lists it.
+    fn is_ghost(&self, name: &str) -> bool {
+        !self.order().iter().any(|step| writes(step, name, None))
     }
 
     /// The part `object` as its latest step saved it.
@@ -523,13 +552,17 @@ impl Model {
     }
 
     /// Keeps what step `id` built in `before`, the model as it was before this delete, under the same step id and
-    /// part ids, so the steps after it read it as before. A step with no part to keep, or a suppressed one, goes
-    /// instead, and this returns false.
+    /// part ids, so the steps after it read it as before. A step broken already, or following a broken one, has no
+    /// result of its own: its parts are kept as they are on screen (`shown`), which the delete's own check then
+    /// holds them to. A step with no part to keep, or a suppressed one, goes instead, and this returns false.
+    #[allow(clippy::too_many_arguments)]
     fn keep_step(
         &mut self,
         id: &str,
         before: &Model,
         original: &[u8],
+        shown: &HashMap<String, Shape>,
+        broken_already: bool,
         retired: &mut BTreeSet<String>,
         changed: &mut BTreeSet<String>,
     ) -> Result<bool, String> {
@@ -540,8 +573,17 @@ impl Model {
             return Ok(false);
         }
         let name = step["name"].as_str().unwrap_or("Step");
-        let built = crate::rebuild::step_outputs(before, original, id)
-            .map_err(|error| format!("{name} has no shape to keep: {error}"))?;
+        let own = if broken_already {
+            None
+        } else {
+            crate::rebuild::step_outputs(before, original, id).ok()
+        };
+        let built = own.unwrap_or_else(|| {
+            written
+                .iter()
+                .filter_map(|(part, object)| Some((part.clone(), shown.get(object)?.clone())))
+                .collect()
+        });
         let label = kept_label(name);
         let placed = match &written[..] {
             [(part, object)] if step["type"] == "align" => {
@@ -554,6 +596,7 @@ impl Model {
             None => self.kept_step(id, &label, &written, &built)?,
         };
         self.payload["features"][position] = replacement;
+        self.forget_notes([&id.to_string()]);
         changed.insert(id.to_string());
         self.retire_used_up(&step, &written, retired, changed);
         Ok(true)
@@ -601,15 +644,15 @@ impl Model {
 
     /// Lists the ids of steps that are gone, as SimpleCAD does, so none is given out again.
     fn note_retired(&mut self, retired: &BTreeSet<String>) {
-        if !self.payload["retired_ids"].is_array() {
-            self.payload["retired_ids"] = json!([]);
-        }
-        let list = self.payload["retired_ids"].as_array_mut().expect("a list");
-        for id in retired {
-            if !list.iter().any(|known| known == id) {
-                list.push(json!(id));
-            }
-        }
+        let mut listed: BTreeSet<String> = self.payload["retired_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str().map(String::from))
+            .collect();
+        listed.extend(retired.iter().cloned());
+        // Sorted, as reading a project and Redo leave it.
+        self.payload["retired_ids"] = json!(listed);
     }
 
     /// `keep_last_good` for a step that does not make exactly one part: all its parts are kept as they are shown.
@@ -635,6 +678,7 @@ impl Model {
         let label = kept_label(step["name"].as_str().unwrap_or("Step"));
         let kept = model.kept_step(step_id, &label, &written, &shapes)?;
         model.payload["features"][position] = kept;
+        model.forget_notes([&step_id.to_string()]);
         let (mut retired, mut changed) = (BTreeSet::new(), BTreeSet::from([step_id.to_string()]));
         model.retire_used_up(&step, &written, &mut retired, &mut changed);
         model.note_retired(&retired);
@@ -762,19 +806,88 @@ fn reread(value: &mut Value, gone: &str, earlier: &HashMap<(&str, String), Strin
 
 /// Whether two shapes are the same, face for face: for any shape, round ones with hardly any corners included.
 /// Volume, and each face's kind, area and centre, come from the exact geometry; bounds would not do, as a shape
-/// the window has meshed measures them from its mesh.
+/// the window has meshed measures them from its mesh. Faces are matched in any order: a boolean rebuilt from a
+/// kept shape can list the same faces differently.
 pub(super) fn same_shape(a: &Shape, b: &Shape) -> bool {
     if std::rc::Rc::ptr_eq(a, b) {
         return true;
     }
-    let close = |x: f64, y: f64| (x - y).abs() <= 1e-6 * x.abs().max(y.abs()).max(1.0);
     close(occt::volume(a), occt::volume(b))
         && matches!(
             (occt::face_fingerprints(a), occt::face_fingerprints(b)),
-            (Ok(x), Ok(y)) if x.len() == y.len() && x.iter().zip(&y).all(|(f, g)| {
-                f.geometry == g.geometry
-                    && close(f.measure, g.measure)
-                    && f.center.iter().zip(&g.center).all(|(x, y)| close(*x, *y))
-            })
+            (Ok(x), Ok(y)) if same_faces(&x, y.iter().collect())
         )
+}
+
+fn close(x: f64, y: f64) -> bool {
+    (x - y).abs() <= slack(x.abs().max(y.abs()))
+}
+
+fn slack(size: f64) -> f64 {
+    1e-6 * size.max(1.0)
+}
+
+/// Whether every face of `x` has its own like face in `y`. Sorted along one axis, so only near faces are compared.
+fn same_faces(x: &[occt::FaceFingerprint], mut y: Vec<&occt::FaceFingerprint>) -> bool {
+    if x.len() != y.len() {
+        return false;
+    }
+    y.sort_by(|a, b| a.center[0].total_cmp(&b.center[0]));
+    let mut taken = vec![false; y.len()];
+    x.iter().all(|face| {
+        // A little wider than `close` allows, which then decides.
+        let reach = 2.0 * slack(face.center[0].abs());
+        let from = y.partition_point(|other| other.center[0] < face.center[0] - reach);
+        let found = (from..y.len())
+            .take_while(|&at| y[at].center[0] <= face.center[0] + reach)
+            .find(|&at| {
+                !taken[at]
+                    && y[at].geometry == face.geometry
+                    && close(y[at].measure, face.measure)
+                    && face
+                        .center
+                        .iter()
+                        .zip(&y[at].center)
+                        .all(|(a, b)| close(*a, *b))
+            });
+        found.is_some_and(|at| {
+            taken[at] = true;
+            true
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::rc::Rc;
+
+    /// A part rebuilt from a kept shape can list the same faces in another order, as a boolean does with its inputs
+    /// the other way round: still the same shape. A part with a face moved is not.
+    #[test]
+    fn the_same_faces_in_another_order_are_the_same_shape() {
+        let block = |size: [f64; 3], at: [f64; 3]| {
+            let made = occt::make_box(size[0], size[1], size[2]).unwrap();
+            occt::transform_shape(&made, &occt::trsf_translation(&at), true).unwrap()
+        };
+        let (a, b) = (
+            block([10.0; 3], [0.0; 3]),
+            block([10.0; 3], [5.0, 5.0, 5.0]),
+        );
+        let ab: Shape = Rc::new(occt::fuse(&a, &b).unwrap());
+        let ba: Shape = Rc::new(occt::fuse(&b, &a).unwrap());
+        let centres = |shape: &Shape| {
+            occt::face_fingerprints(shape)
+                .unwrap()
+                .iter()
+                .map(|face| face.center)
+                .collect::<Vec<_>>()
+        };
+        assert_ne!(centres(&ab), centres(&ba), "the order should differ");
+        assert!(same_shape(&ab, &ba));
+        // The second block a little further along: the same volume and number of faces, but not the same shape.
+        let moved = block([10.0; 3], [5.0, 5.0, -5.0]);
+        let other: Shape = Rc::new(occt::fuse(&a, &moved).unwrap());
+        assert!(!same_shape(&ab, &other));
+    }
 }

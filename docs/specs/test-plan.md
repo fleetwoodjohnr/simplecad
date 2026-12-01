@@ -22,7 +22,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 15 | Snapping and measurement | partial | open |
 | 16 | Object colour | stored, never shown or edited | open |
 | 17 | X-ray and wireframe, per object and project | missing | open |
-| 18 | Reliable, atomic deletion | reported inconsistent | done: `delete_dependents.rs`, `delete.spec.ts`. On large projects, the question takes up to 8–23 s to appear (below) |
+| 18 | Reliable, atomic deletion | reported inconsistent | done: `delete_dependents.rs`, `delete.spec.ts`. On large projects, the question takes up to 8–24 s to appear (below) |
 | 19 | Simpler workflows | | open |
 | 20 | Real parametric features, shared infrastructure | | open |
 | 21 | Performance, measured | | partial: history memory and save time (below) |
@@ -494,14 +494,14 @@ Where the lists differed on purpose or by habit, each keeps its behaviour under 
 - Choosing nothing (an empty click, or a tool that clears the choice as it opens) leaves Hinge, Clip Joint, Draft and
   Threaded connection open.
 - A restarted engine also leaves the sketch solid tool, Matching Part and step settings open.
-- With Draft or step settings open, the rest of the window behaves as with no tool: parts can be chosen, dragged,
-  nudged and deleted, and Escape does not close them.
+- With Draft or step settings open, the rest of the window behaves as with no tool: parts can be chosen, dragged and
+  nudged, and Escape does not close them. (They could also be deleted until deletion was rebuilt, below.)
 - A typed pull waits only for Stack, Shape, a face tool, Move/Rotate or Measure; Stack & Place is offered over every
   tool except Shape, a face tool, Move/Rotate and Measure.
 
-**Open, to decide with the display manager** (each tool needs a clean start and end there): whether Delete and Escape
-should treat Draft and step settings like other tools, and whether a restarted engine should close the tools whose
-picks it keeps. Local gate: 113 engine tests, typecheck, 63 unit tests, 143/143 packaged window tests with
+**Decided since:** Delete is off while any tool is open, Draft and step settings included. **Still open, for the display
+manager** (each tool needs a clean start and end there): Escape closing Draft and step settings, as the approved plan
+says it should, and whether a restarted engine should close the tools whose picks it keeps. Local gate: 113 engine tests, typecheck, 63 unit tests, 143/143 packaged window tests with
 `--fail-on-flaky-tests`, `oracle.mjs check`, originals unchanged.
 
 ### Phase 2, App.tsx split: face tools and Repair, 2026-11-30
@@ -559,21 +559,38 @@ broke can be repaired. Delete is off while any tool, History edit, repair or ske
 
 **Real projects.** A probe (`build/probe/delete_real.rs`, not part of the suite) deleted up to 20 parts from copies of
 the 15 projects in the compatibility list, with each choice offered: every delete left the part gone with no new failed
-step, saved, and undid to the same steps. Keeping shapes was refused where a step was already broken before the delete,
-and once where a part would have changed.
+step, saved, and undid to the same steps; on the projects under 200 steps, rebuilding every step from scratch after
+each delete showed no new failure either. (Spondge Holder already has 79 of its 135 steps fail that way before any
+delete; it shows its saved results.) Keeping shapes is still refused for 3 parts, where a part to be kept is not on
+screen. Running it found four faults, each fixed:
 
-**Cost, measured on those copies (release build, engine only).** With nothing using the part, delete costs what it did.
-With dependents, both choices are carried out before the question appears, and taking one reuses its result. Time
-until the question: Atlas Box copies about 8 s (old delete, which left broken steps: 0.1–0.7 s), Spondge Holder
-4.4 s (1.8 s), Addi Keychain 23 s (1.2 s); most is rebuilding the steps after the removed ones. Before the last two
-fixes these were 17 s, 7 s and 31 s. **Open:** show the question sooner, for example by working out "keep" after it
-opens. Not timed in the window.
+- Keep was wrongly refused on Atlas Box ("Box5 A"): the kept part had the same faces listed in another order. Faces
+  now match in any order (a unit test in `delete.rs` failed first).
+- Keep was refused with an engine message when a step was broken already, or followed one that was: it now keeps what
+  is on screen (two tests failed first).
+- A rebuild keeps the old "failed" note of any step it does not run, so a step cut off by an earlier choice could be
+  kept or removed again and again (Spondge Holder ended in "could not be sorted out"). Notes of steps about to rebuild
+  are now cleared. Only the real-project run reproduces this one; no small case was found.
+- A step that shows its old result but fails when rebuilt could be removed without asking after deleting half of a
+  split. The window now checks whenever a delete makes any step run again (a test failed first).
+
+**Cost, on those copies.** With nothing to rebuild, delete costs what it did. With dependents, both choices are carried
+out before the question appears, and taking one reuses its result. Time until the question (release engine), with the
+old delete, which left steps broken, in brackets: Atlas Box copies about 8 s (0.1–0.7 s), Spondge Holder 4.7 s
+(1.8 s), Addi Keychain 24 s (1.2 s); most is rebuilding the steps after the removed ones. Before reusing the result
+and skipping unchanged parts these were 17 s, 7 s and 31 s. In the packaged window on an Atlas Box copy, the question
+for its Box took 9.6 s, for three other parts 1.2–2.2 s. The window waits meanwhile, with no way to cancel until the
+question is up. **Open:** show the question sooner, for example by working out "keep" after it opens.
+
+**Memory** (`build/probe/delete-memory.spec.ts`, packaged, Atlas Box copy): engine 472 MB open, 589 MB with the first
+question up and just after Cancel, at most 642 MB over four cancelled questions, 469 MB once memory was collected.
 
 **Test-only note.** The History-step window test starts from an empty project: the test suite's starter box gets a new
 id each time the engine starts, so a replayed delete of that one step could not find it. New projects in the app are
 empty, so no user step has that problem.
 
 
-Local gate: 130 engine tests, typecheck, 63 unit tests, 151/151 packaged window tests with `--fail-on-flaky-tests`,
-`oracle.mjs check` on all 15 projects, originals unchanged. The question and History were checked in screenshots at
-800×600 to 1600×1000, light and dark. Not yet run on GitHub: the next dry run is at the end of group A.
+Local gate, with the four fixes: 134 engine tests, typecheck, 63 unit tests, 151/151 packaged window tests with
+`--fail-on-flaky-tests`, `oracle.mjs check` on all 15 projects, originals unchanged. The question and History were
+checked in screenshots at 800×600 to 1600×1000, light and dark. Not yet run on GitHub: the next dry run is at the end
+of group A.

@@ -139,6 +139,11 @@ impl Project {
     }
 }
 
+/// Whether the window would ask before deleting.
+fn asks(plan: Option<scad::document::DeletePlan>) -> bool {
+    plan.is_some_and(|plan| !plan.users.is_empty())
+}
+
 /// The face furthest along `axis` (or back along it).
 fn face(shape: &occt::Shape, axis: usize, furthest: bool) -> u32 {
     let sign = if furthest { 1.0 } else { -1.0 };
@@ -292,7 +297,7 @@ fn an_arranged_part_stays_gone_whichever_is_chosen() {
     );
     // Without the Arrange step the other boxes it moved go back.
     assert_eq!(plan.delete.does.changed, ["B", "C", "D"]);
-    let kept = plan.keep.expect("their shapes can be kept");
+    let kept = plan.keep.unwrap().expect("their shapes can be kept");
     let (keep, planned) = (kept.does, [plan.delete.model, kept.model]);
     assert_eq!(
         keep,
@@ -341,7 +346,7 @@ fn a_part_nothing_else_uses_deletes_without_asking() {
     project.moved(&other, "5");
     let names_ = [other];
     let removal = Removal::Bodies(&names_, None);
-    assert!(project.plan(removal).is_none());
+    assert!(!asks(project.plan(removal)));
     let before = project.model.document();
     let report = project
         .model
@@ -367,7 +372,7 @@ fn deleting_a_combine_result_does_not_bring_its_tool_back() {
     );
     let box_ = ["Box".to_string()];
     let removal = Removal::Bodies(&box_, None);
-    assert!(project.plan(removal).is_none());
+    assert!(!asks(project.plan(removal)));
     let report = project
         .model
         .delete(removal, Dependents::Delete, &[], &project.shown)
@@ -398,7 +403,7 @@ fn a_cut_whose_kept_tool_is_deleted_goes_or_stays_cut() {
     let plan = project.plan(removal).expect("Combine uses the tool");
     assert_eq!(plan.users, ["Combine"]);
     assert_eq!(plan.delete.does.changed, ["Box"]);
-    assert_eq!(plan.keep.unwrap().does.kept, ["Box"]);
+    assert_eq!(plan.keep.unwrap().unwrap().does.kept, ["Box"]);
 
     let mut keep = project.model.clone();
     let report = keep
@@ -560,7 +565,7 @@ fn a_textured_shelled_holed_and_threaded_part_deletes_whole() {
         kinds(&project.model)
     );
     let both = ["Box".to_string(), rod];
-    assert!(project.plan(Removal::Bodies(&both, None)).is_none());
+    assert!(!asks(project.plan(Removal::Bodies(&both, None))));
     let before = project.model.document();
     let report = project
         .model
@@ -597,7 +602,7 @@ fn a_plane_on_a_deleted_part_goes_with_it() {
     assert_eq!(plan.users.len(), 1, "{:?}", plan.users);
     // There is no part to keep: either way the plane goes.
     assert_eq!(plan.delete.does.steps, plan.users);
-    assert_eq!(plan.keep.unwrap().does.steps, plan.users);
+    assert_eq!(plan.keep.unwrap().unwrap().does.steps, plan.users);
     for choice in [Dependents::Delete, Dependents::Keep] {
         let mut candidate = project.model.clone();
         let report = candidate
@@ -709,7 +714,7 @@ fn deleting_every_part_a_step_uses_asks_nothing() {
     );
     project.stack(&top, "Box");
     let both = ["Box".to_string(), top];
-    assert!(project.plan(Removal::Bodies(&both, None)).is_none());
+    assert!(!asks(project.plan(Removal::Bodies(&both, None))));
     let report = project
         .model
         .delete(
@@ -730,7 +735,7 @@ fn one_history_step_can_be_deleted_and_later_steps_build_on_the_one_before() {
     let first = project.model.steps()[1].id.clone();
     let removal = Removal::Step(&first);
     assert!(
-        project.plan(removal).is_none(),
+        !asks(project.plan(removal)),
         "the second Move still works without the first"
     );
     let before = project.model.document();
@@ -759,7 +764,7 @@ fn deleting_the_step_that_made_a_part_asks_what_to_do_with_the_steps_after_it() 
         (plan.delete.does.steps, plan.delete.does.deleted),
         (vec!["Move".to_string()], vec!["Box".to_string()])
     );
-    assert_eq!(plan.keep.unwrap().does.kept, ["Box"]);
+    assert_eq!(plan.keep.unwrap().unwrap().does.kept, ["Box"]);
 
     let mut keep = project.model.clone();
     let report = keep
@@ -823,27 +828,118 @@ fn a_kept_part_can_be_changed_and_deleted() {
     sound(&model, &original, &report);
 }
 
-/// A delete that cannot be completed changes nothing: here the user already has a broken step, which has no result
-/// of its own to keep.
+/// A step that was broken already has no result of its own: keeping shapes keeps what is on screen for it.
 #[test]
-fn a_delete_that_fails_changes_nothing() {
+fn keeping_shapes_keeps_what_an_already_broken_step_shows() {
     let (original, mut model) = data("arrange/grid");
     let broken = model
         .delete_bodies(&["A".into()], None, &original, &HashMap::new())
         .unwrap();
     assert!(!broken.failures.is_empty());
-    let before = (model.document(), model.history());
+    // A is on screen only through the broken Arrange's fallback, and goes with it.
+    let mut expected = parts(&broken);
+    expected.remove("A");
+    expected.remove("Base");
     let base = ["Base".to_string()];
-    let error = model
+    let before = model.document();
+    let report = model
         .delete(
             Removal::Bodies(&base, None),
             Dependents::Keep,
             &original,
             &shapes(&broken),
         )
+        .unwrap();
+    assert_eq!(parts(&report), expected);
+    sound(&model, &original, &report);
+    undo_and_redo(&mut model, &before);
+}
+
+/// As some saved files have it: a step marked fine that follows a broken one, so it has no result of its own either.
+#[test]
+fn keeping_shapes_works_for_a_step_marked_fine_that_follows_a_broken_one() {
+    let mut project = Project::new();
+    let cylinder = project.add(
+        "cylinder",
+        json!({ "radius": "5 mm", "height": "8 mm", "x": "80 mm" }),
+    );
+    project.stack(&cylinder, "Box");
+    let cap = project.add(
+        "box",
+        json!({ "width": "4 mm", "depth": "4 mm", "height": "2 mm", "x": "-40 mm" }),
+    );
+    project.stack(&cap, &cylinder);
+    let broken = project
+        .model
+        .delete_bodies(&["Box".into()], None, &[], &project.shown)
+        .unwrap();
+    project.took(&broken);
+    let last = project.model.steps().pop().unwrap().id;
+    project.model.payload["diagnostics"][&last] = json!({ "state": "ok", "message": "" });
+    let expected = measure(&project.shape(&cap));
+    let round = [cylinder];
+    let report = project
+        .model
+        .delete(
+            Removal::Bodies(&round, None),
+            Dependents::Keep,
+            &[],
+            &project.shown,
+        )
+        .unwrap();
+    assert_eq!(parts(&report), BTreeMap::from([(cap, expected)]));
+    sound(&project.model, &[], &report);
+}
+
+/// Some saved files hold a step that shows its old result but fails when rebuilt. Deleting half of a split rebuilds
+/// the steps after the split: such a step turns up then, and must be asked about, not removed without a word.
+#[test]
+fn a_step_that_only_fails_when_rebuilt_is_asked_about_not_removed_silently() {
+    let mut project = Project::new();
+    project.operation(
+        "split",
+        "Box",
+        json!({"normal": [1.0, 0.0, 0.0], "origin": [20.0, 0.0, 0.0], "position": "0 mm"}),
+    );
+    project.moved("Box B", "30");
+    // As such a file has it: the Move's input names a part the split does not write, and the Move is marked fine.
+    let last = project.model.payload["features"].as_array().unwrap().len() - 1;
+    let step = &mut project.model.payload["features"][last];
+    let bound = step["bindings"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+        .next()
+        .unwrap();
+    bound["object_id"] = json!("0000000000000000000000000000beef");
+    let first = ["Box A".to_string()];
+    let removal = Removal::Bodies(&first, None);
+    let plan = project.plan(removal).expect("the delete rebuilds the Move");
+    assert_eq!(plan.users, ["Move"]);
+    assert_eq!(plan.delete.does.steps, ["Move"]);
+}
+
+/// A delete that cannot be completed changes nothing: here a part to be kept has no shape to keep.
+#[test]
+fn a_delete_that_fails_changes_nothing() {
+    let (original, mut model) = data("arrange/grid");
+    let broken = model
+        .delete_bodies(&["A".into()], None, &original, &HashMap::new())
+        .unwrap();
+    let before = (model.document(), model.history());
+    let base = ["Base".to_string()];
+    let mut shown = shapes(&broken);
+    shown.remove(&broken.bodies.iter().find(|b| b.name == "B").unwrap().id);
+    let error = model
+        .delete(
+            Removal::Bodies(&base, None),
+            Dependents::Keep,
+            &original,
+            &shown,
+        )
         .err()
-        .expect("the broken Arrange has no result to keep");
-    assert!(error.contains("Arrange"), "{error}");
+        .expect("B of the broken Arrange has no shape to keep");
+    assert!(error.contains("\"B\""), "{error}");
     assert_eq!(before, (model.document(), model.history()));
     assert!(
         model

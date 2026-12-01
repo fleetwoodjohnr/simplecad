@@ -920,12 +920,13 @@ impl Project {
             .map_err(Error::from_reason)?;
         Ok(plan.map(|plan| {
             let (keep, kept, keep_error) = match plan.keep {
-                Ok(choice) => (
+                Some(Ok(choice)) => (
                     Some(choice.does.into()),
                     Some(self.rebuilt_model(choice.model, choice.report)),
                     None,
                 ),
-                Err(error) => (None, None, Some(error)),
+                Some(Err(error)) => (None, None, Some(error)),
+                None => (None, None, None),
             };
             DeletePlan {
                 users: plan.users,

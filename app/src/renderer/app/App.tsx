@@ -802,7 +802,7 @@ export function App() {
       // On a large project this takes a few seconds: both choices are carried out to say what each does.
       setNotice(`Checking what uses ${what}…`)
       const plan = await deletePlan(revision, target)
-      if (!plan) return remove(revision, target, 'delete').then((next) => { setNotice(''); return next })
+      if (!plan?.users.length) return remove(revision, target, 'delete').then((next) => { setNotice(''); return next })
       setNotice('')
       setDeleteAsk({ what, target, plan, revision })
       return undefined
