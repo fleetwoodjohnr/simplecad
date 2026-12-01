@@ -41,6 +41,7 @@ export const commands = {
   importModel: { label: 'Import', shortcut: 'Mod-I' },
   pushPull: { label: 'Push/Pull' },
   stack: { label: 'Stack & Place' },
+  lineUp: { label: 'Align' },
   arrange: { label: 'Arrange' },
   measure: { label: 'Measure' },
   printCheck: { label: 'Print check' },

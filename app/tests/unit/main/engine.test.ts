@@ -8,6 +8,7 @@ class FakeShape implements Shape {
   pulls: [number, number][] = []
   constructor(readonly volume: number, readonly faces = 2) {}
   bounds() { return [0, 0, 0, 1, 1, 1] }
+  extents() { return this.bounds() }
   isHole() { return null }
   snapPoints() { return [] }
   closestPoint(_face?: number, _edge?: number, point: number[] = []) { return point }

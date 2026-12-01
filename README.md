@@ -108,6 +108,7 @@ pick a tool from the bar beside it.
 | Split a part | Split on the bar, then drag the plane through it; the readout shows both halves |
 | Subtract, join, intersect | Click the part, Shift-click the other, then Subtract (or Join, Intersect). The kept part is tinted, the cutters drawn see-through red (green to join, blue to intersect), and the panel says which is which; Swap turns it round, and a click on another part adds it |
 | Thread a shaft into a hole | Click the shaft, Shift-click the hole on the other part, then Thread together. Matching Part on the bar threads a round face or drills a threaded hole that fits the thread |
+| Line parts up | Choose two or more parts (Ctrl-click), Align, then point at a button to preview and click to apply: left, centre, right and the rest along X, Y and Z, or spaced out evenly or by a set gap. Line up with all of them, or with the first or last chosen |
 | Stack parts | Choose the part (Ctrl-click for more), Stack & Place, click the face it goes on, or a part in the list for its top. The face set down is chosen for you; click another face of the moving part to use it instead. Drag it on that face (it catches flush and centred), with its distances from the face's edges shown |
 | Measure | With nothing selected, Measure snaps to corners, centres and midpoints: click two points for the distance and ΔX, ΔY, ΔZ |
 | Arrange parts | Right-drag a box round them, Arrange, then click the face or the plate they go on |

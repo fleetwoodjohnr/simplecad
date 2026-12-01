@@ -387,7 +387,7 @@ fn deleting_a_part_of_a_stacked_group_asks_and_leaves_nothing_broken() {
                 .delete_plan(Removal::Bodies(&names, None), &[], &project.shown)
                 .unwrap()
                 .expect("asks first");
-            assert_eq!(plan.users, ["Align"]);
+            assert_eq!(plan.users, ["Stack"]);
             let only = std::slice::from_ref(&stays);
             assert_eq!(plan.delete.does.changed, only, "and says it moves");
             assert_eq!(plan.keep.unwrap().unwrap().does.kept, only);
@@ -530,5 +530,48 @@ fn concentric_takes_the_round_face_that_fits() {
     assert_eq!(
         contact(&[&shape], (&bore, round(&tube, true)), true).unwrap(),
         (0, round(&pin, false))
+    );
+}
+
+/// A large mesh import has no surfaces, only triangles: in a group it still counts, so nothing of it ends up in the
+/// target.
+#[test]
+fn a_mesh_only_part_in_a_group_stays_above_the_target() {
+    let mut project = Project::new();
+    let a = project.add(
+        "box",
+        json!({ "width": "20 mm", "depth": "10 mm", "height": "10 mm" }),
+    );
+    project.moved(&a, [60.0, 0.0, 0.0]);
+    // A tetrahedron from x = 90 that reaches 5 below the box beside it.
+    let points = [
+        90.0, 0.0, -5.0, 100.0, 0.0, -5.0, 90.0, 10.0, -5.0, 90.0, 0.0, 5.0,
+    ];
+    let triangles = [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3];
+    let mesh = occt::import_mesh(&points, &triangles, &[]).unwrap().shape;
+    let brep = occt::write_brep(&mesh).unwrap();
+    let names = project
+        .model
+        .add_imports(
+            vec![scad::document::ImportedPart {
+                name: "Scan".into(),
+                asset: brep.clone(),
+                placed: brep,
+                note: String::new(),
+            }],
+            [0.0; 3],
+        )
+        .unwrap();
+    let scan = names[0].clone();
+    project.show(&scan, Rc::new(mesh));
+    let top = project.face("Box", 2, true);
+    let face = project.face(&a, 2, false);
+    project.stack(&a, face, &[&scan], top, json!({}));
+    let lowest = scad::align::exact_bounds(&project.shape(&scan)).unwrap()[2];
+    assert!(close(lowest, 20.0), "the mesh's lowest point: {lowest}");
+    assert!(
+        close(project.bounds(&a)[2], 25.0),
+        "{:?}",
+        project.bounds(&a)
     );
 }

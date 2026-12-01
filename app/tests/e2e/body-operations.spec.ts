@@ -435,15 +435,15 @@ test('edits a saved Pull and a saved placement from History', async () => {
   const place = page.getByRole('button', { name: 'Place', exact: true })
   await expect(place).toBeEnabled()
   await place.click()
-  await expect(steps).toHaveText(['Box', 'Pull', 'Cylinder', 'Align'])
+  await expect(steps).toHaveText(['Box', 'Pull', 'Cylinder', 'Stack'])
 
-  await page.getByRole('button', { name: 'Edit Align' }).click()
-  const align = page.getByRole('form', { name: 'Align', exact: true })
+  await page.getByRole('button', { name: 'Edit Stack' }).click()
+  const align = page.getByRole('form', { name: 'Stack', exact: true })
   await align.getByLabel('Offset', { exact: true }).fill('4 mm')
   await align.getByRole('button', { name: 'Apply' }).click()
   await expect(errors(page)).toHaveCount(0)
-  await page.getByRole('button', { name: 'Edit Align' }).click()
-  await expect(page.getByRole('form', { name: 'Align', exact: true }).getByLabel('Offset', { exact: true })).toHaveValue('4 mm')
+  await page.getByRole('button', { name: 'Edit Stack' }).click()
+  await expect(page.getByRole('form', { name: 'Stack', exact: true }).getByLabel('Offset', { exact: true })).toHaveValue('4 mm')
 })
 
 test('hinges a lid to the box along its top back edge, and edits the knuckles from History', { tag: '@viewport' }, async () => {
@@ -859,6 +859,6 @@ test('Stack & Place shows its gaps on the face and drags the part, catching flus
   const fields = [await page.getByLabel('Horizontal gap').inputValue(), await page.getByLabel('Vertical gap').inputValue()].map(Number)
   expect(fields).toContain(gap)
   await page.getByRole('button', { name: 'Place', exact: true }).click()
-  await expect(steps).toHaveText(['Box', 'Cylinder', 'Align'])
+  await expect(steps).toHaveText(['Box', 'Cylinder', 'Stack'])
   await expect(errors(page)).toHaveCount(0)
 })

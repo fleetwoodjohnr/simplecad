@@ -59,7 +59,7 @@ test('choose a part, Stack, click where it goes: the face to set down is chosen,
   await panel(page).getByRole('radio', { name: 'Top' }).click()
   await expect(place(page)).toBeEnabled()
   await place(page).click()
-  await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Align'])
+  await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Stack'])
   await expect(panel(page)).toHaveCount(0)
   expect(near(await partAt(page, 1), beside), 'Box2 has moved').toBe(false)
   await expect(history(page).nth(3)).not.toHaveClass(/text-text-3/)
@@ -99,7 +99,7 @@ test('several parts stack as one step, chosen from the list and the keyboard', {
   await expect(place(page)).toBeEnabled()
   if (process.env.STACK_SHOTS) await page.screenshot({ path: `${process.env.STACK_SHOTS}/two-onto-top.png` })
   await place(page).click()
-  await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Box3', 'Move2', 'Align'])
+  await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Box3', 'Move2', 'Stack'])
   await expect.poll(moved).toEqual([true, true])
   // One Undo takes both back.
   await page.getByRole('button', { name: 'Undo', exact: true }).click()

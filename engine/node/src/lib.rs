@@ -239,6 +239,14 @@ impl Shape {
         ffi::closest_point(&part, &point).map_err(reason)
     }
 
+    /// The low and high corner of the geometry itself, exact on round parts however finely they are drawn.
+    #[napi]
+    pub fn extents(&self) -> Result<Vec<f64>> {
+        scad::align::exact_bounds(&self.inner)
+            .map(|found| found.to_vec())
+            .map_err(Error::from_reason)
+    }
+
     #[napi]
     pub fn display(&self) -> Result<DisplayShape> {
         let mesh = ffi::mesh(&self.inner, DEFLECTION, ANGLE).map_err(reason)?;

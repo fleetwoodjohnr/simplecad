@@ -3,7 +3,7 @@ import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Redo2, Search, Trash2, Undo2
 import type { DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { displayLength } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
-import { deletePlan, remove, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
+import { deletePlan, remove, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
 import { Ribbon } from './Ribbon'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
@@ -18,6 +18,7 @@ import { EdgeFinishPanel } from './EdgeFinishPanel'
 import { ArrangePanel, type ArrangeRole } from './ArrangePanel'
 import { SectionReplacePanel } from './SectionReplacePanel'
 import { StepSettingsPanel } from './StepSettingsPanel'
+import { LineUpPanel } from './LineUpPanel'
 import { PrintCheckPanel } from './PrintCheckPanel'
 import { FitPanel } from './FitPanel'
 import { HingePanel } from './HingePanel'
@@ -73,6 +74,9 @@ export function App() {
   const [tool, setTool] = useState<ActiveTool>()
   const stackTool = toolOf(tool, 'stack')
   const stack = !!stackTool
+  const lineUp = tool?.type === 'lineUp'
+  /** The chosen parts were clicked one by one, so Align has a first and a last. A box selection has no order. */
+  const [orderKnown, setOrderKnown] = useState(true)
   const shapePanel = tool?.type === 'shape'
   const editingShape = toolOf(tool, 'shape')?.editing
   const faceTool = toolOf(tool, 'face')?.op
@@ -750,6 +754,26 @@ export function App() {
   }
   // Flat faces move along their normal; round ones along their radius (typed, as they have no single normal).
   const canPullFace = idle && ready && !!selectedFace && !blocked && chosenBodies.length <= 1
+  /** What Align lines up, in the order chosen: each part, or a whole group when all of it is chosen. */
+  const lineUpItems = (() => {
+    const items: number[][] = []
+    const taken = new Set<number>()
+    for (const body of chosenBodies) {
+      if (taken.has(body) || !shownParts.has(body)) continue
+      const group = model?.groups.find(({ members }) => members.includes(body))?.members
+      const members = group && group.every((b) => chosenBodies.includes(b)) ? group.filter((b) => shownParts.has(b)) : [body]
+      members.forEach((b) => taken.add(b))
+      items.push(members)
+    }
+    return items
+  })()
+  const lineUpNames = model ? lineUpItems.map((members) => (members.length > 1
+    ? model.groups.find(({ members: all }) => all.includes(members[0]))?.name : undefined) ?? model.bodies[members[0]].name) : []
+  const closeLineUp = () => {
+    if (!lineUp) return
+    clearPreview()
+    setTool(undefined)
+  }
   const startStack = () => {
     if (!model) return
     let moving = stackPick.filter((body) => shownParts.has(body))
@@ -798,6 +822,7 @@ export function App() {
     }
     const body = model!.shape.faces[face].body
     const part = chosenBodies.length === 1 && chosenBodies[0] === body ? [body] : partOf(body)
+    if (!adding || !chosenBodies.length) setOrderKnown(true)
     if (!adding) {
       select(face, point)
       setChosenBodies(part)
@@ -811,6 +836,7 @@ export function App() {
     setPickedFaces((faces) => removing ? faces.filter((f) => !part.includes(model!.shape.faces[f]?.body)) : [...faces, face])
   }
   const boxSelect = (bodies: number[], adding: boolean) => {
+    setOrderKnown(false)
     const taken = [...new Set(bodies.flatMap(partOf))]
     if (!adding) select()
     setPickedFaces([])
@@ -864,6 +890,8 @@ export function App() {
       return
     }
     const group = model?.groups.find(({ members }) => members.includes(body))?.members
+    // A new selection made a part at a time has an order again.
+    if (!adding || !chosenBodies.length) setOrderKnown(true)
     setChosenBodies((chosen) => adding ? chosen.includes(body) ? chosen.filter((b) => b !== body) : [...chosen, body]
       : group ?? (chosen.length === 1 && chosen[0] === body ? [] : [body]))
   }
@@ -922,6 +950,7 @@ export function App() {
       run: () => {
         select()
         setPickedFaces([])
+        setOrderKnown(false)
         setChosenBodies(model!.bodies.flatMap((body, index) => body.visible && !body.empty ? [index] : []))
       } },
     // SimpleCAD 0.4's Delete: the chosen bodies, else the body of the selected face.
@@ -934,6 +963,8 @@ export function App() {
     arrange: { enabled: canTransform && model.bodies.filter((body) => body.visible && !body.empty).length > 1,
       hint: 'Show two or more bodies first', run: () => openArrange() },
     stack: { enabled: canStack && !stack, hint: 'Select the parts to move', run: startStack },
+    lineUp: { enabled: ready && !lineUp && !blocksStack(tool) && lineUpItems.length > 1, hint: 'Choose two or more parts',
+      run: () => { clearPreview(); setDistance(''); setTool({ type: 'lineUp' }) } },
     sketch: { enabled: canUseFaceTool, run: () => void openSketch() },
     offsetPlane: { enabled: canUseFaceTool, run: () => openFaceTool('offset_plane') },
     shell: { enabled: canUseFaceTool, run: () => openFaceTool('shell') },
@@ -1200,6 +1231,7 @@ export function App() {
     closeArrange()
     closeSection()
     closeMeasure()
+    closeLineUp()
     // Draft, a History step's settings and a repair close too.
     setTool(undefined)
     setRepairing(undefined)
@@ -1350,6 +1382,18 @@ export function App() {
               onRemove={(key) => key.startsWith('point:') ? setMeasurePoints((points) => points.filter((_, i) => `point:${i}` !== key))
                 : setMeasurePicks((picks) => picks.filter((pick) => pickKey(pick) !== key))}
               onClose={closeMeasure} />}
+            {lineUp && model && <LineUpPanel items={lineUpItems} names={lineUpNames} moved={preview?.moved} orderKnown={orderKnown} busy={busy}
+              onPreview={(edit) => { if (edit && revision !== undefined) livePreview(() => previewLineUp(revision, edit)); else clearPreview() }}
+              onApply={(edit) => {
+                if (revision === undefined) return
+                clearPreview()
+                mutate(() => applyLineUp(revision, edit).catch((failure: Error) => {
+                  if (!failure.message.includes('Already lined up')) throw failure
+                  setNotice('Already lined up.')
+                  return undefined
+                }), false, chosenBodies)
+              }}
+              onStack={() => { clearPreview(); startStack() }} onClose={closeLineUp} />}
             {stackTool && model && <StackPanel faces={model.shape.faces} names={model.bodies.map((body) => body.name)} moving={stackTool.bodies}
               target={target} onTarget={pickTarget} contact={preview?.contact ?? stackTool.contact} chosen={stackTool.contact !== undefined}
               onAutomatic={() => { setPreview(undefined); setTool({ type: 'stack', bodies: stackTool.bodies }) }}
@@ -1590,7 +1634,7 @@ export function App() {
             corner={modes.includes('xray') || jointView ? <ViewCorner views={views} onChange={setViews} xray={modes.includes('xray')}
               joint={jointView && joint ? { mode: jointView.mode, onChange: (view) => updateTool(joint.type, () => ({ view })) } : undefined} /> : undefined}
             readViewFrame={readViewFrame}
-            placingBodies={stackTool?.bodies}
+            placingBodies={stackTool?.bodies ?? (lineUp ? preview?.moved : undefined)}
             transform={transformKind && transformBody !== undefined && revision !== undefined ? {
               kind: transformKind, body: transformBody, enabled: ready, snap: transformSnap, pivot: transformPivot,
               formatLength: (mm) => `${format.format(displayLength(mm, unit))} ${unit}`, magnets: model?.bodies.map((body) => body.name),
@@ -1618,7 +1662,7 @@ export function App() {
               : (measureKind === 'edge' || measureKind === 'vertex') && ready ? pickMeasureEdge
               : (constructionPhase === 'edges' || constructionPhase === 'points') && ready ? pickConstructionEdge : undefined}
             pickedEdges={arrange ? arrange.edges : edgeTool ? edgePicks : hinge ? hingeEdges : measureKind ? measuredEdges : selectedEdge ? selectedEdge.edges : measuredEdges}
-            toolOverlay={toolOpen && (arrange || transformKind || stack) ? 'dock' : toolOpen}
+            toolOverlay={toolOpen && (arrange || transformKind || stack || lineUp) ? 'dock' : toolOpen}
             overlay={toolOpen ? <section aria-label="Tool" data-tool-panel="" className="grid w-[min(18rem,calc(100vw-16px))] gap-2 overflow-y-auto rounded-xl border border-border bg-elev/95 p-3 text-xs shadow-lg backdrop-blur">{toolPanels}</section>
               : idle && model && (selectedFace || selectedEdge || chosenBodies.length || blocked) ? <div className="grid justify-items-start gap-1.5">
               {blocked && <section aria-label="Part can't change" className="max-w-sm rounded-xl border border-border bg-elev/95 p-2 text-xs shadow-lg backdrop-blur">

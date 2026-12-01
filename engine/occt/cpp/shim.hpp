@@ -150,6 +150,8 @@ rust::Vec<double> shape_location(const Shape &shape);
 double volume(const Shape &shape);
 double surface_area(const Shape &shape);
 rust::Vec<double> volume_center(const Shape &shape);
+/// A part that is only triangles, with no surface behind them: a large mesh import.
+bool is_display_only(const Shape &shape);
 double minimum_distance(const Shape &first, const Shape &second);
 uint32_t solid_count(const Shape &shape);
 uint32_t face_occurrences(const Shape &shape);

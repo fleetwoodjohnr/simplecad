@@ -3,7 +3,8 @@ import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_PROJECT_BYTES, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { lineUpOffsets } from './lineUp'
 
 /** How many session states either side of the shown one are kept whole, so Undo and Redo near it are immediate.
  * Each holds its own copy of the model (about 9 MB on a 560-step project), so keeping every one ran large sessions
@@ -45,6 +46,8 @@ export interface Shape {
   placement(): number[]
   /** The optimal bounding box: min x, y, z then max x, y, z. */
   bounds(): number[]
+  /** The geometry's own low and high corner, exact however finely the part is drawn. */
+  extents(): number[]
   /** Whether a face is a hole (true) or a shaft (false); null for a face that is not cylindrical. */
   isHole(face: number): boolean | null
   /** The points it offers for snapping, from the exact geometry. */
@@ -361,8 +364,13 @@ export class EngineDocument {
     return this.model()
   }
 
-  preview(edit: PullEdit | StackEdit | FaceEdit | SavedStepEdit | TransformEdit | SketchSolidEdit | ShapeEdit | BodyOperationEdit | EdgeFinishEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | ArrangeEdit | SectionReplaceEdit, revision: number): DisplayShape {
+  preview(edit: PullEdit | StackEdit | FaceEdit | SavedStepEdit | TransformEdit | SketchSolidEdit | ShapeEdit | BodyOperationEdit | EdgeFinishEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit, revision: number): DisplayShape {
     this.checkRevision(revision)
+    if ('lineUp' in edit) {
+      const step = this.lineMoves(edit)
+      const bodies = step.lineMoves.length ? this.prepare(step).bodies : this.current.bodies
+      return { ...this.show(bodies), moved: step.lineMoves.map((move) => move.body) }
+    }
     const step = 'transform' in edit ? { body: edit.body, transform: edit.transform } :
       'bodyOperation' in edit ? this.bodyOperation(edit) :
       'edgeFinish' in edit ? { edgeFinish: edit.edgeFinish, edges: edit.edges, value: edit.value } :
@@ -505,7 +513,7 @@ export class EngineDocument {
     return this.model()
   }
 
-  apply(edit: PullEdit | StackEdit | FaceEdit | ShapeEdit | ImportRequest | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | UngroupEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit, revision: number): ModelResult {
+  apply(edit: PullEdit | StackEdit | FaceEdit | ShapeEdit | ImportRequest | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | UngroupEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit, revision: number): ModelResult {
     this.checkRevision(revision)
     if (('distance' in edit && edit.distance === 0) || ('editStepId' in edit && !Object.keys(edit.changes).length)) return this.model()
     const fork = this.inherited !== undefined
@@ -556,6 +564,9 @@ export class EngineDocument {
       step = { threadGauges: edit.threadGauges }
     } else if ('moveBodies' in edit) {
       step = { moveBodies: edit.moveBodies, offset: edit.offset }
+    } else if ('lineUp' in edit) {
+      step = this.lineMoves(edit)
+      if (!step.lineMoves.length) throw new Error('Already lined up.')
     } else if ('sectionTarget' in edit) {
       step = { sectionTarget: edit.sectionTarget, sectionReplacement: edit.sectionReplacement, inputs: edit.inputs }
     } else if ('arrange' in edit) {
@@ -831,6 +842,24 @@ export class EngineDocument {
     return undefined
   }
 
+  /** Align's moves, worked out now from each part's exact extents; a group is one box and moves as one. */
+  private lineMoves({ lineUp }: LineUpEdit): LineMovesStep {
+    const boxes = lineUp.items.map((members) => {
+      const found = members.map((body) => {
+        const shape = this.current.bodies[body]?.shape
+        if (!shape) throw new Error('Choose parts with geometry to line up.')
+        return shape.extents()
+      })
+      return {
+        low: [0, 1, 2].map((i) => Math.min(...found.map((e) => e[i]))) as Vec3,
+        high: [0, 1, 2].map((i) => Math.max(...found.map((e) => e[i + 3]))) as Vec3
+      }
+    })
+    const offsets = lineUpOffsets(boxes, lineUp.ops, lineUp.reference, lineUp.gap)
+    return { lineMoves: lineUp.items.flatMap((members, i) => offsets[i].every((v) => v === 0) ? []
+      : members.map((body) => ({ body, offset: offsets[i] }))) }
+  }
+
   /** A display edge, as its body and that body's own edge index (the order the engine fingerprints them). */
   private pickEdge(edge: number, bodies = this.current.bodies): { body: number; edge: number } {
     let local = edge
@@ -953,6 +982,17 @@ export class EngineDocument {
       return this.rebuiltState(project.deleteWith([], undefined, step.deleteStepId, step.dependents === 'keep', this.shapes(bodies)))
     }
     if ('plate' in step) return this.onPlate(project, bodies, step.plate)
+    if ('lineMoves' in step) {
+      let next = bodies
+      for (const { body, offset } of step.lineMoves) {
+        const shape = next[body]?.shape
+        if (!shape) throw new Error('Select bodies with geometry to line up.')
+        const moved = project.transform(next[body].name, shape, { kind: 'move', values: [String(offset[0]), String(offset[1]), String(offset[2])] })
+        project = moved.project
+        next = next.map((b, i) => i === body ? { ...b, shape: moved.shape } : b)
+      }
+      return { bodies: next, project: project.groupedSince(start, 'Align') }
+    }
     if ('moveBodies' in step) {
       let next = bodies
       for (const body of step.moveBodies) {

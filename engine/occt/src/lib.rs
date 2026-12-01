@@ -536,6 +536,8 @@ pub mod ffi {
         fn volume(shape: &Shape) -> f64;
         fn surface_area(shape: &Shape) -> Result<f64>;
         fn volume_center(shape: &Shape) -> Result<Vec<f64>>;
+        /// A part that is only triangles, with no surface behind them: a large mesh import.
+        fn is_display_only(shape: &Shape) -> bool;
         fn minimum_distance(first: &Shape, second: &Shape) -> Result<f64>;
         fn solid_count(shape: &Shape) -> u32;
         /// Edges on only one face: holes in the surface.

@@ -1731,13 +1731,13 @@ impl Model {
             .collect();
         let (_, placement) = crate::align::solve_new(&inputs, &first, &others, &onto)?;
         let mut candidate = self.clone();
-        let name = candidate.unique_name("Align");
+        let name = candidate.unique_name("Stack");
         let id = new_feature_id();
         let feature = json!({
             "id": id, "type": "align", "name": name, "outputs": moved,
             "output_ids": objects, "inputs": inputs, "bindings": bindings, "dropped": [], "suppressed": false,
         });
-        let mut report = self.add_rebuilt_recipe(candidate, feature, "Align", original, shown)?;
+        let mut report = self.add_rebuilt_recipe(candidate, feature, "Stack", original, shown)?;
         // The guides on the target face, for the window; only for the step just added.
         if let Some(note) = placement.note {
             report.notes = [(id, json!({ "placement": note }))].into_iter().collect();
@@ -2195,7 +2195,8 @@ impl Model {
         let (target_producer, target_object) = &self.editable(target)?;
         let before = self.document();
         let id = new_feature_id();
-        let name = self.unique_name("Align");
+        // The step type stays `align`; its name says Stack, as Align is now its own tool.
+        let name = self.unique_name("Stack");
         let feature = json!({
             "id": id, "type": "align", "name": name, "inputs": inputs,
             "outputs": [moving], "output_ids": { moving: object },
@@ -2206,7 +2207,7 @@ impl Model {
             "suppressed": false, "dropped": [],
         });
         self.append_body_step(moving, &id, feature);
-        self.record(&id, "Align", object, Made::Brep(brep), before, message)
+        self.record(&id, "Stack", object, Made::Brep(brep), before, message)
     }
 
     pub(crate) fn record_body_feature(

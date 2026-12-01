@@ -437,7 +437,7 @@ fn keeping_a_step_in_the_middle_leaves_the_later_steps_to_apply_once() {
     let removal = Removal::Bodies(&base, None);
     assert_eq!(
         project.plan(removal).expect("the stack uses Box").users,
-        ["Align"]
+        ["Stack"]
     );
 
     let mut keep = project.model.clone();
@@ -447,7 +447,7 @@ fn keeping_a_step_in_the_middle_leaves_the_later_steps_to_apply_once() {
     assert_eq!(parts(&report), BTreeMap::from([(top.clone(), placed)]));
     assert_eq!(
         kinds(&keep),
-        [("Box2", "box"), ("Align (kept)", "move"), ("Move", "move")]
+        [("Box2", "box"), ("Stack (kept)", "move"), ("Move", "move")]
             .map(|(a, b)| (a.to_string(), b.to_string()))
     );
     sound(&keep, &[], &report);
@@ -685,7 +685,7 @@ fn imported_parts_and_whole_groups_delete_cleanly() {
     let removal = Removal::Bodies(&members, Some(&group));
     assert_eq!(
         project.plan(removal).expect("the stack uses Bracket").users,
-        ["Align"]
+        ["Stack"]
     );
     let before = project.model.document();
     let report = project

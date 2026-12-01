@@ -110,7 +110,7 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
   const named = (face: FaceInfo) => `${names[face.body]} · ${sideName(face)}`
   return (
     <section aria-label="Stack & Place" className="grid shrink-0 gap-2 text-xs">
-      <p role="status" aria-label="What moves">Moving <b>{listed(moving.map((body) => names[body]))}</b>
+      <p role="status" aria-label="What moves" className="break-words">Moving <b>{listed(moving.map((body) => names[body]))}</b>
         {onto ? <> onto <b>{named(onto)}</b></> : '. Click the face to stack onto, or a part in the list.'}</p>
       {onto && settings.operation !== 'concentric' && <div role="radiogroup" aria-label="Side to stack onto" className="grid grid-cols-3 gap-0.5 rounded-lg bg-hover p-0.5">
         {sides.map(({ side, normal, face }) => {

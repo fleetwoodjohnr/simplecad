@@ -32,6 +32,8 @@ export interface ArrangeState {
 export type ActiveTool =
   /** The parts being moved, and the face to set down if the user picked one; without it, it is chosen. */
   | { type: 'stack'; bodies: number[]; contact?: number }
+  /** Align works on whatever parts are chosen. */
+  | { type: 'lineUp' }
   /** Create shape, or the saved shape History is editing. */
   | { type: 'shape'; editing?: string }
   | { type: 'face'; op: FaceOperation['faceOperation']; editing?: string }
@@ -67,7 +69,7 @@ const among = (...types: ToolType[]) => (tool: ActiveTool | undefined) => !!tool
 // Where tools differ, they differ as they did when each had its own flag.
 
 /** Choosing nothing (a click on empty space, or another tool starting) closes the open tool, except these. */
-export const keptOnSelect = among('hinge', 'clip', 'draft', 'threadPair')
+export const keptOnSelect = among('hinge', 'clip', 'draft', 'threadPair', 'lineUp')
 /** The tools a restarted engine leaves open. */
 export const keptOnRestart = among('sketchSolid', 'matchingPart', 'hinge', 'clip', 'draft', 'threadPair', 'stepSettings')
 /** Beside these the model is handled as with no tool open: parts are chosen, dragged and nudged (not deleted). */

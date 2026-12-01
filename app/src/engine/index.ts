@@ -148,10 +148,12 @@ async function onRenderer(channel: PortLike, data: unknown) {
       case 'previewArrange':
       case 'previewSectionReplace':
       case 'previewSketchSolid':
-      case 'previewStack': result = document.preview(req, req.revision); break
+      case 'previewStack':
+      case 'previewLineUp': result = document.preview(req, req.revision); break
       case 'apply':
       case 'applyFace':
       case 'applyStack':
+      case 'applyLineUp':
       case 'applyTransform':
       case 'applyBodyOperation':
       case 'applyEdgeFinish':

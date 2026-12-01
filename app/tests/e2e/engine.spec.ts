@@ -842,7 +842,7 @@ test('stacks two parts after undo and records the new placement as one step', as
   await page.getByLabel('Offset (mm)').fill('2')
   await expect(place).toBeEnabled()
   await place.click()
-  await expect(steps).toHaveText(['Imported solid', 'Imported solid2', 'Align'])
+  await expect(steps).toHaveText(['Imported solid', 'Imported solid2', 'Stack'])
   await expect(status).toHaveText(/72016.32 mm³/)
   const redo = page.getByRole('button', { name: 'Redo', exact: true })
   await expect(redo).toBeDisabled()

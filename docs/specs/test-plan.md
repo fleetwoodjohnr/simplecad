@@ -9,7 +9,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 |---|---|---|---|
 | 3 | One codebase, clean structure, one version source | a Python app beside the Electron app; a second version number at 0.4.4 | partial: `App.tsx` still holds several tool panels, and the final audit remains |
 | 4 | Copy, cut, paste, duplicate | missing | open |
-| 5 | Stack and Align as 0.2.0 | target-face dropdown; no line-up Align | Stack done (`stack.rs`, `stack.spec.ts`); Align open |
+| 5 | Stack and Align as 0.2.0 | target-face dropdown; no line-up Align | done (`stack.rs`, `stack.spec.ts`, `align.spec.ts`, `lineUp.test.ts`); picking two particular edges to join isn't offered |
 | 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | open |
 | 7 | Contextual panels sized to content | fixed width, leftover height caps | done: `panels.spec.ts`. The remaining tool panels still live in `App.tsx` until Stack, Align and Connect are rebuilt |
 | 8 | Edit, replace and remove face textures | parameters editable only | open |
@@ -42,7 +42,7 @@ ARM64 for Linux and Windows is **not supported**: it is neither built nor valida
 | Clean checkout build | builds from canonical source | fresh clone: `npm ci`, engine, app build, 61 vitest, 109 cargo (2026-11-29, Linux) | done |
 | Copy/paste complex objects | independent, geometry and appearance kept | | open |
 | Stack onto an object | contact faces determined or picked in the view | `stack.rs` (10), `stack.spec.ts` (3) | done |
-| Align several objects | 0.2.0-style flow | | open |
+| Align several objects | 0.2.0-style flow | `align.spec.ts` (5), `lineUp.test.ts` (8), `line_up.rs` (2) | done |
 | Activate Connect | participants go X-ray | | open |
 | Preview a connector | placement and receiving geometry visible | | open |
 | Confirm a connector | valid matching geometry | | open |
@@ -715,6 +715,10 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   anchor, fell on the outer box's top edge, which a click takes before the face (as designed). Reproduced with
   `SIMPLECAD_WINDOW` at 800×600, 1024×600 and 1024×728. The test now clicks the anchor itself and passes at six
   sizes.
+- **46591104777** (`5ac2b45`: items 1–6): **passed** on the second attempt. All five builds and the Linux window
+  tests passed first time. The Linux packages stage got HTTP 618 downloading `nfpm`; rerunning only that stage
+  passed. Nothing was published: the latest release is still 0.6.0, with no 0.7 tags. **This completes group A's
+  dry run.**
 
 ### Phase 4, Stack, 2026-12-01
 
@@ -734,8 +738,8 @@ The keyboard face list does the same. With every part chosen, the others go onto
   §5's "grouped objects" as: every part chosen moves as one group.
 - **Settings** (Placement, Horizontal and Vertical with their gaps, Offset, Rotation, Flip) are under More…. The
   face guides and drag stay. 0.2.0's anchor grids aren't offered: side or centre placement with gaps covers them.
-- **Saved steps:** a one-part stack saves the same Align step as before. Several parts add `also` to it, which
-  older steps don't have.
+- **Saved steps:** a one-part stack saves the same `align` step type as before, now named Stack. Several parts add
+  `also` to it, which older steps don't have.
 
 Tests: `stack.rs` (10: face choice for the top, side, underside and a cylinder; the lowest face of a group; a sphere
 refused; a group rigid, centred, above the target, undone at once, following a taller target and kept when the
@@ -749,4 +753,45 @@ fallback and the concentric face choice are tested too. Offset in `engine.spec.t
 
 Local gate: 164 engine tests, typecheck, 77 unit tests, 170/170 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged.
+
+### Phase 4, Align, 2026-12-01
+
+**New tool** (0.2.0's Align had no preview). Choose two or more parts, then Align, from the bar or search. Pointing at a
+button, or tabbing to it, previews it: the status says which parts move and which stay, and the parts to be moved
+show where they were. A click applies it as ordinary Move steps under one Undo; the panel stays open. If nothing
+would move, it says Already lined up and adds no step. A group chosen whole moves as one item. Parts picked with a
+box have no order, so only All is offered.
+
+**§5 against the controls.** Left, centre, right: X row. Front, centre, back: Y row. Top, middle, bottom: Z row
+(Top, Centre, Bottom). Alignment along X, Y and Z: the three rows. Centre to centre: the Centre buttons, or Centres
+on all three. Equal spacing: Space out, for 3 or more parts, or 2 or more with a set gap. A fixed reference: First
+chosen or Last chosen. The whole selection: All. Face to face: Stack & Place, linked from the panel. **Edge to
+edge: partly.** The side buttons line up the parts' outer sides. Joining two edges you pick (a slanted one, say)
+isn't built. 0.2.0 had a function for it that nothing in its window called.
+
+**Measuring.** Offsets come from each part's exact geometry. The usual measurement reads the display mesh once a
+part is drawn: on a turned ⌀14 cylinder it was 0.047 mm off (`line_up.rs`). Parts that are only triangles (large
+mesh imports) gave all zeros from the exact measure, which would also have put them inside the target in a group
+stack. They're now measured by their triangles (`line_up.rs`, `stack.rs`; both failed first).
+
+**Naming.** New Stack steps are now called Stack in History. Align is its own tool, and saved projects keep their
+Align names.
+
+**Why measuring needs no marker.** Stack measures parts through the same function as Align. For a part with
+surfaces it calls the old exact measure, so the result is identical. Only a part made of triangles measures
+differently. Such a part can't have been moved by a 0.6.0 Stack, which refuses a face that isn't flat, and a
+target is never measured this way. The lift above the target runs only for several parts (`also`), which only new
+steps have. The Python-parity placement test (`align.rs`) and the old-project check cover saved placements.
+
+**Cost** (a UPS Atlas copy, packaged): previewing on its 2,944-face part took 0.6–1.2 s, of which the exact
+measurement is 68 ms.
+
+Tests: `lineUp.test.ts` ports 0.2.0's six alignment cases. `align.spec.ts` covers preview, apply, one Undo and
+Redo, Already lined up, the first chosen staying, even and set gaps, a group, and replay after an engine restart.
+It checks each Move's distance in History exactly (-60, not -59.9999999). Select all gives no First or Last chosen. Run at the default size, 800×600 and
+1024×600; screenshots in both themes; `panels.spec.ts` covers the panel.
+
+Local gate: 167 engine tests, typecheck, 85 unit tests, 175/175 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` 15/15 PASS, originals unchanged. The bar keeps Arrange first for three or more parts, with Align
+next.
 

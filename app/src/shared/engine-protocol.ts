@@ -38,6 +38,8 @@ export interface DisplayShape extends MeshData {
   placement?: PlacementNote
   /** A Stack preview's face being set down, as a display face. */
   contact?: number
+  /** The parts an Align preview moves. */
+  moved?: number[]
 }
 
 /** The target face's frame (its centre, normal and in-face axes u and v) with its extent along each from the centre,
@@ -252,6 +254,12 @@ export interface StackSettings {
   verticalGap: number
   view?: ViewFrame
 }
+export type LineUpReference = 'all' | 'first' | 'last'
+export interface LineUpOp { axis: 0 | 1 | 2; side: 'min' | 'centre' | 'max' | 'spread' }
+/** Align: `items` are parts, or groups moved as one, in the order chosen; `gap` is a fixed clearance when spacing. */
+export interface LineUpEdit { lineUp: { items: number[][]; ops: LineUpOp[]; reference: LineUpReference; gap?: number } }
+/** A recorded Align: each part that moves and how far, so a replay doesn't measure again. */
+export interface LineMovesStep { lineMoves: { body: number; offset: Vec3 }[] }
 /** Stack `bodies` onto display face `target`. `moving` is the display face to set down; without one it is chosen. */
 export interface StackEdit { moving?: number; bodies: number[]; target: number; settings: StackSettings }
 export interface TextSettings {
@@ -334,7 +342,7 @@ export const isExportFormat = (format: unknown): format is ExportFormat =>
 export type StackStep = { moving: FacePick; target: FacePick; settings: StackSettings; also?: number[] }
 /** `hidden`: the bodies hidden when the step was made, by index. Faces and edges picked by their number on screen
  * are numbered over the bodies shown then. */
-export type Step = { hidden?: number[]; made?: string[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
+export type Step = { hidden?: number[]; made?: string[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | LineMovesStep | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
 
 export interface Checkpoint {
   /** The opened document's own ID: a kept base is only used for the session that wrote it. */
@@ -401,6 +409,7 @@ export type RendererCommand =
   | { op: 'open'; data: Uint8Array; name: string; revision: number; recovered?: boolean }
   | ({ op: 'preview' | 'apply'; revision: number } & PullEdit)
   | ({ op: 'previewStack' | 'applyStack'; revision: number } & StackEdit)
+  | ({ op: 'previewLineUp' | 'applyLineUp'; revision: number } & LineUpEdit)
   | ({ op: 'previewFace' | 'applyFace'; revision: number } & FaceEdit)
   | { op: 'measure'; revision: number; picks: MeasurePick[] }
   /** Each face: a hole (true), a shaft (false), or not round (null). */
@@ -672,8 +681,26 @@ function isSketchSolid(value: unknown): value is SketchSolidEdit {
     isRecipe(solid.inputs)
 }
 
+function isLineMoves(value: unknown): value is LineMovesStep {
+  const moves = (value as Partial<LineMovesStep> | null)?.lineMoves
+  return Array.isArray(moves) && moves.length > 0 && isBodyList(moves.map((move) => move?.body)) &&
+    moves.every((move) => Array.isArray(move.offset) && move.offset.length === 3 && move.offset.every(isSize))
+}
+
+function isLineUp(value: unknown): value is LineUpEdit['lineUp'] {
+  if (!value || typeof value !== 'object') return false
+  const { items, ops, reference, gap } = value as Partial<LineUpEdit['lineUp']>
+  return Array.isArray(items) && items.length >= 2 && items.length <= MAX_BODIES &&
+    items.every((members) => isBodyList(members) && members.length > 0) && isBodyList(items.flat()) &&
+    Array.isArray(ops) && ops.length >= 1 && ops.length <= 3 &&
+    ops.every((op) => [0, 1, 2].includes(op?.axis) && ['min', 'centre', 'max', 'spread'].includes(op.side)) &&
+    ['all', 'first', 'last'].includes(reference ?? '') && (gap === undefined || isSize(gap))
+}
+
+const isSize = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1e9
+
 function isStep(value: unknown): value is Step {
-  if (isShapeEdit(value) || isImportRef(value) || isReferenceRepair(value) || isKeep(value) || isSavedStep(value) || isTransformEdit(value) || isSketchDraft(value) || isSketchSolid(value) || isBodyOperation(value) || isEdgeFinish(value) || isGroup(value) || isPlate(value) || isThreadGauges(value) || isMoveBodies(value) || isHinge(value) || isClipJoint(value) || isThreadedConnection(value) || isUngroup(value) || isDelete(value) || isDeleteStep(value) || isConstruction(value) || isArrange(value) || isSectionReplace(value)) return true
+  if (isLineMoves(value) || isShapeEdit(value) || isImportRef(value) || isReferenceRepair(value) || isKeep(value) || isSavedStep(value) || isTransformEdit(value) || isSketchDraft(value) || isSketchSolid(value) || isBodyOperation(value) || isEdgeFinish(value) || isGroup(value) || isPlate(value) || isThreadGauges(value) || isMoveBodies(value) || isHinge(value) || isClipJoint(value) || isThreadedConnection(value) || isUngroup(value) || isDelete(value) || isDeleteStep(value) || isConstruction(value) || isArrange(value) || isSectionReplace(value)) return true
   if (isEdit(value) || isFaceEdit(value)) return isPick(value)
   if (!value || typeof value !== 'object') return false
   const step = value as Partial<StackStep>
@@ -833,6 +860,7 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         (m.op === 'show' && isIndex(m.body) && (m.body as number) < MAX_BODIES && typeof m.visible === 'boolean') ||
         ((m.op === 'preview' || m.op === 'apply') && isEdit(m)) ||
         ((m.op === 'previewFace' || m.op === 'applyFace') && isFaceEdit(m)) ||
+        ((m.op === 'previewLineUp' || m.op === 'applyLineUp') && isLineUp(m.lineUp)) ||
         ((m.op === 'previewStack' || m.op === 'applyStack') && (m.moving === undefined || isIndex(m.moving)) &&
           isBodyList(m.bodies) && m.bodies.length > 0 && isIndex(m.target) && m.moving !== m.target && isStackSettings(m.settings)) ||
         ((m.op === 'applyTransform' || m.op === 'previewTransform') && isTransformEdit(m)) ||

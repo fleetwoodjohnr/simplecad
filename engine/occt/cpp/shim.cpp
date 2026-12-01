@@ -1181,6 +1181,8 @@ double surface_area(const Shape &shape) {
   return properties.Mass();
 }
 
+bool is_display_only(const Shape &shape) { return display_mesh(shape.shape); }
+
 rust::Vec<double> volume_center(const Shape &shape) {
   GProp_GProps properties;
   rust::Vec<double> out;

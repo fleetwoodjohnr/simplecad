@@ -143,6 +143,33 @@ impl Frame {
     }
 }
 
+/// The low and high corner (x, y, z, then x, y, z) of the shape's own geometry. `occt::bounds` measures the
+/// display mesh once a part has been drawn, and is then off by up to the mesh's tolerance on round parts.
+pub fn exact_bounds(shape: &occt::Shape) -> Result<[f64; 6], String> {
+    let mut found = [0.0; 6];
+    for axis in 0..3 {
+        let mut along = [0.0; 3];
+        along[axis] = 1.0;
+        let (low, high) = extent_along(shape, along, [0.0; 3]).map_err(|e| e.message)?;
+        found[axis] = low;
+        found[axis + 3] = high;
+    }
+    Ok(found)
+}
+
+/// `projected_bounds`, measuring a part that is only triangles by them: the exact measure looks at surfaces, and for
+/// such a part gives nothing.
+fn extent_along(shape: &occt::Shape, axis: V, center: V) -> Result<(f64, f64), StepError> {
+    if !occt::is_display_only(shape) {
+        return projected_bounds(shape, axis, center);
+    }
+    let rotate = rotation_between(axis, [1.0, 0.0, 0.0], center)?;
+    let turned = occt::transform_shape(shape, &rotate, true).map_err(kernel)?;
+    let found = occt::bounds(&turned).map_err(kernel)?;
+    let from = point(&rotate, center)[0];
+    Ok((found[0] - from, found[3] - from))
+}
+
 /// `_projected_bounds`: the shape's extent along `axis`, from `center`.
 pub(crate) fn projected_bounds(
     shape: &occt::Shape,
@@ -361,8 +388,8 @@ fn moving_bounds(
     let outline = occt::transform_shape(body, &rotate, false).map_err(kernel)?;
     let center = point(&rotate, moving.center);
     Ok((
-        projected_bounds(&outline, frame.x_axis, center)?,
-        projected_bounds(&outline, frame.y_axis, center)?,
+        extent_along(&outline, frame.x_axis, center)?,
+        extent_along(&outline, frame.y_axis, center)?,
     ))
 }
 
@@ -623,18 +650,12 @@ fn solve_faces(
     target_face: Face,
 ) -> Result<(Shape, String, Placement), StepError> {
     let body = ctx.shape("body")?;
-    // A stack of several parts: the others move with the first, and are measured with it.
+    // A stack of several parts: the others move with the first, and are measured with it, each on its own.
     let also = group(ctx)?;
-    let whole = if also.is_empty() {
-        None
-    } else {
-        let mut shapes = occt::shapes_new();
-        occt::shapes_push(shapes.pin_mut(), &body);
-        for (_, shape) in &also {
-            occt::shapes_push(shapes.pin_mut(), shape);
-        }
-        Some(occt::shapes_compound(&shapes))
-    };
+    let parts: Vec<&occt::Shape> = std::iter::once(&body)
+        .chain(also.iter().map(|(_, shape)| shape))
+        .map(|shape| &***shape)
+        .collect();
     let value = |key: &str| ctx.value(key, 0.0, Dimension::Length);
     let input = |key: &str| ctx.input(key);
     let operation = match input("operation") {
@@ -758,14 +779,18 @@ fn solve_faces(
         {
             return Err(failed("Choose a valid face side for placement."));
         }
-        let (moving_u, moving_v) = moving_bounds(
-            &frame,
-            whole.as_deref().unwrap_or(&body),
-            Some(moving),
-            &operation,
-            flip,
-            rotation,
-        )?;
+        let mut spans = (
+            (f64::INFINITY, f64::NEG_INFINITY),
+            (f64::INFINITY, f64::NEG_INFINITY),
+        );
+        for part in &parts {
+            let (u, v) = moving_bounds(&frame, part, Some(moving), &operation, flip, rotation)?;
+            spans = (
+                (spans.0.0.min(u.0), spans.0.1.max(u.1)),
+                (spans.1.0.min(v.0), spans.1.1.max(v.1)),
+            );
+        }
+        let (moving_u, moving_v) = spans;
         let coordinate = |target: (f64, f64), object: (f64, f64), side: &str, gap: f64| match side {
             "left" | "bottom" => target.0 + gap - object.0,
             "right" | "top" => target.1 - gap - object.1,
@@ -777,8 +802,8 @@ fn solve_faces(
         let destination = frame.point(cu, cv, offset);
         let shift = translation(sub(destination, moving.center));
         let mut transform = then(&rotate, &shift);
-        if let Some(whole) = whole.as_deref().filter(|_| operation == "stack" && !flip) {
-            transform = above(whole, transform, &target, offset)?;
+        if !also.is_empty() && operation == "stack" && !flip {
+            transform = above(&parts, transform, &target, offset)?;
         }
         let note = serde_json::json!({
             "center": frame.center, "normal": frame.normal, "u": frame.x_axis, "v": frame.y_axis,
@@ -802,8 +827,8 @@ fn solve_faces(
             rotation,
             operation != "center",
         )?;
-        if let Some(whole) = whole.as_deref().filter(|_| operation == "stack" && !flip) {
-            transform = above(whole, transform, &target, offset)?;
+        if !also.is_empty() && operation == "stack" && !flip {
+            transform = above(&parts, transform, &target, offset)?;
         }
         let description = format!("Placed {from} anchor on {to}{}.", offset_text(offset));
         return done(transform, description, None);
@@ -922,16 +947,19 @@ fn group(ctx: &Context) -> Result<Vec<(String, Shape)>, StepError> {
         .collect()
 }
 
-/// `transform`, lifted if need be so that nothing of `whole` ends up below the target face: in a group, a part may
+/// `transform`, lifted if need be so that none of `parts` ends up below the target face: in a group, a part may
 /// reach further down than the face set on it.
 fn above(
-    whole: &occt::Shape,
+    parts: &[&occt::Shape],
     transform: UniquePtr<Trsf>,
     target: &Planar,
     offset: f64,
 ) -> Result<UniquePtr<Trsf>, StepError> {
-    let placed = occt::transform_shape(whole, &transform, true).map_err(kernel)?;
-    let (lowest, _) = projected_bounds(&placed, target.normal, target.center)?;
+    let mut lowest = f64::INFINITY;
+    for part in parts {
+        let placed = occt::transform_shape(part, &transform, true).map_err(kernel)?;
+        lowest = lowest.min(extent_along(&placed, target.normal, target.center)?.0);
+    }
     if lowest >= offset - 1e-6 {
         return Ok(transform);
     }

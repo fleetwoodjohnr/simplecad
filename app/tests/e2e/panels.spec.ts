@@ -3,8 +3,8 @@
 import type { Page } from '@playwright/test'
 import { addBox, expect, launch, test } from './helpers'
 
-/** A tool by its command search name, with the face to choose first, if it needs one. */
-const tools: { name: string; face?: string }[] = [
+/** A tool by its command search name, with the face or parts to choose first, if it needs them. */
+const tools: { name: string; face?: string; parts?: string[] }[] = [
   { name: 'Shape' }, { name: 'Measure' }, { name: 'Move' }, { name: 'Rotate' }, { name: 'Scale' }, { name: 'Mirror' },
   { name: 'Rectangular Pattern' }, { name: 'Circular Pattern' }, { name: 'Combine' }, { name: 'Split' }, { name: 'Draft' },
   { name: 'Fillet' }, { name: 'Chamfer' }, { name: 'Hinge' }, { name: 'Clip Joint' }, { name: 'Threaded Connection' },
@@ -12,7 +12,7 @@ const tools: { name: string; face?: string }[] = [
   { name: 'Section Replace' }, { name: 'Print check' }, { name: 'Fit & Clearance' },
   { name: 'Hole', face: 'Box · Top' }, { name: 'Shell', face: 'Box · Top' }, { name: 'Text', face: 'Box · Top' },
   { name: 'Face Texture', face: 'Box · Top' }, { name: 'Offset Plane', face: 'Box · Top' }, { name: 'Vent', face: 'Box · Top' },
-  { name: 'Stack & Place', face: 'Box2 · Bottom' }
+  { name: 'Stack & Place', face: 'Box2 · Bottom' }, { name: 'Align', parts: ['Box', 'Box2'] }
 ]
 
 /** What is wrong with the open panel: scroll areas inside it, and main buttons out of reach. */
@@ -58,7 +58,7 @@ for (const { size, scale } of [{ size: '800x600', scale: 1 }, { size: '1600x1000
     await expect(page.getByTestId('engine-status')).toContainText('24000 mm³')
     await addBox(page, '60')
     const wrong: string[] = []
-    for (const { name, face } of tools) {
+    for (const { name, face, parts } of tools) {
       await page.keyboard.press('Escape')
       await closeBeside(page)
       await page.getByRole('button', { name: 'More actions' }).click()
@@ -70,6 +70,12 @@ for (const { size, scale } of [{ size: '800x600', scale: 1 }, { size: '1600x1000
         await select.focus()
         const value = await select.locator('option').filter({ hasText: face }).first().getAttribute('value')
         await select.selectOption(value!)
+      }
+      if (parts) {
+        const list = page.getByRole('list', { name: 'Bodies', exact: true })
+        await list.getByRole('button', { name: parts[0], exact: true }).click()
+        for (const part of parts.slice(1)) await list.getByRole('button', { name: part, exact: true }).click({ modifiers: ['ControlOrMeta'] })
+        if (process.env.PANEL_SHOTS) await page.screenshot({ path: `${process.env.PANEL_SHOTS}/${size}-${scale}-bar-${parts.length}-parts.png` })
       }
       await page.getByRole('button', { name: 'Command search' }).click()
       const search = page.getByRole('dialog', { name: 'Command search' })

@@ -179,7 +179,7 @@ test('a part placed on a face and dragged there saves as an Align step', { tag: 
   await drag(page, [hx, hy], [30, 8])
   await expect.poll(async () => [await page.getByLabel('Horizontal gap').inputValue(), await page.getByLabel('Vertical gap').inputValue()].some((v) => Number(v) !== 0)).toBe(true)
   await page.getByRole('button', { name: 'Place', exact: true }).click()
-  await expect(steps).toHaveText(['Box', 'Cylinder', 'Align'])
+  await expect(steps).toHaveText(['Box', 'Cylinder', 'Stack'])
   await saveAs(app, page, 'Stack drag.scad3')
 })
 
