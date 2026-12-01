@@ -744,6 +744,14 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   panel fix above), as did Ubuntu and the Linux window tests. The Intel Mac, whose runner has no 3D graphics, failed
   only the new redraw test, which lacked the `@viewport` tag that job skips (fixed with the holes). The macOS arm64
   job never got a runner ("capacity constraints").
+- **46707146706** (`9d060f1`: flat-face holes): Ubuntu, Windows, the Intel Mac and the Linux window tests passed. The
+  Apple silicon job got a runner at last and ran 189 tests green, clipboard, joint placing and hole placing included;
+  one right-click menu test failed once and passed on retry, which `--fail-on-flaky-tests` makes a red job. The saved
+  trace showed no menu open after the Menu key. Cause (reproduced first, 3 of 3 failing): a menu puts focus back from
+  a timer after it has gone, and when the next menu was already open by then, that moved focus out of it and closed
+  it. The test opened the second menu 40 ms after choosing an item in the first; a busy machine can be later than that.
+  Focus that is on anything real now stays put (`ux.spec.ts`, "a menu that finishes closing late leaves the next menu
+  open", plus the original test 5 times over).
 
 ### Phase 4, Stack, 2026-12-01
 

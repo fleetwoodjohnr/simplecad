@@ -608,6 +608,36 @@ test('a right click, or the menu key, on a body or a step offers what can be don
   await expect(errors(page)).toHaveCount(0)
 })
 
+// A closing menu puts focus back from a timer. On a busy machine (CI's Apple silicon Mac) the next menu can be open by
+// then, and moving focus would close it.
+test('a menu that finishes closing late leaves the next menu open', async () => {
+  const { page } = await launch()
+  await expect(page.getByTestId('engine-status')).toHaveText(/24000 mm³/)
+  const row = page.getByRole('list', { name: 'Bodies', exact: true }).getByRole('button', { name: 'Box', exact: true })
+  await row.focus()
+  await page.keyboard.press('Shift+F10')
+  await expect(page.getByRole('menu', { name: 'Box' })).toBeVisible()
+  // Both keys before any timer runs.
+  await page.evaluate(async () => {
+    const press = (target: Element, key: string) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+    // A view-only item, so nothing in the model changes.
+    const item = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find((el) => el.textContent?.includes('X-ray'))!
+    item.focus()
+    press(item, 'Enter')
+    await settle()
+    const edit = document.querySelector<HTMLElement>('[aria-label="Edit Box"]')!
+    edit.focus()
+    press(edit, 'ContextMenu')
+    await settle()
+  })
+  const next = page.getByRole('menu', { name: 'Box' }).getByRole('menuitem', { name: 'Edit Box' })
+  await expect(next).toBeVisible()
+  await page.waitForTimeout(300)
+  await expect(next).toBeVisible()
+  await expect(errors(page)).toHaveCount(0)
+})
+
 
 /** A 20 × 20 × 10 box beside the first, `x` mm along. */
 async function addBox(page: Page, x: string) {
