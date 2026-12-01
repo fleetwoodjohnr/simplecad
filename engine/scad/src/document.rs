@@ -507,13 +507,18 @@ impl Model {
             .map(String::from)
             .or_else(|| inputs["clearance"].as_f64().map(|value| value.to_string()))
             .unwrap_or_else(|| "normal".into());
-        Some(HashMap::from([
+        let mut spec = HashMap::from([
             ("designation".into(), designation.into()),
             ("internal".into(), internal.to_string()),
             ("form".into(), form.into()),
             ("left_hand".into(), left_hand.to_string()),
             ("clearance".into(), clearance),
-        ]))
+        ]);
+        // A mating part is cut as deep as its source.
+        if let Some(depth) = inputs["tooth_depth"].as_str().filter(|v| !v.is_empty()) {
+            spec.insert("tooth_depth".into(), depth.into());
+        }
+        Some(spec)
     }
 
     /// Every step and its most recent diagnostic, in recipe order.
@@ -648,7 +653,10 @@ impl Model {
             if value.is_empty()
                 && matches!(
                     key.as_str(),
-                    "counterbore_diameter" | "counterbore_depth" | "countersink_diameter"
+                    "counterbore_diameter"
+                        | "counterbore_depth"
+                        | "countersink_diameter"
+                        | "tooth_depth"
                 )
             {
                 inputs.remove(&key);
@@ -1689,6 +1697,7 @@ impl Model {
                 .expect("an object")
                 .remove("designation");
         }
+        inputs[crate::thread::WALL_CHECK] = json!(true);
         let mut bindings = Map::new();
         let mut objects = Map::new();
         for (key, (body, index)) in [("a", a), ("b", b)] {
@@ -3152,6 +3161,7 @@ fn face_edit_fields(kind: &Value) -> Option<&'static [&'static str]> {
             "thread_length",
             "from_end",
             "left_hand",
+            "tooth_depth",
         ]),
         "thread" => Some(&[
             "designation",
@@ -3161,6 +3171,7 @@ fn face_edit_fields(kind: &Value) -> Option<&'static [&'static str]> {
             "from_end",
             "left_hand",
             "resize",
+            "tooth_depth",
         ]),
         "text" => Some(&[
             "text",

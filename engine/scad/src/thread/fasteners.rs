@@ -145,9 +145,25 @@ pub(crate) fn connection(ctx: &Context<'_>) -> Result<BTreeMap<String, Shape>, S
     }
     let male = if a.internal { b } else { a };
     let female = if a.internal { a } else { b };
-    let male_thread = Thread::read(ctx, male.radius * 2., false)?;
-    let female_thread = Thread::with_size(ctx, male_thread.size, true)?;
     let length = super::thread_length(ctx, "length", male.length.min(female.length))?;
+    // The shaft is the one cut into: a marked step checks its wall. The hole is only added to.
+    let shaft = if ctx.input(super::WALL_CHECK).and_then(Value::as_bool) == Some(true) {
+        Some(super::Target {
+            body: ctx.shape(if a.internal { "body_b" } else { "body_a" })?,
+            face: male,
+            length: length.min(male.length),
+            resize: false,
+            checked: true,
+            remedy: super::PAIR_REMEDY,
+        })
+    } else {
+        None
+    };
+    let male_thread = match &shaft {
+        Some(shaft) => shaft.pick(ctx, male.origin)?.thread,
+        None => Thread::read(ctx, male.radius * 2., false)?,
+    };
+    let female_thread = Thread::with_size(ctx, male_thread.size, true)?;
     let mut parts = BTreeMap::new();
     for (key, geometry) in [("body_a", a), ("body_b", b)] {
         let name = ctx
@@ -161,10 +177,11 @@ pub(crate) fn connection(ctx: &Context<'_>) -> Result<BTreeMap<String, Shape>, S
             &male_thread
         };
         let length = length.min(geometry.length);
-        parts.insert(
-            name,
-            thread.apply(&body, geometry, geometry.origin, length)?,
-        );
+        let made = thread.apply(&body, geometry, geometry.origin, length)?;
+        if let Some(shaft) = shaft.as_ref().filter(|_| !geometry.internal) {
+            shaft.whole(thread, &made)?;
+        }
+        parts.insert(name, made);
     }
     ctx.set_message(format!("{} threaded pair", male_thread.designation()));
     Ok(parts)

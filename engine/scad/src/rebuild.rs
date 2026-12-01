@@ -748,6 +748,9 @@ pub fn create_face_feature(
     if let Some(target) = &target {
         inputs["until"] = json!({ "__body__": target.name });
     }
+    if matches!(kind, "thread" | "matching_thread") {
+        inputs[crate::thread::WALL_CHECK] = json!(true);
+    }
     let mut feature = json!({ "type": kind, "inputs": inputs });
     let parameters = model.payload["parameters"]
         .as_array()
@@ -791,9 +794,17 @@ pub fn create_face_feature(
             let shaft = occt::cylinder_data(&face).map_err(kernel)?;
             (shaft.radius * 2.0, shaft.internal)
         };
-        let thread =
-            crate::thread::Thread::read(&ctx, diameter, internal).map_err(|error| error.message)?;
-        Some((thread.designation().to_owned(), internal))
+        let designation = if kind == "thread" {
+            crate::thread::chosen(&ctx)
+                .map_err(|error| error.message)?
+                .to_owned()
+        } else {
+            crate::thread::Thread::read(&ctx, diameter, internal)
+                .map_err(|error| error.message)?
+                .designation()
+                .to_owned()
+        };
+        Some((designation, internal))
     } else {
         None
     };

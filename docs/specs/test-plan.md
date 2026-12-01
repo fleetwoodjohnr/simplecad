@@ -14,7 +14,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 7 | Contextual panels sized to content | fixed width, leftover height caps | done: `panels.spec.ts`. The remaining tool panels still live in `App.tsx` until Stack, Align and Connect are rebuilt |
 | 8 | Edit, replace and remove face textures | parameters editable only | open |
 | 9 | No history limit | 100 edits per session | partial: limit removed and growth cut; crash recovery still replays every edit; the 3,000-operation run and the window Undo timing are still to do |
-| 10 | Threads on shelled cylinders | reported broken | open |
+| 10 | Threads on shelled cylinders | reported broken | done for new thread steps: `thread_shell.rs`, `thread.spec.ts`. The exact message you saw isn't known |
 | 11 | Hole placement | planar faces only | open |
 | 12 | Move and edit existing holes | position and face fixed | open |
 | 13 | Custom keyboard and mouse controls | missing | open |
@@ -52,7 +52,7 @@ ARM64 for Linux and Windows is **not supported**: it is neither built nor valida
 | Resize panels | nothing clipped or wasted | `panels.spec.ts` (31 tools at 800×600, 1600×1000 and 200%; once at 3840×2160) | done |
 | Edit / remove a texture | updates / face restored | | open |
 | Thousands of operations | no history limit | `engine.test.ts` (250 edits, all undone and redone), `history.spec.ts` (real engine, released states). The 3,000-operation run is still to do | partial |
-| Thread a shelled cylinder | internal and external valid | | open |
+| Thread a shelled cylinder | internal and external valid | `thread_shell.rs` (12), `thread.spec.ts` (2) | done |
 | Hole on a circular face | defaults to its centre | | open |
 | Move a hole; move several | regenerates; spacing kept | | open |
 | Custom shortcuts and mouse | work and persist | | open |
@@ -657,5 +657,50 @@ footer. The other dialogs already had pinned buttons (Delete) or are lists (comm
 3840×2160.
 
 Local gate: 142 engine tests, typecheck, 76 unit tests, 165/165 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` on all 15 projects, originals unchanged.
+
+### Phase 3, threads on shelled cylinders, 2026-11-30
+
+**Reproduced first**, with the 0.6.0 thread code. Which of these was reported isn't known:
+- **Inner face refused:** "Closest standard size" took the nearest size even when this printer can't print it. On the
+  inside of a shelled cylinder that was common: ⌀15 with the default 2 mm wall picked 7/16-14 (0.57 mm tooth,
+  refused) although P10 fits; ⌀25 with a 1 mm wall picked G5/8.
+- **Outer face "worked" on a thin wall:** P30 on a 1.5 mm wall cut through it and left a spring; some 0.6–1 mm walls
+  left 2 solids. Reported as success in the window.
+- **Outer face refused with the wrong advice:** some thin walls said "Try a coarser size", which cuts deeper.
+- **Resize to fit** a bigger size filled the hollow.
+
+**Now**, for steps made by 0.7.0 (marked `wall_check`):
+- The printer's 0.8 mm minimum wall must be left behind the deepest cut. This is checked on a shaft, and on a hole
+  made bigger to suit; an unchanged hole is only added to. The refusal gives the wall thickness needed, names what to
+  change, and names a size that fits if there is one. The preview shows it, and Apply adds no step.
+- "Closest standard size" is the closest one that can be made on that face: printable, deep enough to bite, and
+  leaving the wall. History says when it isn't the closest. That note goes at the step's next rebuild, since the size
+  is then saved on it.
+- Resize builds a shaft up with a ring, so a hollow stays. A thread that would split the part is refused.
+- Matching Thread and Threaded Connection use the same check. Editing the Shell later checks the thread again, and
+  the thread step then fails with the same message.
+- Saved steps without the mark rebuild as before (`only_marked_steps_are_checked_when_they_rebuild`).
+
+**Settings against §10.** Standard, nominal diameter and pitch: Thread size, grouped by standard (each size fixes
+all three), plus Resize to fit. **Thread depth: new.** It's blank for the size's own, and a matching bolt or nut
+takes it too. Length: Threaded length. Hand: Left-hand thread. Internal or external: from the picked face. Start:
+Start at (top or bottom). Clearance and tolerance: the calibrated clearance presets, for internal threads. A custom
+pitch or diameter outside the size tables isn't offered.
+
+**Limits.** The wall is measured as the share of a 0.8 mm ring behind the thread that is solid, without the
+chamfered ends. Up to 5% may be missing (cross holes, deep chamfers), so a thin spot on one side that small passes.
+Threaded holes from the Hole tool only add material and aren't checked. They have Thread depth, but their "Closest
+standard size" works as before.
+
+**Cost** (release engine): the same thread rebuilds in 855 ms with the check and 854 ms without (⌀30 solid), and in
+894 and 881 ms on a 3 mm shell. Creating takes 930–950 ms. A refusal takes 21 ms.
+
+The first gate run found two failures. Editing a Matching Thread couldn't be applied: its panel had gained a blank
+Thread depth. A matching thread takes its depth from its source, so the panel no longer offers it. `display.spec.ts`
+read the triangle counts while Box2 still had its move handles from being made; the view modes already read the same.
+It now waits for the counts (40/40 on repeat).
+
+Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` on all 15 projects, originals unchanged.
 

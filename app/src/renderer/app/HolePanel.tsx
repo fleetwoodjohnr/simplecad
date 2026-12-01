@@ -10,7 +10,7 @@ import npt from '../../../../data/threads/npt.json'
 import { Btn, inputCls, useLivePreview, More, firstField } from '../ui'
 
 const threadDefaults: ThreadOptions = {
-  designation: '', clearance: 'normal', form: 'printed', from_end: 'top', left_hand: 'false'
+  designation: '', clearance: 'normal', form: 'printed', from_end: 'top', left_hand: 'false', tooth_depth: ''
 }
 export const defaultThreadSettings: ThreadSettings = { ...threadDefaults, length: '0 mm', resize: 'false' }
 export const defaultHoleSettings: HoleSettings = {
@@ -23,7 +23,7 @@ export const threadTables = [
   ['UNF', unf.sizes], ['BSP', bsp.sizes], ['NPT', npt.sizes]
 ] as const
 
-type ThreadOptions = Pick<ThreadSettings, 'designation' | 'clearance' | 'form' | 'from_end' | 'left_hand'>
+type ThreadOptions = Pick<ThreadSettings, 'designation' | 'clearance' | 'form' | 'from_end' | 'left_hand' | 'tooth_depth'>
 
 function ThreadOptionsFields({ options, onChange }: { options: ThreadOptions; onChange: (settings: Partial<ThreadOptions>) => void }) {
   return <>
@@ -53,6 +53,8 @@ function ThreadOptionsFields({ options, onChange }: { options: ThreadOptions; on
         </select>
       </label>
     </div>
+    <ExpressionField label="Thread depth" value={options.tooth_depth ?? ''} placeholder="Standard for the size"
+      onChange={(tooth_depth) => onChange({ tooth_depth })} />
     <label className="flex items-center gap-2">
       <input type="checkbox" checked={options.left_hand === 'true'} onChange={(event) => onChange({ left_hand: event.target.checked ? 'true' : 'false' })} />
       Left-hand thread
@@ -99,7 +101,7 @@ export function HolePanel({ bodies, body, preset, initial, selected, at, busy, o
   const [target, setTarget] = useState<number>()
   const values = (patch: Partial<HoleSettings>) => { setSettings((current) => ({ ...current, ...patch })); onChange() }
   const field = (key: keyof HoleSettings, label: string, placeholder?: string, first = false) =>
-    <ExpressionField label={label} value={settings[key]} onChange={(value) => values({ [key]: value })} placeholder={placeholder} first={first} />
+    <ExpressionField label={label} value={settings[key] ?? ''} onChange={(value) => values({ [key]: value })} placeholder={placeholder} first={first} />
   const until = settings.depth_mode === 'to_object' ? target : undefined
   const enabled = selected && !!settings.diameter.trim() &&
     (settings.depth_mode !== 'to_object' || !!preset || (until !== undefined && until !== body))

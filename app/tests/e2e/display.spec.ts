@@ -41,7 +41,8 @@ test('one part, several or the whole project can be drawn another way, and each 
   const { page } = await launch()
   await nested(page)
   await drawnAs(page).toEqual({ 0: 'edges', 1: 'edges' })
-  expect(await drawn(page)).toEqual([24, 0, 24, 0])
+  // Waited for: the modes read the same while the move that made Box2 still has it by its handles.
+  await expect.poll(() => drawn(page)).toEqual([24, 0, 24, 0])
 
   await showAs(page, 'Box', 'Show as X-ray')
   await drawnAs(page).toEqual({ 0: 'xray', 1: 'edges' })
@@ -58,7 +59,7 @@ test('one part, several or the whole project can be drawn another way, and each 
   await drawnAs(page).toEqual({ 0: 'xray', 1: 'edges' })
 
   await view(page, 'Solid').click()
-  expect(await drawn(page)).toEqual([24, 0, 0, 0])
+  await expect.poll(() => drawn(page)).toEqual([24, 0, 0, 0])
   await view(page, 'As set').click()
 
   // Several chosen parts change together.

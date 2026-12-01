@@ -283,6 +283,8 @@ export interface ThreadSettings {
   left_hand: 'true' | 'false'
   length: string
   resize: 'true' | 'false'
+  /** Blank or absent: the size's own. Absent in edits recorded before 0.7.0. */
+  tooth_depth?: string
 }
 export interface HoleSettings extends Omit<ThreadSettings, 'length' | 'resize'> {
   style: 'simple' | 'counterbore' | 'countersink' | 'threaded'
@@ -303,7 +305,7 @@ export type FaceOperation =
   /** Push/Pull on a round face: moves it along its radius, positive adding material. */
   | { faceOperation: 'resize_round'; settings: { delta: string } }
   /** A thread matching another one, cut into a round face of an existing part. */
-  | { faceOperation: 'matching_thread'; settings: Pick<ThreadSettings, 'designation' | 'clearance' | 'form' | 'left_hand' | 'resize'> }
+  | { faceOperation: 'matching_thread'; settings: Pick<ThreadSettings, 'designation' | 'clearance' | 'form' | 'left_hand' | 'resize' | 'tooth_depth'> }
   | { faceOperation: 'text'; settings: TextSettings }
   | { faceOperation: 'face_texture'; settings: TextureSettings }
   | { faceOperation: 'hole'; settings: HoleSettings; position?: Vec3; untilBody?: number }
@@ -708,17 +710,18 @@ function isFaceEdit(value: unknown): value is FaceEdit {
     short(s.designation) && ['tight', 'normal', 'loose', 'very_loose'].includes(s.clearance) &&
     ['printed', 'iso'].includes(s.form) && ['top', 'bottom'].includes(s.from_end) &&
     (s.left_hand === 'true' || s.left_hand === 'false')
+  const hasToothDepth = (s: Pick<ThreadSettings, 'tooth_depth'>) => s.tooth_depth === undefined || short(s.tooth_depth)
   if (edit.faceOperation === 'matching_thread') {
     const { designation, clearance, form, left_hand: leftHand, resize } = edit.settings
-    return short(designation) && !!designation.trim() && ['tight', 'normal', 'loose', 'very_loose'].includes(clearance) &&
+    return hasToothDepth(edit.settings) && short(designation) && !!designation.trim() && ['tight', 'normal', 'loose', 'very_loose'].includes(clearance) &&
       ['printed', 'iso'].includes(form) && ['true', 'false'].includes(leftHand) && ['true', 'false'].includes(resize)
   }
   if (edit.faceOperation === 'thread') {
-    return hasThreadOptions(edit.settings) && short(edit.settings.length) && ['true', 'false'].includes(edit.settings.resize)
+    return hasThreadOptions(edit.settings) && hasToothDepth(edit.settings) && short(edit.settings.length) && ['true', 'false'].includes(edit.settings.resize)
   }
   if (edit.faceOperation === 'hole') {
     const h = edit.settings
-    return hasThreadOptions(h) && ['simple', 'counterbore', 'countersink', 'threaded'].includes(h.style) &&
+    return hasThreadOptions(h) && hasToothDepth(h) && ['simple', 'counterbore', 'countersink', 'threaded'].includes(h.style) &&
       ['through', 'blind', 'to_object'].includes(h.depth_mode) &&
       [h.diameter, h.depth, h.counterbore_diameter, h.counterbore_depth,
         h.countersink_diameter, h.countersink_angle, h.thread_length].every(short) &&

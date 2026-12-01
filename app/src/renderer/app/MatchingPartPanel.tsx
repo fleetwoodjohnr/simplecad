@@ -43,7 +43,7 @@ export function MatchingPartPanel({ threads, busy, onPreview, onApply, roundFace
   // The thread cut into the selected round face: locked to the source's size, form, hand and clearance.
   const threadSettings: ThreadSettings | undefined = spec && {
     designation: spec.designation, clearance: (spec.clearance ?? 'normal') as ThreadSettings['clearance'], form: (spec.form ?? 'printed') as ThreadSettings['form'],
-    left_hand: spec.left_hand === 'true' ? 'true' : 'false', resize: resize ? 'true' : 'false'
+    left_hand: spec.left_hand === 'true' ? 'true' : 'false', resize: resize ? 'true' : 'false', tooth_depth: spec.tooth_depth ?? ''
   }
   const canThread = !!threadSettings && roundFace && !busy
   useLivePreview(JSON.stringify([threadSettings ?? null, at]), canThread && mode === 'thread', () => threadSettings && onPreviewThread(threadSettings))
