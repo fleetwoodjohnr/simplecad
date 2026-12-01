@@ -803,6 +803,38 @@ pub fn create_noted_face_feature(
     } else {
         json!({ "__ref__": face })
     };
+    // A texture can cover other faces of the part too: those asked for (`also`, by number, not saved) are listed with the
+    // first. Only such a step has `faces`; one with a single face is saved as it always was.
+    if kind == "face_texture"
+        && let Some(also) = inputs
+            .as_object_mut()
+            .and_then(|fields| fields.remove("also"))
+    {
+        let count = occt::faces(picked.shape).map_err(kernel)?.len();
+        let mut listed = vec![picked.index];
+        for other in also.as_array().into_iter().flatten() {
+            let other = other
+                .as_u64()
+                .filter(|&other| (other as usize) < count)
+                .ok_or("A face to texture couldn't be read.")? as u32;
+            if !listed.contains(&other) {
+                listed.push(other);
+            }
+        }
+        if listed.len() > 1 {
+            let mut refs = Vec::new();
+            for index in listed {
+                let mark = occt::face_fingerprint(picked.shape, index).map_err(kernel)?;
+                let reference = model.face_ref(picked.name, index, json!({
+                    "kind": "face", "geometry": mark.geometry, "measure": mark.measure, "center": mark.center,
+                    "direction": mark.has_direction.then_some(mark.direction),
+                    "radius": mark.has_radius.then_some(mark.radius), "neighbours": [],
+                }));
+                refs.push(json!({ "__ref__": reference }));
+            }
+            inputs["faces"] = Value::Array(refs);
+        }
+    }
     if let Some(target) = &target {
         inputs["until"] = json!({ "__body__": target.name });
     }

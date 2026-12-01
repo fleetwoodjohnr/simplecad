@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { TextureSettings } from '@/shared/engine-protocol'
 import { Btn, inputCls, useLivePreview, More, firstField } from '../ui'
 
@@ -17,33 +17,41 @@ export const defaultTextureSettings: TextureSettings = {
   hole_clearance: '2 mm', text_clearance: '1.5 mm', other_clearance: '2 mm'
 }
 
+/** The most other faces the panel lists (the largest): a big part has hundreds. */
+export const MOST_FACES = 24
+
 interface Props {
   busy: boolean
   selected: boolean
   preset?: Record<string, string>
   onChange: () => void
-  onPreview: (settings: TextureSettings) => void
+  onPreview: (settings: TextureSettings, also: number[]) => void
   /** Where it goes (the picked face): a new face previews again. */
   at?: string
-  onApply: (settings: TextureSettings) => void
+  /** The part's other faces, to texture in the same step; none when a saved step is edited (its faces stay as they are). */
+  others?: { index: number; label: string }[]
+  onApply: (settings: TextureSettings, also: number[]) => void
   onCancel: () => void
 }
 
-export function TexturePanel({ busy, selected, preset, at, onChange, onPreview, onApply, onCancel }: Props) {
+export function TexturePanel({ busy, selected, preset, at, others, onChange, onPreview, onApply, onCancel }: Props) {
   const [settings, setSettings] = useState<TextureSettings>(() => ({ ...defaultTextureSettings, ...preset }))
+  const [also, setAlso] = useState<number[]>([])
+  // Another face picked is another place to texture: the extra faces start again.
+  useEffect(() => setAlso([]), [at])
   const enabled = !busy && selected
   const field = <K extends keyof TextureSettings>(key: K, value: TextureSettings[K]) => {
     setSettings((previous) => ({ ...previous, [key]: value }))
     onChange()
   }
-  useLivePreview(JSON.stringify([settings, at]), enabled, () => onPreview(settings))
+  useLivePreview(JSON.stringify([settings, at, also]), enabled, () => onPreview(settings, also))
   const changePattern = (pattern: string) => {
     const mode = ['dots', 'recessed_grooves', 'vent'].includes(pattern) ? 'recessed' : 'raised'
     setSettings((previous) => ({ ...previous, pattern, mode }))
     onChange()
   }
   return <form aria-label="Face Texture settings" className="grid shrink-0 gap-2 text-xs"
-    onSubmit={(event) => { event.preventDefault(); if (enabled) onApply(settings) }}>
+    onSubmit={(event) => { event.preventDefault(); if (enabled) onApply(settings, also) }}>
     <label className="grid gap-1">Pattern
       <select className={inputCls} value={settings.pattern} disabled={busy}
         onChange={(event) => changePattern(event.target.value)}>
@@ -54,6 +62,19 @@ export function TexturePanel({ busy, selected, preset, at, onChange, onPreview, 
       <input className={inputCls} value={settings.size} maxLength={256} disabled={busy} {...firstField}
         onChange={(event) => field('size', event.target.value)} />
     </label>
+    {!!others?.length && <details>
+      <summary className="cursor-pointer">Other faces of this part{also.length ? ` (${also.length} chosen)` : ''}</summary>
+      <ul aria-label="Other faces to texture" className="mt-1 grid gap-0.5">
+        {others.map(({ index, label }) => <li key={index}>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={also.includes(index)} disabled={busy}
+              onChange={(event) => { setAlso((now) => event.target.checked ? [...now, index] : now.filter((face) => face !== index)); onChange() }} />
+            {label}
+          </label>
+        </li>)}
+      </ul>
+      {others.length >= MOST_FACES && <p className="mt-1 text-text-2">The {MOST_FACES} largest faces are listed.</p>}
+    </details>}
     <More>
     <label className="grid gap-1">Texture mode
       <select className={inputCls} value={settings.mode} disabled={busy}
@@ -75,6 +96,7 @@ export function TexturePanel({ busy, selected, preset, at, onChange, onPreview, 
       </label>)}
     </div>
     </More>
+    <p className="text-text-2">A texture is real geometry on these faces, not a colour: a part's colour is set for the whole part.</p>
     <div className="panel-actions flex gap-1">
       <Btn type="submit" size="sm" variant="primary" disabled={!enabled}>Apply</Btn>
       <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>

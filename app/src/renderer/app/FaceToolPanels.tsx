@@ -7,7 +7,7 @@ import { TexturePanel } from './TexturePanel'
 
 /** The panel of the open face tool, new or a saved step History is editing. */
 export function FaceToolPanels({ tool, editing, busy, model, selected, holePosition, body, preset, saved, holeInitial, holeSpots,
-  holeNote, holeTargets, onHoleSpots, holeRound, holePlace, onHolePlace, onCylinder, holeTicked, onHoleTicked, onChange, onCancel, onPreview, onApply }: {
+  holeNote, holeTargets, onHoleSpots, holeRound, holePlace, onHolePlace, onCylinder, holeTicked, onHoleTicked, textureFaces, onChange, onCancel, onPreview, onApply }: {
   tool: FaceOperation['faceOperation']
   /** The saved step being edited, and its settings. */
   editing?: string
@@ -34,6 +34,8 @@ export function FaceToolPanels({ tool, editing, busy, model, selected, holePosit
   /** The holes ticked to be worked on together. */
   holeTicked: number[]
   onHoleTicked: (ticked: number[]) => void
+  /** The chosen face's part's other faces, which a texture can go on in the same step. */
+  textureFaces?: { index: number; label: string }[]
   onChange: () => void
   onCancel: () => void
   onPreview: (operation: FaceOperation) => void
@@ -63,9 +65,10 @@ export function FaceToolPanels({ tool, editing, busy, model, selected, holePosit
       onApply={(settings) => onApply({ faceOperation: 'offset_plane', settings })} />}
     {tool === 'face_texture' && <TexturePanel key={editing ?? 'new'} busy={busy} at={String(selected)} preset={preset}
       selected={saved || selected !== undefined}
+      others={saved ? undefined : textureFaces}
       onChange={onChange} onCancel={onCancel}
-      onPreview={(settings) => onPreview({ faceOperation: 'face_texture', settings })}
-      onApply={(settings) => onApply({ faceOperation: 'face_texture', settings })} />}
+      onPreview={(settings, also) => onPreview({ faceOperation: 'face_texture', settings, also })}
+      onApply={(settings, also) => onApply({ faceOperation: 'face_texture', settings, also })} />}
     {model && tool === 'hole' && <HolePanel key={editing ?? 'new'} busy={busy} at={JSON.stringify([selected, holePosition])}
       bodies={model.bodies} body={body} preset={preset} initial={holeInitial} spots={holeSpots} note={holeNote} targets={holeTargets} onSpots={onHoleSpots}
       selected={saved || (selected !== undefined && (!!model.shape.faces[selected]?.planar || onCylinder))}

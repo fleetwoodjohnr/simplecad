@@ -370,7 +370,8 @@ export type FaceOperation =
   /** A thread matching another one, cut into a round face of an existing part. */
   | { faceOperation: 'matching_thread'; settings: Pick<ThreadSettings, 'designation' | 'clearance' | 'form' | 'left_hand' | 'resize' | 'tooth_depth'> }
   | { faceOperation: 'text'; settings: TextSettings }
-  | { faceOperation: 'face_texture'; settings: TextureSettings }
+  /** `also`: other faces of the same part to texture with it, in one step. */
+  | { faceOperation: 'face_texture'; settings: TextureSettings; also?: number[] }
   | { faceOperation: 'hole'; settings: HoleSettings; position?: Vec3; untilBody?: number }
   | { faceOperation: 'thread'; settings: ThreadSettings }
 export type FaceEdit = { face: number } & FaceOperation
@@ -474,6 +475,8 @@ export type RendererCommand =
   | { op: 'roundFaces'; revision: number; faces: number[] }
   /** The Hole steps that made the round hole whose wall this is. */
   | { op: 'holeSteps'; revision: number; face: number }
+  /** Whether Texture step `step` made the clicked face what it is (answered 'yes', or ''). */
+  | { op: 'textureStep'; revision: number; face: number; step: string }
   | ({ op: 'applyTransform' | 'previewTransform'; revision: number } & TransformEdit)
   | ({ op: 'applyBodyOperation' | 'previewBodyOperation'; revision: number } & BodyOperationEdit)
   | ({ op: 'applyEdgeFinish' | 'previewEdgeFinish'; revision: number } & EdgeFinishEdit)
@@ -812,7 +815,9 @@ function isFaceEdit(value: unknown): value is FaceEdit {
     const s = edit.settings
     return isName(s.pattern) && (s.mode === 'raised' || s.mode === 'recessed' || s.mode === 'through') &&
       [s.size, s.spacing, s.depth, s.offset_u, s.offset_v, s.rotation,
-        s.edge_clearance, s.hole_clearance, s.text_clearance, s.other_clearance].every(short)
+        s.edge_clearance, s.hole_clearance, s.text_clearance, s.other_clearance].every(short) &&
+      (edit.also === undefined || (Array.isArray(edit.also) && edit.also.length <= 64 &&
+        edit.also.every((other) => isIndex(other) && other <= 0xffffffff && other !== edit.face)))
   }
   const hasThreadOptions = (s: Pick<ThreadSettings, 'designation' | 'clearance' | 'form' | 'from_end' | 'left_hand'>) =>
     short(s.designation) && ['tight', 'normal', 'loose', 'very_loose'].includes(s.clearance) &&
@@ -936,6 +941,7 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         (m.op === 'export' && isExportFormat(m.format)) ||
         (m.op === 'measure' && Array.isArray(m.picks) && m.picks.length <= MAX_BODIES && m.picks.every(isMeasurePick)) ||
         (m.op === 'holeSteps' && isIndex(m.face) && (m.face as number) <= 0xffffffff) ||
+        (m.op === 'textureStep' && isIndex(m.face) && (m.face as number) <= 0xffffffff && isName(m.step)) ||
         (m.op === 'roundFaces' && Array.isArray(m.faces) && m.faces.length <= 16 && m.faces.every((face) => isIndex(face) && (face as number) <= 0xffffffff)) ||
         (m.op === 'open' && isProjectData(m.data) && isName(m.name) && (m.recovered === undefined || typeof m.recovered === 'boolean')) ||
         (m.op === 'show' && isIndex(m.body) && (m.body as number) < MAX_BODIES && typeof m.visible === 'boolean') ||

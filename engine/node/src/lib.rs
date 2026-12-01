@@ -215,6 +215,16 @@ impl Shape {
         Ok(false)
     }
 
+    /// Whether some face has this centre and area, to 0.0001 mm (and the same part of an area).
+    #[napi]
+    pub fn has_face(&self, center: Vec<f64>, area: f64) -> Result<bool> {
+        Ok(ffi::faces(&self.inner).map_err(reason)?.iter().any(|face| {
+            (0..3)
+                .all(|i| (face.center[i] - center.get(i).copied().unwrap_or(f64::NAN)).abs() < 1e-4)
+                && (face.area - area).abs() <= 1e-4 * area.abs().max(1.0)
+        }))
+    }
+
     /// The optimal bounding box: min x, y, z then max x, y, z.
     #[napi]
     pub fn bounds(&self) -> Result<Vec<f64>> {
@@ -597,6 +607,8 @@ pub struct FaceFeatureRequest<'a> {
     pub inputs: HashMap<String, String>,
     pub position: Option<Vec<f64>>,
     pub target: Option<ShownBody<'a>>,
+    /// A texture's other faces of the same part.
+    pub also: Option<Vec<u32>>,
 }
 
 /// A distance as the Pull tool stores it: the number as typed (`50.75`, `5`).
@@ -1373,9 +1385,13 @@ impl Project {
             inputs,
             position,
             target,
+            also,
         } = request;
         let mut model = self.model.clone();
         let mut inputs = serde_json::json!(inputs);
+        if let Some(also) = also.filter(|also| !also.is_empty()) {
+            inputs["also"] = serde_json::json!(also);
+        }
         for key in [
             "counterbore_diameter",
             "counterbore_depth",

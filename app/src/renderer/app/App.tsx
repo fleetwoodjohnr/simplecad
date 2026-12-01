@@ -3,7 +3,7 @@ import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Redo2, Search, Trash2, Undo2
 import type { HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { displayLength } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
-import { deletePlan, holeSteps, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
+import { deletePlan, holeSteps, isTextureOf, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
 import { Ribbon } from './Ribbon'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
@@ -51,7 +51,7 @@ import { useProjectFiles } from './useProjectFiles'
 import { TransformPanel } from './TransformPanel'
 import { defaultTextSettings } from './TextPanel'
 import { defaultOffsetPlane, defaultResize, defaultShell, defaultVent } from './OffsetPlanePanel'
-import { defaultTextureSettings } from './TexturePanel'
+import { defaultTextureSettings, MOST_FACES } from './TexturePanel'
 import { FaceToolPanels } from './FaceToolPanels'
 import { RepairForm } from './RepairForm'
 import { commands, type CommandActions, type CommandId } from './commands'
@@ -731,6 +731,30 @@ export function App() {
     return () => { active = false }
   }, [curvedPick, onCylinder])
   const holeOfWall = onCylinder && wallOf?.key === curvedPick ? wallOf.steps : []
+  // The Texture steps behind the chosen face, when it was textured: asked once per face, and only if the project has any.
+  const [texturedBy, setTexturedBy] = useState<{ key: string; steps: string[] }>()
+  const texturePick = selected !== undefined && revision !== undefined && model?.steps.some((step) => !step.undone && step.kind === 'face_texture')
+    ? `${revision}:${selected}` : undefined
+  useEffect(() => {
+    if (!texturePick || revision === undefined || selected === undefined || !model) return
+    let active = true
+    // A pause first, so passing over faces asks nothing; then one step at a time, the newest first, until one is it.
+    // Choosing another face stops the rest: each is a rebuild.
+    const timer = setTimeout(() => {
+      void (async () => {
+        for (const step of model.steps.filter((each) => !each.undone && each.kind === 'face_texture').reverse()) {
+          if (!active) return
+          if (await isTextureOf(revision, selected, step.id)) {
+            if (active) setTexturedBy({ key: texturePick, steps: [step.id] })
+            return
+          }
+        }
+        if (active) setTexturedBy({ key: texturePick, steps: [] })
+      })().catch(() => {})
+    }, 300)
+    return () => { active = false; clearTimeout(timer) }
+  }, [texturePick])
+  const textureOfFace = texturePick && texturedBy?.key === texturePick ? texturedBy.steps : []
   /** The axis of the wall clicked to edit its hole: its dot is ticked once the editor shows them. */
   const holeFocus = useRef<{ step: string; point: number[]; direction: number[] }>(undefined)
   /** A threaded hole's settings from the thread it matches, for the Hole tool opened by Matching Part on a flat face. */
@@ -1215,6 +1239,7 @@ export function App() {
     ...(selectedFace && chosenBodies.length <= 1 ? [selectedFace.planar ? 'face' as const : 'curvedFace' as const] : []),
     ...(onCylinder && chosenBodies.length <= 1 ? ['roundSide' as const] : []),
     ...(holeOfWall.length && chosenBodies.length <= 1 ? ['holeWall' as const] : []),
+    ...(textureOfFace.length && chosenBodies.length <= 1 ? ['texturedFace' as const] : []),
     ...(matchable.length && selectedFace && chosenBodies.length <= 1 ? ['matchable' as const] : []),
     ...(chosenGroup ? ['group' as const] : chosenBodies.length === 1 ? ['part' as const]
       : chosenBodies.length === 2 ? ['parts' as const] : chosenBodies.length > 2 ? ['manyParts' as const] : [])
@@ -1246,6 +1271,16 @@ export function App() {
       if (!step || !wallOf) return
       holeFocus.current = { step: step.id, point: wallOf.point, direction: wallOf.direction }
       editHistoryStep(step)
+    } },
+    // A textured face: the newest Texture step that made it opens in History's editor, or is deleted (its dependents asked
+    // about, as for any step).
+    editTexture: { enabled: ready && idle && !blocked && textureOfFace.length > 0, run: () => {
+      const step = model?.steps.find((entry) => entry.id === textureOfFace.at(-1))
+      if (step) editHistoryStep(step)
+    } },
+    removeTexture: { enabled: ready && idle && !blocked && canDelete && textureOfFace.length > 0, run: () => {
+      const step = model?.steps.find((entry) => entry.id === textureOfFace.at(-1))
+      if (step) deleteHistoryStep(step)
     } },
     // The clicked shaft and hole are the pair's two faces.
     threadTogether: { enabled: ready && idle && !blocked, run: () => {
@@ -1634,6 +1669,14 @@ export function App() {
     : selected !== undefined && model.shape.faces[selected]
       ? <option value={selected}>{faceLabel(model.shape.faces[selected], model.bodies, unit)}</option> : null,
   [model, unit, manyFaces, faceListOpen, manyFaces && !faceListOpen ? selected : undefined])
+  // The other faces of the chosen face's part, for a texture on several faces.
+  const textureFaces = useMemo(() => {
+    if (!model || selected === undefined || faceTool !== 'face_texture' || !model.shape.faces[selected]) return undefined
+    const body = model.shape.faces[selected].body
+    return model.shape.faces.flatMap((face, index) => face.body === body && index !== selected && face.area > 0.5 ? [{ index, face }] : [])
+      .sort((a, b) => b.face.area - a.face.area).slice(0, MOST_FACES)
+      .map(({ index, face }) => ({ index, label: faceLabel(face, model.bodies, unit) }))
+  }, [model, selected, faceTool, unit])
   const editHistoryStep = useMemo(() => (step: StepInfo) => editStepNow.current(step), [])
   const repairHistoryStep = useMemo(() => (step: StepInfo) => repairStepNow.current(step), [])
   const keepStepNow = useRef<(step: StepInfo) => void>(() => {})
@@ -1884,7 +1927,7 @@ export function App() {
               holePosition={holePosition} body={movingBody} preset={faceStep?.faceSettings} saved={!!faceStep} holeInitial={holeInitial}
               holeSpots={holeSpots} holeNote={spotting?.noun === 'hole' ? joints : undefined} holeTargets={spotTargets} onHoleSpots={setHoleSpots}
               holeRound={roundHole} holePlace={holePlace} onHolePlace={setHolePlace} onCylinder={onCylinder}
-              holeTicked={holeTicked} onHoleTicked={setHoleTicked}
+              holeTicked={holeTicked} onHoleTicked={setHoleTicked} textureFaces={textureFaces}
               onChange={keepPreview} onCancel={cancelFaceTool} onPreview={showFacePreview} onApply={commitFace} />}
             {model && repairStep && missingInput && <RepairForm bodies={model.bodies} faces={model.shape.faces} step={repairStep.name}
               missing={missingInput} more={moreMissing} busy={busy} selected={selected} body={repairBody} onBody={setRepairBody}

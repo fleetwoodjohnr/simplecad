@@ -226,6 +226,9 @@ export const roundFaces = (revision: number, faces: number[]) =>
   send<(boolean | null)[]>({ op: 'roundFaces', revision, faces })
 export const holeSteps = (revision: number, face: number) =>
   send<HoleWall>({ op: 'holeSteps', revision, face })
+/** Whether Texture step `step` made face `face` what it is. */
+export const isTextureOf = (revision: number, face: number, step: string) =>
+  send<string>({ op: 'textureStep', revision, face, step }).then((answer) => answer === 'yes')
 export const exportModel = (revision: number, format: ExportFormat) =>
   send<Uint8Array>({ op: 'export', revision, format })
 export const markSaved = (revision: number) => send<ModelResult>({ op: 'saved', revision }).then(accept)

@@ -54,6 +54,8 @@ export interface Shape {
   bore(face: number): { radius: number; point: number[]; direction: number[] } | null
   /** Whether some round hole of this radius has its axis along `direction` through `point`. */
   hasBore(radius: number, point: number[], direction: number[]): boolean
+  /** Whether some face has this centre and area. */
+  hasFace(center: number[], area: number): boolean
   /** The points it offers for snapping, from the exact geometry. */
   snapPoints(): SnapCandidate[]
   /** The point of one of its faces or edges nearest `point`, on the exact geometry. */
@@ -100,7 +102,7 @@ export interface Project {
   importModel(data: Uint8Array, name: string, format: string, limit: number, visible: Shape[]): { project: Project; bodies: Body[] }
   pushPull(body: string, shape: Shape, face: number, distance: number): { project: Project; shape: Shape }
   addFaceFeature(shape: Shape, request: { kind: FaceOperation['faceOperation']; body: string; face: number
-    inputs: FaceOperation['settings']; position?: Vec3; target?: { name: string; shape: Shape } }): { project: Project; shape: Shape; note?: string | null }
+    inputs: FaceOperation['settings']; position?: Vec3; target?: { name: string; shape: Shape }; also?: number[] }): { project: Project; shape: Shape; note?: string | null }
   place(moving: Shape, target: Shape, request: StackRequest): { project: Project; shape: Shape; note?: string | null }
   stackContact(parts: Shape[], target: Shape, targetFace: number, concentric: boolean): { part: number; face: number }
   connectFaces(first: Shape, second: Shape, threaded: boolean): number[] | null
@@ -518,6 +520,27 @@ export class EngineDocument {
     return { steps, point: wall.point, direction: wall.direction }
   }
 
+  /** Whether Texture step `stepId` made face `face` what it is: the step is tried at another size, and is the one when
+   * the face as clicked is no longer there. A step that fails when tried says nothing (steps after it failing is only
+   * what depending on it looks like). One step at a time, so the engine isn't held for all of them at once. */
+  isTextureOf(revision: number, face: number, stepId: string): boolean {
+    this.checkRevision(revision)
+    const pick = this.pick(face)
+    const shape = this.current.bodies[pick.body]?.shape
+    const clicked = shape && this.display(shape).faces[pick.face]
+    const step = this.steps().find((each) => each.id === stepId && !each.undone && each.kind === 'face_texture')
+    if (!clicked || !step?.faceSettings?.size) return false
+    try {
+      const tried = this.current.project.editStepSettings(step.id, { size: `(${step.faceSettings.size}) * 1.1` }, this.shapes(this.current.bodies))
+      const own = tried.project.steps().find((each) => each.id === step.id)
+      if (!own || own.state === 'failed' || own.state === 'needs_attention') return false
+      return !tried.bodies.some((body) => body.shape?.hasFace(clicked.center, clicked.area))
+    } catch {
+      // A step that can't be tried isn't offered; the others still are.
+      return false
+    }
+  }
+
   roundFaces(revision: number, faces: number[]) {
     this.checkRevision(revision)
     return faces.map((face) => {
@@ -872,7 +895,7 @@ export class EngineDocument {
         case 'resize_round': return { ...pick, faceOperation: 'resize_round', settings: edit.settings }
         case 'vent_cut': return { ...pick, faceOperation: 'vent_cut', settings: edit.settings }
         case 'text': return { ...pick, faceOperation: 'text', settings: edit.settings }
-        case 'face_texture': return { ...pick, faceOperation: 'face_texture', settings: edit.settings }
+        case 'face_texture': return { ...pick, faceOperation: 'face_texture', settings: edit.settings, also: edit.also }
         case 'hole': return { ...pick, faceOperation: 'hole', settings: edit.settings, position: edit.position, untilBody: edit.untilBody }
         case 'thread': return { ...pick, faceOperation: 'thread', settings: edit.settings }
         case 'matching_thread': return { ...pick, faceOperation: 'matching_thread', settings: edit.settings }
@@ -1189,7 +1212,8 @@ export class EngineDocument {
         throw new Error('Choose a different body to stop drilling at.')
       }
       const made = project.addFaceFeature(shape, { kind: step.faceOperation, body: bodies[body].name, face: step.face,
-        inputs: step.settings, position: hole?.position, target: target?.shape ? { name: target.name, shape: target.shape } : undefined })
+        inputs: step.settings, position: hole?.position, target: target?.shape ? { name: target.name, shape: target.shape } : undefined,
+        also: step.faceOperation === 'face_texture' ? step.also : undefined })
       // A previewed hole rates its places (`{joints}`).
       if (made.note) stepNote = made.note
       next = made

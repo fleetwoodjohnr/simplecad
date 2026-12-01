@@ -756,6 +756,11 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   (195). Each Mac passed all but one test on its first try and the retry: Apple silicon, the Stack & Place test (Command
   search stayed open after choosing a command; not reproduced); Intel, Matching Part's threaded M20 hole (its preview
   and step together passed the test's five seconds). Both are dealt with under item 12 below.
+- **46741688085** (`b7517b0`: holes edited, the dry-run fixes of the run above): Ubuntu, Windows, **both Macs including
+  Apple silicon** and the Linux window tests all green on the first try, no flaky test. That is the first all-green
+  Apple silicon run with the clipboard, joint placing, hole placing and hole editing tests in it, which closes groups B
+  and C so far. The Linux packages built and were checksummed and signed; the draft-release step was skipped (nothing
+  published, no tag, 0.6.0 still the latest release).
 
 ### Phase 4, Stack, 2026-12-01
 
@@ -1126,5 +1131,38 @@ search still open after choosing a command; not reproduced, and the traces hold 
 records the dialog's contents if it happens again.
 
 Local gate: 220 engine tests, typecheck, 104 unit tests, 198/198 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` 15/15 PASS, originals unchanged.
+
+### Item 13: textures on several faces, edited and removed from the face, 2026-12-01
+
+**Several faces.** The Texture panel lists the part's other faces (under "Other faces of this part"); the ones ticked
+are textured in the same step, which then holds a list of faces (`faces`). Only a step made that way has the list: the
+12 Texture steps in your projects (4 each in Addi Glasses Holder, Dish Soap Holder and Spondge Holder, one face apiece)
+rebuild as they always did. Editing the step changes the pattern on every face it covers, and deleting it takes it off
+them all, as one step. Adding or removing faces of a saved step isn't offered: delete it and texture again. A pattern
+keeps clear of its face's edges, so each face is textured in turn on the part as the one before left it
+(`textures.rs`: two faces together add what each adds alone; editing the depth does the same to both).
+
+**From the face.** Choosing a textured face (a face of the step, or the base it sits on) offers "Edit texture", which
+opens the newest Texture step that made it, and "Remove texture", which deletes that step (a step that something later
+depends on asks first, as for any step). The window finds the step by trying each Texture step at 1.1 times its size and
+seeing whose face as clicked is gone, one step per request, newest first, after a 0.3 s pause, and stopping if another
+face is chosen. A try in which the texture step itself fails says nothing. On your Addi Glasses Holder the texture's
+face led to its step in about 5 s (four steps tried); three other large faces led nowhere, after the same four; each
+try is 0.5–3 s there. Dish Soap Holder's steps rebuild with later steps failing at the new size (they depend on the
+texture), which is allowed; Spondge Holder's are on blocked parts and refuse edits, as everything there does.
+
+**Face or part.** The panel says a texture is geometry on the faces and a part's colour is set for the whole part
+(colours: item 14). Undo, redo, saving and reopening are those of any step.
+
+Tests: `textures.rs` (several faces in one step and no list for one; editing both; a scaled size builds),
+`textures.spec.ts` (texturing two faces in one step; from either face to the step; a face it didn't touch offering
+nothing; Edit texture changing both; Remove texture taking both off), at 1024×728 and 800×600 too. Screenshots in both
+themes.
+
+The first full run found the list of other faces had a scrollbar of its own, which `panels.spec.ts` forbids (one scroll
+area per panel): it now has none, and lists the 24 largest faces.
+
+Local gate: 223 engine tests, typecheck, 104 unit tests, 200/200 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged.
 

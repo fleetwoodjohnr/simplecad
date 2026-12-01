@@ -167,12 +167,27 @@ pub(crate) fn build(ctx: &Context<'_>, name: &str) -> Result<Shape, StepError> {
         return Err(failed("The texture size is too small to build reliably."));
     }
     let body = ctx.shape("body")?;
-    let (owner, index) = ctx.face("face")?;
     let kernel = |error: occt::Exception| failed(error.what());
-    let face = occt::sub_face(&owner, index).map_err(kernel)?;
-    let regions = text_regions(ctx, name, &occt::plane_frame(&face).map_err(kernel)?);
-    let result =
-        occt::face_texture(&body, &face, pattern, mode, &settings, &regions).map_err(kernel)?;
-    ctx.set_message(format!("{label} on one face"));
-    Ok(Rc::new(result))
+    // One face, or the list a step made for several faces carries: each is found in the body as it was given, and
+    // textured in turn (a pattern keeps clear of its face's edges, so the others' shapes are as they were).
+    let faces = if ctx.input("faces").is_some() {
+        ctx.faces("faces")?
+    } else {
+        vec![ctx.face("face")?]
+    };
+    let mut result: Option<Shape> = None;
+    for (owner, index) in &faces {
+        let face = occt::sub_face(owner, *index).map_err(kernel)?;
+        let regions = text_regions(ctx, name, &occt::plane_frame(&face).map_err(kernel)?);
+        let current = result.as_deref().unwrap_or(&*body);
+        let next = occt::face_texture(current, &face, pattern, mode, &settings, &regions)
+            .map_err(kernel)?;
+        result = Some(Rc::new(next));
+    }
+    let result = result.ok_or_else(|| failed("This texture has no face."))?;
+    ctx.set_message(match faces.len() {
+        1 => format!("{label} on one face"),
+        count => format!("{label} on {count} faces"),
+    });
+    Ok(result)
 }

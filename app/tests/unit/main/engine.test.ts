@@ -12,6 +12,7 @@ class FakeShape implements Shape {
   isHole() { return null }
   bore() { return null }
   hasBore() { return false }
+  hasFace() { return false }
   snapPoints() { return [] }
   closestPoint(_face?: number, _edge?: number, point: number[] = []) { return point }
   partner() { return this.key }
