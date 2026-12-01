@@ -1823,7 +1823,8 @@ impl Model {
         let style = inputs["style"].as_str().unwrap_or("connector").to_owned();
         let sliding = ["dovetail", "t_rail", "tongue_groove"].contains(&style.as_str());
         if !sliding
-            && !["connector", "snap_tab", "tab_slot", "peg", "screw"].contains(&style.as_str())
+            && !["connector", "snap_tab", "tab_slot", "peg", "screw", "hook"]
+                .contains(&style.as_str())
         {
             return Err(
                 "Choose a printed connector, snap tab, tab & slot or sliding joint.".into(),
@@ -1898,6 +1899,15 @@ impl Model {
             // A peg has no snap, so neither of these means anything; History doesn't offer them.
             settings.remove("retention");
             settings.remove("material");
+        }
+        if style == "hook" {
+            // A hook has no snap and no lead-in; its slide direction is History's to change.
+            for key in ["retention", "material", "lead_in"] {
+                settings.remove(key);
+            }
+            settings.entry("turn").or_insert(json!("0"));
+        } else {
+            settings.remove("turn");
         }
         if style == "screw" {
             // A screw has its own settings; these are the printed joints'.
@@ -3186,6 +3196,8 @@ fn body_edit_fields(kind: &Value) -> Option<&'static [&'static str]> {
             "lead_in",
             "spacing",
             "edge_offset",
+            // A hook joint's.
+            "turn",
             // A screw joint's.
             "screw",
             "screw_length",

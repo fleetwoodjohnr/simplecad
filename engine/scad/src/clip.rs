@@ -22,13 +22,14 @@ const SCREWS: [(&str, [f64; 5]); 4] = [
     ("M4", [4.0, 4.5, 3.3, 7.5, 4.0]),
 ];
 
-const STYLES: [(&str, &str); 5] = [
+const STYLES: [(&str, &str); 6] = [
     ("connector", "printed connector"),
     ("snap_tab", "snap tab"),
     ("tab_slot", "tab & slot"),
     // Added in 0.7.0; the others build as they did.
     ("peg", "peg & hole"),
     ("screw", "screw"),
+    ("hook", "hook"),
 ];
 
 /// SimpleCAD 0.4's sliding joints (`slides.py`), with the names its message uses.
@@ -164,6 +165,70 @@ fn screw(ctx: &Context<'_>) -> Result<ClipSpec, StepError> {
             length,
         },
     })
+}
+
+/// Hook & slot: an L-shaped hook on one part drops into a slot in the other and slides under its ledge. The sizes
+/// (stem along the slide, width across it, height, lip reach, lip thickness) are estimates for a 0.4 mm nozzle.
+fn hook(ctx: &Context<'_>) -> Result<ClipSpec, StepError> {
+    let length = |key, default| ctx.value(key, default, Dimension::Length);
+    let fit = choice(ctx, "clearance", "snug");
+    let clearance = if matches!(fit.as_str(), "press" | "snug" | "sliding" | "loose") {
+        crate::calibration::fit(&fit).expect("embedded clip clearance")
+    } else {
+        length("clearance", 0.15)?
+    };
+    let (depth_clearance, min_wall) = (length("depth_clearance", 0.3)?, length("min_wall", 0.8)?);
+    let [stem, width, height, lip, lip_thickness] = match choice(ctx, "size", "medium").as_str() {
+        "small" => [2.0, 6.0, 4.0, 1.5, 1.5],
+        "medium" => [3.0, 8.0, 5.0, 2.0, 2.0],
+        "large" => [4.0, 10.0, 7.0, 3.0, 2.5],
+        _ => return Err(failed("Unknown hook size.")),
+    };
+    // A hook has to move to lock, so its fit can't be an interference one.
+    if clearance < 0.05 {
+        return Err(failed(
+            "Hooks have to slide: choose a clearance of at least 0.05 mm.",
+        ));
+    }
+    if min_wall < 0.4 {
+        return Err(failed("The minimum wall must be at least 0.4 mm."));
+    }
+    if depth_clearance < 0.0 {
+        return Err(failed("Depth clearance cannot be negative."));
+    }
+    Ok(ClipSpec {
+        arm_width: 0.0,
+        slot: 0.0,
+        thickness: lip_thickness,
+        engagement: lip,
+        bridge: 0.0,
+        barb: 0.0,
+        removal_angle: 0.0,
+        clearance,
+        depth_clearance,
+        lead_in: 0.0,
+        min_wall,
+        style: 5,
+        key_width: width,
+        key_thickness: stem,
+        key_length: height,
+        bump: 0.0,
+        screw: Default::default(),
+    })
+}
+
+/// "+X", "-Z" and so on; a direction between axes is named by its largest one, as "about +Y".
+fn way(direction: [f64; 3]) -> String {
+    let axis = (0..3)
+        .max_by(|a, b| direction[*a].abs().total_cmp(&direction[*b].abs()))
+        .unwrap_or(0);
+    let sign = if direction[axis] < 0.0 { "-" } else { "+" };
+    let about = if direction[axis].abs() < 0.999 {
+        "about "
+    } else {
+        ""
+    };
+    format!("{about}{sign}{}", ["X", "Y", "Z"][axis])
 }
 
 /// Peg & hole: a round peg on one part and its hole in the other. The fit sets the hole's size against the peg: a
@@ -780,6 +845,7 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<BTreeMap<String, Shape>, StepEr
         2 => key(ctx)?,
         3 => peg(ctx)?,
         4 => screw(ctx)?,
+        5 => hook(ctx)?,
         _ => dimensions(ctx, code as u8)?,
     };
     let JointParts {
@@ -822,7 +888,12 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<BTreeMap<String, Shape>, StepEr
         spacing: length("spacing", 80.0)?,
         edge_offset: length("edge_offset", 1.0)?,
         shift: length("shift", 0.0)?,
-        rotation: ctx.value("rotation", 0.0, Dimension::Angle)?,
+        // Hooks face the one way they are turned to; the others follow the seam.
+        rotation: ctx.value(
+            if code == 5 { "turn" } else { "rotation" },
+            0.0,
+            Dimension::Angle,
+        )?,
         male_on_a: ctx.input("male").and_then(Value::as_str) != Some("b"),
     };
     let result = occt::clip_connectors(
@@ -852,7 +923,18 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<BTreeMap<String, Shape>, StepEr
         outputs.insert(name.into(), Rc::new(connector.shape));
     }
     let suffix = if count == 1 { "" } else { "s" };
-    ctx.set_message(if code == 4 {
+    ctx.set_message(if code == 5 {
+        let name = |key| ctx.input(key).map(alias).unwrap_or_default();
+        let (mut hooked, mut slotted) = (name("body_a"), name("body_b"));
+        if !settings.male_on_a {
+            std::mem::swap(&mut hooked, &mut slotted);
+        }
+        format!(
+            "Joined with {count} hook{suffix}. To fit them, set {hooked} on {slotted} {:.1} mm to one side, then slide it toward {}.",
+            result.travel,
+            way([result.slide_x, result.slide_y, result.slide_z])
+        )
+    } else if code == 4 {
         let size = ctx.input("screw").and_then(Value::as_str).unwrap_or("M3");
         format!(
             "Joined with {count} {size} × {} screw{suffix}.",

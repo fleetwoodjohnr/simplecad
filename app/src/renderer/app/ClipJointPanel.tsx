@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { SCREW_SIZES, SLIDE_STYLES, type ClipJointEdit, type SlideSettings } from '@/shared/engine-protocol'
+import { HOOK_TURNS, SCREW_SIZES, SLIDE_STYLES, type ClipJointEdit, type SlideSettings } from '@/shared/engine-protocol'
 import { Btn, inputCls, useLivePreview, More } from '../ui'
 
 type Inputs = ClipJointEdit['clipJoint']['inputs']
@@ -17,7 +17,7 @@ export const defaultSlide: SlideSettings = {
   rail_width: '8', rail_height: '3', rail_angle: '15', rail_length: '0'
 }
 const options = {
-  style: [['snap_tab', 'Snap tab'], ['connector', 'Printed connector'], ['tab_slot', 'Tab & slot'], ['peg', 'Peg & hole'], ['screw', 'Screws'],
+  style: [['snap_tab', 'Snap tab'], ['connector', 'Printed connector'], ['tab_slot', 'Tab & slot'], ['hook', 'Hook & slot'], ['peg', 'Peg & hole'], ['screw', 'Screws'],
     ['dovetail', 'Dovetail rail'], ['t_rail', 'T-rail'], ['tongue_groove', 'Tongue & groove']],
   size: [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']],
   retention: [['easy', 'Easy to separate'], ['standard', 'Standard hold'], ['firm', 'Firm hold']],
@@ -57,7 +57,7 @@ export function ClipJointPanel({ preset, busy, picked, fits, onClear, onChange, 
   const set = (change: Partial<Inputs>) => {
     setInputs((current) => {
       const next = { ...current, ...change }
-      for (const key of ['removal_angle', 'screw', 'screw_length', 'counterbore'] as const) if (next[key] === undefined) delete next[key]
+      for (const key of ['removal_angle', 'screw', 'screw_length', 'counterbore', 'turn'] as const) if (next[key] === undefined) delete next[key]
       return next
     })
     onChange()
@@ -71,7 +71,8 @@ export function ClipJointPanel({ preset, busy, picked, fits, onClear, onChange, 
   const screws = inputs.style === 'screw'
   /** The settings a style has no use for aren't shown: a sliding joint's, a screw's, and a snap's for a peg. */
   const hidden = (key: string) => (sliding && pushOnly.has(key)) || (screws && screwUnused.has(key)) ||
-    (inputs.style === 'peg' && (key === 'retention' || key === 'material'))
+    (inputs.style === 'peg' && (key === 'retention' || key === 'material')) ||
+    (inputs.style === 'hook' && (key === 'retention' || key === 'material' || key === 'lead_in'))
   const shownLengths = lengths.filter(([key]) => !hidden(key))
   const shownRails = railLengths.filter(([key]) => key !== 'rail_angle' || inputs.style === 'dovetail')
   const ready = picked.length === 2 && shownLengths.every(([key]) => String(inputs[key]).trim()) &&
@@ -99,7 +100,8 @@ export function ClipJointPanel({ preset, busy, picked, fits, onClear, onChange, 
           set({ [key]: value as Inputs['style'], ...(slides && ['snug', 'press'].includes(inputs.clearance_preset) ? { clearance_preset: 'sliding' as const } : {}),
             // A steeper catch belongs to the snap it was chosen with.
             ...(value === 'snap_tab' || value === 'connector' ? {} : { removal_angle: undefined }),
-            ...(value === 'screw' ? { screw: 'M3', screw_length: '0', counterbore: true } : { screw: undefined, screw_length: undefined, counterbore: undefined }) })
+            ...(value === 'screw' ? { screw: 'M3', screw_length: '0', counterbore: true } : { screw: undefined, screw_length: undefined, counterbore: undefined }),
+            turn: value === 'hook' ? '0' : undefined })
         }}>
           {options[key].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
@@ -127,7 +129,13 @@ export function ClipJointPanel({ preset, busy, picked, fits, onClear, onChange, 
           {options[key].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </label>)}
-      {inputs.style !== 'connector' && <label className="grid gap-1">{sliding ? 'Rails on' : screws ? 'Screws go through' : inputs.style === 'peg' ? 'Pegs on' : 'Tabs on'}
+      {inputs.style === 'hook' && <label className="grid gap-1">Slide direction (turned, °)
+        <select aria-label="Slide direction" className={inputCls} value={inputs.turn} disabled={busy}
+          onChange={(event) => set({ turn: event.target.value as Inputs['turn'] })}>
+          {HOOK_TURNS.map((turn) => <option key={turn} value={turn}>{turn}</option>)}
+        </select>
+      </label>}
+      {inputs.style !== 'connector' && <label className="grid gap-1">{sliding ? 'Rails on' : screws ? 'Screws go through' : inputs.style === 'peg' ? 'Pegs on' : inputs.style === 'hook' ? 'Hooks on' : 'Tabs on'}
         <select className={inputCls} value={inputs.male} disabled={busy} onChange={(event) => set({ male: event.target.value as Inputs['male'] })}>
           <option value="a">The first part</option>
           <option value="b">The second part</option>

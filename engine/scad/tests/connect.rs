@@ -596,3 +596,103 @@ fn one_automatic_screw_length_serves_every_screw() {
         std::f64::consts::PI * 2.5 * 2.5 / 4.0 * ((35.0 - 30.0 + 1.0) + (35.0 - 12.0 + 1.0));
     assert!((removed - pilots).abs() < 0.5, "{removed} against {pilots}");
 }
+
+/// Hook & slot: the hooked part goes onto the other a slide's length to one side, then slides home the way History
+/// says. Nothing collides on the way, and once home it can't be pulled straight off.
+#[test]
+fn hooks_drop_in_slide_home_and_then_hold() {
+    for (size, male, lift, travel) in [
+        ("small", "a", 4.3, 1.65),
+        ("medium", "a", 5.3, 2.15),
+        ("medium", "b", 5.3, 2.15),
+        ("large", "a", 7.3, 3.15),
+    ] {
+        let (mut model, shown, names) = two_boxes(
+            json!({ "width": "20 mm", "depth": "60 mm", "height": "30 mm", "x": "40 mm" }),
+            json!({ "width": "40 mm", "depth": "60 mm", "height": "30 mm" }),
+        );
+        let [a, b] = [&names[0], &names[1]].map(|n| shown_by_name(&model, &shown, n));
+        let before = [occt::volume(&a), occt::volume(&b)];
+        let pair = contact_faces(&a, &b).unwrap()[0];
+        let inputs = json!({ "style": "hook", "male": male, "size": size, "retention": "standard", "material": "petg",
+            "clearance": "0.15", "clearance_preset": "snug", "depth_clearance": "0.3", "min_wall": "0.8",
+            "lead_in": "0.4", "count": 2, "spacing": "80", "edge_offset": "1", "seat": false });
+        let report = model
+            .add_clip_joint(
+                (&names[0], pair.a),
+                (&names[1], pair.b),
+                inputs,
+                &[],
+                &shown,
+            )
+            .unwrap_or_else(|error| panic!("{size}: {error}"));
+        // The hooked part is the one `male` names; it comes away from the other along +X (the first part) or -X.
+        let (first, second, away) = if male == "a" {
+            (0, 1, 1.0)
+        } else {
+            (1, 0, -1.0)
+        };
+        let [hooked, slotted] = [&names[first], &names[second]].map(|n| {
+            report
+                .bodies
+                .iter()
+                .find(|body| &body.name == n)
+                .unwrap()
+                .shape
+                .clone()
+                .unwrap()
+        });
+        assert!(occt::volume(&hooked) > before[first] + 1.0, "{size}");
+        assert!(occt::volume(&slotted) < before[second] - 1.0, "{size}");
+        let message = model.steps().pop().unwrap().message.unwrap_or_default();
+        let told = format!(
+            "Joined with 2 hooks. To fit them, set {} on {} {travel:.1} mm to one side, then slide it toward ",
+            names[first], names[second]
+        );
+        let way = message
+            .strip_prefix(&told)
+            .unwrap_or_else(|| panic!("{size}: {message}"))
+            .trim_end_matches('.');
+        let mut slide = [0.0; 3];
+        let axis = ["X", "Y", "Z"]
+            .iter()
+            .position(|axis| way.ends_with(axis))
+            .unwrap();
+        slide[axis] = if way.starts_with('+') { 1.0 } else { -1.0 };
+        // How much the two share with the hooked part moved `along` the slide and `off` the face (+X here).
+        let overlap = |along: f64, off: f64| {
+            let by = [
+                slide[0] * along + away * off,
+                slide[1] * along,
+                slide[2] * along,
+            ];
+            let moved = occt::transform_shape(&hooked, &occt::trsf_translation(&by), true).unwrap();
+            let mut other = occt::shapes_new();
+            occt::shapes_push(other.pin_mut(), &slotted);
+            occt::combine(2, &moved, &other, 0.0)
+                .map(|shape| occt::volume(&shape))
+                .unwrap_or(0.0)
+        };
+        // Dropping on, a slide's length to one side.
+        for step in 0..=8 {
+            let off = lift * f64::from(8 - step) / 8.0;
+            let shared = overlap(-travel, off);
+            assert!(
+                shared < 0.01,
+                "{size}: {shared} mm³ while dropping on, {off} mm out"
+            );
+        }
+        // Sliding home.
+        for step in 0..=8 {
+            let along = -travel * f64::from(8 - step) / 8.0;
+            let shared = overlap(along, 0.0);
+            assert!(
+                shared < 0.01,
+                "{size}: {shared} mm³ while sliding, {along} mm short"
+            );
+        }
+        // Home, a straight pull catches the hooks under their lips.
+        let caught = overlap(0.0, 1.0);
+        assert!(caught > 1.0, "{size}: only {caught} mm³ holds it");
+    }
+}

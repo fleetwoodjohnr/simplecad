@@ -80,7 +80,7 @@ const Row = memo(function Row({ step, editing, repairing, onEdit, onRepair, onKe
             </IconBtn>}
         </span>
       </div>
-      {!step.undone && (step.state === 'failed' || step.state === 'needs_attention' || step.kind === 'embedded_import' || step.kind === 'thread' || step.faceSettings?.screw || step.constructionPlane) && step.message &&
+      {!step.undone && (step.state === 'failed' || step.state === 'needs_attention' || step.kind === 'embedded_import' || step.kind === 'thread' || step.faceSettings?.screw || step.faceSettings?.turn !== undefined || step.constructionPlane) && step.message &&
         <p className="mt-1 break-words text-text-2">{step.message}</p>}
       {!step.undone && (step.missingInput || step.state === 'failed') && <div className="mt-1 flex flex-wrap gap-1.5">
         <Btn size="sm" disabled={repairing} aria-label={`${keepLabel(step)}: ${step.name}`} onClick={() => onKeep(step)}>{keepLabel(step)}</Btn>

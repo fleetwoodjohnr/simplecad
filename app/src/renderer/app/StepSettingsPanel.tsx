@@ -9,7 +9,7 @@ const labels: Record<string, string> = {
   axial_clearance: 'Gap between knuckles', open_max: 'Opens to (°)', stop: 'Stop at the limit', flex: 'Strip thickness',
   flex_length: 'Bending length', size: 'Size', retention: 'Retention', material: 'Material', depth_clearance: 'Depth clearance',
   min_wall: 'Minimum wall', lead_in: 'Lead-in', spacing: 'Spacing', edge_offset: 'Edge offset', designation: 'Thread size', form: 'Profile',
-  tooth_depth: 'Thread depth', screw: 'Screw', screw_length: 'Screw length (mm, 0 = shortest that holds)', counterbore: 'Recess the heads', rails: 'Rails', rail_width: 'Rail width', rail_height: 'Rail height', rail_angle: 'Dovetail angle (°)', rail_length: 'Rail length (0 = full)'
+  tooth_depth: 'Thread depth', turn: 'Slide direction (turned, °)', screw: 'Screw', screw_length: 'Screw length (mm, 0 = shortest that holds)', counterbore: 'Recess the heads', rails: 'Rails', rail_width: 'Rail width', rail_height: 'Rail height', rail_angle: 'Dovetail angle (°)', rail_length: 'Rail length (0 = full)'
 }
 /** Names that differ by step: a draft's angle is its taper, not a turn. */
 const labelsFor: Record<string, Record<string, string>> = {
@@ -24,7 +24,7 @@ const toggles = ['flip', 'stop', 'left_hand', 'resize', 'counterbore']
 /** Settings that are a choice rather than an expression. */
 const choices: Record<string, string[]> = { horizontal: ['left', 'center', 'right'], vertical: ['bottom', 'center', 'top'],
   clearance: ['snug', 'sliding', 'loose', 'press'], size: ['small', 'medium', 'large'], retention: ['easy', 'standard', 'firm'],
-  screw: ['M2', 'M2.5', 'M3', 'M4'],
+  screw: ['M2', 'M2.5', 'M3', 'M4'], turn: ['0', '90', '180', '270'],
   material: ['pla', 'petg'] }
 
 interface Props {

@@ -10,7 +10,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 3 | One codebase, clean structure, one version source | a Python app beside the Electron app; a second version number at 0.4.4 | partial: `App.tsx` still holds several tool panels, and the final audit remains |
 | 4 | Copy, cut, paste, duplicate | missing | open |
 | 5 | Stack and Align as 0.2.0 | target-face dropdown; no line-up Align | done (`stack.rs`, `stack.spec.ts`, `align.spec.ts`, `lineUp.test.ts`); picking two particular edges to join isn't offered |
-| 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | partial: one Connect tool over the existing joints, faces found, two-colour X-ray (`connect.rs`, `connect.spec.ts`). Peg & hole, press fit and screws added. Open: hook & slot, placing and editing each connector, per-connector checks |
+| 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | partial: one Connect tool over the existing joints, faces found, two-colour X-ray (`connect.rs`, `connect.spec.ts`). Peg & hole, press fit, screws and hook & slot added. Open: placing and editing each connector, per-connector checks |
 | 7 | Contextual panels sized to content | fixed width, leftover height caps | done: `panels.spec.ts`. The remaining tool panels still live in `App.tsx` until Stack, Align and Connect are rebuilt |
 | 8 | Edit, replace and remove face textures | parameters editable only | open |
 | 9 | No history limit | 100 edits per session | partial: limit removed and growth cut; crash recovery still replays every edit; the 3,000-operation run and the window Undo timing are still to do |
@@ -866,5 +866,22 @@ only the longest, so a pilot was too shallow for the screw to buy). `protocol.te
 `connect.spec.ts`: apply, the History note, editing, with screenshots in both themes.
 
 Local gate: 176 engine tests, typecheck, 87 unit tests, 181/181 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` 15/15 PASS, originals unchanged.
+
+### Phase 4, Connect: Hook & slot, 2026-12-01
+
+A new clip style, `hook`: an L-shaped hook on one part, a slot with a ledge in the other. All hooks face the same
+way, so they slide home together. The way is turned in quarter turns on the joined face (`turn`, saved only on hook
+steps and editable from History); History says which way that is in the model and how far: "To fit them, set Box2 on
+Box 1.6 mm to one side, then slide it toward +Z." Sizes are estimates for a 0.4 mm nozzle. Limits: only friction
+stops the hooks sliding back (no catch), and a fit under 0.05 mm is refused, since hooks must slide.
+
+Tests (`connect.rs`): for every size, with the hooks on either part, the assembly path History describes is checked
+at 9 points dropping on and 9 sliding home, with no overlap anywhere; once home, a 1 mm straight pull overlaps the
+ledges (it holds). `protocol.test.ts`: only a hook joint takes a slide direction. `connect.spec.ts`: a face too
+small for the size is refused with what to change; apply, the fitting instructions, turning them from History.
+Screenshots in both themes.
+
+Local gate: 177 engine tests, typecheck, 88 unit tests, 182/182 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged.
 

@@ -19,6 +19,8 @@ export const JOINTS: { group: string; joints: Joint[] }[] = [
       inputs: { style: 'snap_tab', retention: 'firm', removal_angle: '60' }, draw: ['M2 2h36v10H23v7h4v5h-10v-5h0v-7H2z', 'M2 13h14v6h-4v8H2zM24 13h14v14H28v-8h-4z'] },
     { id: 'tab_slot', name: 'Tab & slot', about: 'A key in a slot, held by a small bump; it also interlocks them', tool: 'clip',
       inputs: { style: 'tab_slot' }, draw: ['M2 2h36v10H24v12h-8V12H2z', 'M2 13h13v12h10V13h13v14H2z'] },
+    { id: 'hook', name: 'Hook & slot', about: 'Hooks drop into slots, then slide to lock under a ledge', tool: 'clip',
+      inputs: { style: 'hook', turn: '0' }, draw: ['M2 2h36v10H24v7h5v5H18V12H2z', 'M2 13h15v12h13v-7h-5v-5h13v14H2z'] },
     { id: 'connector', name: 'Printed connector', about: 'Separate printed clips in a pocket in each part', tool: 'clip',
       inputs: { style: 'connector' }, draw: ['M17 6h6v16h-6zM14 8h12v3H14zM14 17h12v3H14z', 'M2 2h36v11H27v-7H13v7H2zM2 15h11v7h14v-7h11v11H2z'] }
   ] },

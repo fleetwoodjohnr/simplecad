@@ -306,6 +306,11 @@ pub mod ffi {
         pub placed: u32,
         /// The one screw length a screw joint was drilled for, mm; 0 for other joints.
         pub screw_length: f64,
+        /// A hook joint's: the way the hooked part slides home against the other, and how far, mm.
+        pub slide_x: f64,
+        pub slide_y: f64,
+        pub slide_z: f64,
+        pub travel: f64,
     }
 
     pub struct TextResult {

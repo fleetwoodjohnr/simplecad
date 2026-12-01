@@ -41,7 +41,7 @@ constexpr double facing = -0.9994;
 constexpr double touching = 0.05;
 // The least shared area worth suggesting, about the smallest snap tab's footprint, mm².
 constexpr double smallest_seam = 10.0;
-enum Style : std::uint8_t { printed_connector = 0, snap_tab = 1, tab_slot = 2, round_peg = 3, screwed = 4 };
+enum Style : std::uint8_t { printed_connector = 0, snap_tab = 1, tab_slot = 2, round_peg = 3, screwed = 4, hooked = 5 };
 // The lengths screws are commonly sold in, mm.
 constexpr std::array<double, 12> screw_lengths = {6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 50, 60};
 
@@ -54,7 +54,12 @@ struct Dimensions {
   double depth;
   double wall_width;
   double wall_thickness;
+  // Every joint faces the same way rather than following the seam: hooks all have to slide home together.
+  bool one_way = false;
 };
+
+/** How far a hooked part slides home: far enough for the lip to clear the ledge it goes under. */
+double hook_travel(const ClipSpec &s) { return s.engagement + s.clearance; }
 
 Dimensions dimensions(const ClipSpec &s) {
   const double lead = 2 * s.lead_in + 0.8;
@@ -63,6 +68,15 @@ Dimensions dimensions(const ClipSpec &s) {
     const double widest = std::max({s.screw.bore, s.screw.recess > 0 ? s.screw.head : 0.0, s.screw.pilot});
     const double wall = widest + 2 * s.min_wall;
     return {0, s.screw.pilot, s.screw.pilot, widest, 0, 0, wall, wall};
+  }
+  if (s.style == hooked) {
+    // A hook's stem is `key_thickness` along the slide and `key_width` across it, standing `key_length` high; its lip
+    // reaches `engagement` along the slide and is `thickness` thick. The slot's mouth is the longer side.
+    const double behind = s.key_thickness / 2 + hook_travel(s) + s.clearance / 2;
+    const double across = s.key_width + s.clearance;
+    const double wall = 2 * (behind + s.min_wall);
+    return {0, across, across, 2 * behind, s.key_length, s.key_length + s.depth_clearance, wall,
+            across + 2 * s.min_wall, true};
   }
   if (s.style == round_peg) {
     // `key_width` is the peg's diameter and `key_length` its length.
@@ -228,10 +242,29 @@ TopoDS_Shape peg_hole(const ClipSpec &s, const Dimensions &d) {
 }
 
 /** What stands proud of the male face (snap tab, tab & slot, peg), rooted 0.3 mm into it. */
+/** A box from corner to corner. */
+TopoDS_Shape block(double x0, double x1, double half_y, double z0, double z1) {
+  return BRepPrimAPI_MakeBox(gp_Pnt(x0, -half_y, z0), gp_Pnt(x1, half_y, z1)).Shape();
+}
+
+/** The hook's slot in the final, slid-home position: a mouth deep enough to take the whole hook a slide's length
+ * back, and beyond it a tunnel under a ledge where the lip ends up. */
+TopoDS_Shape hook_slot(const ClipSpec &s, const Dimensions &d) {
+  const double side = s.clearance / 2, half = s.key_width / 2 + side, stem = s.key_thickness / 2;
+  const double edge = stem + side;
+  const auto mouth = block(-stem - hook_travel(s) - side, edge, half, -0.02, d.depth);
+  const auto under = block(edge - 0.01, stem + s.engagement + side, half, s.key_length - s.thickness - side, d.depth);
+  return boolean<BRepAlgoAPI_Fuse>(mouth, under);
+}
+
 TopoDS_Shape male_half(const ClipSpec &s, const Dimensions &d) {
   constexpr double root = 0.3;
   TopoDS_Shape part;
-  if (s.style == round_peg) {
+  if (s.style == hooked) {
+    const double stem = s.key_thickness / 2, half = s.key_width / 2;
+    part = boolean<BRepAlgoAPI_Fuse>(block(-stem, stem, half, -root, s.key_length),
+        block(stem - 0.01, stem + s.engagement, half, s.key_length - s.thickness, s.key_length));
+  } else if (s.style == round_peg) {
     // The tip is chamfered to start into the hole, but never to a point.
     const double radius = s.key_width / 2;
     const double chamfer = std::min({s.lead_in, radius / 2, s.key_length / 2});
@@ -340,7 +373,7 @@ std::vector<Pick> plan(const Layout &layout, const GEOSGeometry *region, const D
     for (std::size_t i = 0; i < anchors.size(); i += 3) {
       const auto position = local(frame, gp_Pnt(anchors[i], anchors[i + 1], anchors[i + 2]));
       double angle = rotation;
-      if (!tracks.empty()) {
+      if (!tracks.empty() && !d.one_way) {
         const auto point = layout.own(GEOSGeom_createPointFromXY_r(ctx, position[0], position[1]));
         const auto separation = [&](const Track &track) {
           double distance = 0;
@@ -392,7 +425,7 @@ std::vector<Pick> plan(const Layout &layout, const GEOSGeometry *region, const D
         for (int sign : {1, -1}) {
           if (k == 0 && sign == -1) break;
           const double position = target + sign * k * 0.5;
-          if (place(at(track, position), tangent(track, position) + rotation)) {
+          if (place(at(track, position), (d.one_way ? 0.0 : tangent(track, position)) + rotation)) {
             placed = true;
             break;
           }
@@ -400,7 +433,10 @@ std::vector<Pick> plan(const Layout &layout, const GEOSGeometry *region, const D
       }
     }
   }
-  if (result.empty()) throw std::runtime_error("No joint fits on this seam clear of edges, holes, and walls.");
+  if (result.empty()) {
+    throw std::runtime_error(d.one_way ? "No hook fits on this seam facing this way. Turn the slide direction, or use a smaller size."
+                                       : "No joint fits on this seam clear of edges, holes, and walls.");
+  }
   return result;
 }
 
@@ -779,14 +815,15 @@ ClipOutput clip_connectors(const Shape &body_a, const Shape &body_b,
   if (layout.empty(seam.get()) || layout.area(seam.get()) < 1e-6) {
     throw std::runtime_error("The two faces do not overlap.");
   }
-  if (clip.style > screwed) throw std::runtime_error("Unknown joint style.");
+  if (clip.style > hooked) throw std::runtime_error("Unknown joint style.");
   const bool screws = clip.style == screwed;
   const auto d = dimensions(clip);
   const auto picks = plan(layout, seam.get(), d, placement, frame_b, manual_points);
   const bool connectors = clip.style == printed_connector;
   const auto clip_shape = connectors ? connector(clip, d) : nullptr;
   const auto part = connectors || screws ? TopoDS_Shape() : male_half(clip, d);
-  const auto pocket = screws ? TopoDS_Shape() : clip.style == tab_slot ? key_pocket(clip, d)
+  const auto pocket = screws ? TopoDS_Shape() : clip.style == hooked ? hook_slot(clip, d)
+      : clip.style == tab_slot ? key_pocket(clip, d)
       : clip.style == round_peg ? peg_hole(clip, d) : socket(clip, d);
   const auto check = box(d.wall_width, d.wall_thickness, 0.05, d.depth + clip.min_wall - 0.05);
   gp_Trsf mirror;
@@ -810,6 +847,12 @@ ClipOutput clip_connectors(const Shape &body_a, const Shape &body_b,
                        gp_Vec(frame_b.YDirection()) * std::sin(pick.angle);
     const gp_Vec z(normal);
     const gp_Dir x(along - z * along.Dot(z));
+    if (clip.style == hooked) {
+      result.slide_x = x.X();
+      result.slide_y = x.Y();
+      result.slide_z = x.Z();
+      result.travel = hook_travel(clip);
+    }
     gp_Trsf where;
     where.SetDisplacement(gp_Ax3(gp::Origin(), gp::DZ(), gp::DX()), gp_Ax3(world(frame_b, pick.at), normal, x));
     if (screws) {

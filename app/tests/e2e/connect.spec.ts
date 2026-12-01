@@ -127,6 +127,31 @@ test('screws go through the first part, History names the screws to buy, and edi
   await expect(errors(page)).toHaveCount(0)
 })
 
+test('hooks say how to fit them, and History turns the way they slide', { tag: '@viewport' }, async () => {
+  const { page } = await twoParts()
+  await command(page, 'Connect')
+  await joint(page, 'Hook & slot').click()
+  const clip = page.getByRole('form', { name: 'Clip Joint' })
+  // These parts meet on a 20 × 10 mm face: too small for the medium hook, and it says what to change.
+  await expect(page.getByRole('alert').filter({ hasText: 'too narrow' })).toContainText('Use a smaller')
+  await clip.getByText('More…').click()
+  await clip.getByLabel('Size').selectOption('small')
+  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
+  await expect(clip.getByLabel('Retention')).toHaveCount(0)
+  await clip.getByRole('button', { name: 'Apply' }).click()
+  const told = /set \S+ on \S+ 1\.\d mm to one side, then slide it toward (about )?[+-][XYZ]\./
+  await expect(history(page).nth(3)).toContainText(told)
+  const first = await history(page).nth(3).textContent()
+  await page.getByRole('button', { name: 'Edit Clip Joint' }).click()
+  const edit = page.getByRole('form', { name: 'Clip Joint', exact: true })
+  await edit.getByLabel('Slide direction (turned, °)').selectOption('180')
+  await edit.getByRole('button', { name: 'Apply' }).click()
+  await expect(edit).toBeHidden()
+  await expect(history(page).nth(3)).toContainText(told)
+  await expect(history(page).nth(3)).not.toHaveText(first!)
+  await expect(errors(page)).toHaveCount(0)
+})
+
 test('parts apart: says so, and the faces are clicked; hinges open ready on the chosen type', { tag: '@viewport' }, async () => {
   const { page } = await twoParts('60')
   await command(page, 'Connect')

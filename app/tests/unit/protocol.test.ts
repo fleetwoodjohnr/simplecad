@@ -27,3 +27,15 @@ it('takes a screw joint with its screw settings, and only a screw joint with the
   const { screw: _, screw_length: __, counterbore: ___, ...peg } = inputs
   expect(() => checkRendererRequest(clip({ ...peg, style: 'peg' }))).not.toThrow()
 })
+
+it('takes a hook joint with its slide direction, and only a hook joint with one', () => {
+  const inputs = { style: 'hook', male: 'a', size: 'small', retention: 'standard', material: 'petg', clearance: '0.15',
+    clearance_preset: 'snug', depth_clearance: '0.3', min_wall: '0.8', lead_in: '0.4', count: 0, spacing: '80', edge_offset: '1',
+    seat: false, turn: '90' }
+  const clip = (inputs: object) => ({ id: 1, revision: 1, op: 'applyClipJoint', clipJoint: { faces: [0, 1], inputs } })
+  expect(() => checkRendererRequest(clip(inputs))).not.toThrow()
+  expect(() => checkRendererRequest(clip({ ...inputs, turn: '45' }))).toThrow()
+  expect(() => checkRendererRequest(clip({ ...inputs, style: 'peg' }))).toThrow()
+  const { turn: _, ...unturned } = inputs
+  expect(() => checkRendererRequest(clip(unturned))).toThrow()
+})
