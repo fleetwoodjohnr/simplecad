@@ -153,6 +153,8 @@ test('a group lines up as one, and replays after the engine restarts', { tag: '@
     (window as unknown as { simplecadDrill: { crashEngine(): Promise<unknown> } }).simplecadDrill.crashEngine().catch(() => {}))
   await expect(page.getByTestId('engine-connections')).toHaveText('2')
   await expect(history(page)).toHaveText(before)
+  // The connection is counted before the project is back, and History ignores a click until then.
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled({ timeout: 30_000 })
   expect(await movedX(page, names.at(-1)!.trim())).toBe('-60')
   await expect(errors(page)).toHaveCount(0)
 })

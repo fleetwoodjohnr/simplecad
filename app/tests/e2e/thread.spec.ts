@@ -52,7 +52,8 @@ test('a thread the shelled wall cannot take says what to change and leaves no st
   await thread.getByLabel('Thread size').selectOption('')
   await expect(errors(page)).toHaveCount(0)
   await thread.getByRole('button', { name: 'Apply' }).click()
-  await expect(history(page)).toHaveCount(3)
+  // Cutting this thread took 4.8 s on a CI Intel Mac.
+  await expect(history(page)).toHaveCount(3, { timeout: 30_000 })
   // History says which size was cut, and why it isn't the closest.
   await expect(history(page).last()).toContainText('M30x2 chosen: the closest size, P30, cannot be made on this face.')
   await expect(errors(page)).toHaveCount(0)
@@ -67,6 +68,7 @@ test('the inside of a shelled cylinder threads with the settings as they come', 
   const thread = page.getByRole('form', { name: 'Thread' })
   await expect(thread).toBeVisible()
   await thread.getByRole('button', { name: 'Apply' }).click()
-  await expect(history(page)).toHaveCount(3)
+  // Cutting this thread took 4.8 s on a CI Intel Mac.
+  await expect(history(page)).toHaveCount(3, { timeout: 30_000 })
   await expect(errors(page)).toHaveCount(0)
 })
