@@ -57,7 +57,7 @@ export function TransformPanel({ kind, bodies, body, busy, snap, preferredSnap, 
     </select>
   </label>
   return (
-    <form aria-label={name} className="grid max-h-[50%] shrink-0 gap-2 overflow-auto text-xs"
+    <form aria-label={name} className="grid shrink-0 gap-2 text-xs"
       onSubmit={(event) => { event.preventDefault(); submit(true) }}>
       {body === undefined && bodyField}
       <fieldset className="grid grid-cols-3 gap-2" disabled={busy}>
@@ -107,7 +107,7 @@ export function TransformPanel({ kind, bodies, body, busy, snap, preferredSnap, 
         </select>
       </label>
       </More>
-      <div className="flex gap-2">
+      <div className="panel-actions flex gap-2">
         <Btn size="sm" variant="primary" type="submit" disabled={busy || !valid}>Apply</Btn>
         <Btn size="sm" type="button" disabled={busy} onClick={onCancel}>Cancel</Btn>
       </div>

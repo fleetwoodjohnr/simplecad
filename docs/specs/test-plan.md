@@ -11,7 +11,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 4 | Copy, cut, paste, duplicate | missing | open |
 | 5 | Stack and Align as 0.2.0 | target-face dropdown; no line-up Align | open |
 | 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | open |
-| 7 | Contextual panels sized to content | fixed width, leftover height caps | open |
+| 7 | Contextual panels sized to content | fixed width, leftover height caps | done: `panels.spec.ts`. The remaining tool panels still live in `App.tsx` until Stack, Align and Connect are rebuilt |
 | 8 | Edit, replace and remove face textures | parameters editable only | open |
 | 9 | No history limit | 100 edits per session | partial: limit removed and growth cut; crash recovery still replays every edit; the 3,000-operation run and the window Undo timing are still to do |
 | 10 | Threads on shelled cylinders | reported broken | open |
@@ -49,7 +49,7 @@ ARM64 for Linux and Windows is **not supported**: it is neither built nor valida
 | Cancel a connector | geometry and view settings unchanged | | open |
 | Edit a connector | features regenerate | | open |
 | Several connectors | placement and spacing correct | | open |
-| Resize panels | nothing clipped or wasted | | open |
+| Resize panels | nothing clipped or wasted | `panels.spec.ts` (31 tools at 800×600, 1600×1000 and 200%; once at 3840×2160) | done |
 | Edit / remove a texture | updates / face restored | | open |
 | Thousands of operations | no history limit | `engine.test.ts` (250 edits, all undone and redone), `history.spec.ts` (real engine, released states). The 3,000-operation run is still to do | partial |
 | Thread a shelled cylinder | internal and external valid | | open |
@@ -642,4 +642,20 @@ needed, once per shape. The 2,944-face part's 21,900 points take about 1 s the f
 Local gate: 142 engine tests, typecheck, 76 unit tests, 160/160 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` on all 15 projects, originals unchanged. Screenshots at 800×600, dark; the Measure panel and Settings
 still scroll awkwardly there (item 4).
+
+### Phase 3, panels, 2026-11-30
+
+**Reproduced first** (`panels.spec.ts` failed): Measure and Stack & Place scrolled inside the scrolling panel — they are
+`section`s, and the panel's override removed height limits from `form`s only, so their 45% and 50% caps stayed (the
+reported Stack menu). Apply, Cancel or Close were out of reach without scrolling for Fit & Clearance, Hole, Shell,
+Text, Face Texture, Offset Plane, Vent and Stack & Place.
+
+**Now** the panel is the only scroll area, its inner forms size to what they hold, and each tool's button row stays at
+its bottom while it scrolls. A pinned row cannot leave a grid cell, so forms that hold one lay out as a column, which
+looks the same. The panel is 18 rem, narrower only when the view is. Settings keeps Apply and Cancel in the dialog's
+footer. The other dialogs already had pinned buttons (Delete) or are lists (command search). Screenshots at 800×600 and
+3840×2160.
+
+Local gate: 142 engine tests, typecheck, 76 unit tests, 165/165 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` on all 15 projects, originals unchanged.
 

@@ -72,7 +72,7 @@ function ExpressionField({ label, value, onChange, placeholder, first }: {
 /** Apply and Cancel; the result previews by itself whenever `live` (the settings and where) changes. */
 function FaceActions({ enabled, live, onPreview, onCancel }: { enabled: boolean; live: string; onPreview: () => void; onCancel: () => void }) {
   useLivePreview(live, enabled, onPreview)
-  return <div className="flex gap-2">
+  return <div className="panel-actions flex gap-2">
     <Btn type="submit" size="sm" variant="primary" disabled={!enabled}>Apply</Btn>
     <Btn type="button" size="sm" onClick={onCancel}>Cancel</Btn>
   </div>
@@ -104,7 +104,7 @@ export function HolePanel({ bodies, body, preset, initial, selected, at, busy, o
   const enabled = selected && !!settings.diameter.trim() &&
     (settings.depth_mode !== 'to_object' || !!preset || (until !== undefined && until !== body))
   const submit = (run: typeof onApply) => { if (enabled && !busy) run(settings, until) }
-  return <form aria-label="Hole" className="max-h-[50%] shrink-0 overflow-auto text-xs"
+  return <form aria-label="Hole" className="shrink-0 text-xs"
     onSubmit={(event) => { event.preventDefault(); submit(onApply) }}>
     <fieldset disabled={busy} className="grid gap-2">
       {!selected && <p>Select a flat face.</p>}
@@ -156,7 +156,7 @@ export function ThreadPanel({ preset, selected, at, busy, onChange, onCancel, on
 }) {
   const [settings, setSettings] = useState<ThreadSettings>(() => ({ ...defaultThreadSettings, ...preset }))
   const values = (patch: Partial<ThreadSettings>) => { setSettings((current) => ({ ...current, ...patch })); onChange() }
-  return <form aria-label="Thread" className="max-h-[50%] shrink-0 overflow-auto text-xs"
+  return <form aria-label="Thread" className="shrink-0 text-xs"
     onSubmit={(event) => { event.preventDefault(); if (selected && !busy) onApply(settings) }}>
     <fieldset disabled={busy} className="grid gap-2">
       {!selected && <p>Select a cylindrical face.</p>}

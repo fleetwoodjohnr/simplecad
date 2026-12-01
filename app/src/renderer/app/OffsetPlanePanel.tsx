@@ -45,7 +45,7 @@ function FaceValuePanel({ busy, planar, preset, onApply, onChange, onCancel, nam
       <input className={inputCls} value={distance} maxLength={256} disabled={busy}
         onChange={(event) => { setDistance(event.target.value); onChange() }} />
     </label>
-    <div className="flex gap-1">
+    <div className="panel-actions flex gap-1">
       <Btn type="submit" size="sm" variant="primary" disabled={!enabled}>Apply</Btn>
       <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
     </div>
@@ -70,7 +70,7 @@ export function VentPanel({ busy, planar, preset, onApply, onChange, onCancel }:
       <input className={inputCls} value={values[key]} maxLength={256} disabled={busy}
         onChange={(event) => { setValues((current) => ({ ...current, [key]: event.target.value })); onChange() }} />
     </label>)}
-    <div className="flex gap-1">
+    <div className="panel-actions flex gap-1">
       <Btn type="submit" size="sm" variant="primary" disabled={!enabled}>Apply</Btn>
       <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
     </div>

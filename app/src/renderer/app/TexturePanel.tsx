@@ -42,7 +42,7 @@ export function TexturePanel({ busy, selected, preset, at, onChange, onPreview, 
     setSettings((previous) => ({ ...previous, pattern, mode }))
     onChange()
   }
-  return <form aria-label="Face Texture settings" className="grid max-h-[50%] shrink-0 gap-2 overflow-auto text-xs"
+  return <form aria-label="Face Texture settings" className="grid shrink-0 gap-2 text-xs"
     onSubmit={(event) => { event.preventDefault(); if (enabled) onApply(settings) }}>
     <label className="grid gap-1">Pattern
       <select className={inputCls} value={settings.pattern} disabled={busy}
@@ -75,7 +75,7 @@ export function TexturePanel({ busy, selected, preset, at, onChange, onPreview, 
       </label>)}
     </div>
     </More>
-    <div className="flex gap-1">
+    <div className="panel-actions flex gap-1">
       <Btn type="submit" size="sm" variant="primary" disabled={!enabled}>Apply</Btn>
       <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
     </div>

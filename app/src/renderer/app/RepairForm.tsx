@@ -48,7 +48,7 @@ export function RepairForm({ bodies, faces, step, missing, more, busy, selected,
             </select>
           </label>
         })}
-      <div className="flex gap-2">
+      <div className="panel-actions flex gap-2">
         <Btn size="sm" variant="primary" type="submit" disabled={busy || (missing.face ? selected === undefined
           : replacement === undefined || more.some(({ objectId }) => moreBodies[objectId] === undefined))}>Apply repair</Btn>
         <Btn size="sm" type="button" disabled={busy} onClick={onCancel}>Cancel</Btn>

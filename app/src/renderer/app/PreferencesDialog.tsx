@@ -16,8 +16,12 @@ export function PreferencesDialog({ current, onApply, onClose }: {
 }) {
   const [next, setNext] = useState(current)
   const set = (patch: Partial<Preferences>) => setNext((previous) => ({ ...previous, ...patch }))
-  return <Modal title="Settings" open onOpenChange={(open) => { if (!open) onClose() }}>
-    <form className="grid gap-3 text-sm" onSubmit={(event) => { event.preventDefault(); onApply(next) }}>
+  // Apply and Cancel sit in the dialog's own footer, which stays while the settings scroll.
+  return <Modal title="Settings" open onOpenChange={(open) => { if (!open) onClose() }} footer={<>
+    <Btn type="button" onClick={onClose}>Cancel</Btn>
+    <Btn type="submit" form="settings" variant="primary">Apply</Btn>
+  </>}>
+    <form id="settings" className="grid gap-3 text-sm" onSubmit={(event) => { event.preventDefault(); onApply(next) }}>
       <label className="grid gap-1">Theme
         <select aria-label="Theme" className={inputCls} value={next.theme}
           onChange={(event) => set({ theme: event.target.value as Preferences['theme'] })}>
@@ -69,10 +73,6 @@ export function PreferencesDialog({ current, onApply, onClose }: {
           <Btn type="button" size="sm" onClick={() => void window.simplecad.checkForUpdates()}>Check now</Btn>
         </div>
       </fieldset>
-      <div className="flex justify-end gap-2">
-        <Btn type="button" onClick={onClose}>Cancel</Btn>
-        <Btn type="submit" variant="primary">Apply</Btn>
-      </div>
     </form>
   </Modal>
 }

@@ -73,7 +73,7 @@ export function HingePanel({ busy, edge, parts, swinging, onSwinging, onChange, 
       </div>}
       </More>
       {inputs.type === 'living' && <p className="text-text-2">Living hinges suit PP, PETG or TPU. In PLA they crack after a few bends.</p>}
-      <div className="flex gap-1">
+      <div className="panel-actions flex gap-1">
         <Btn type="submit" size="sm" variant="primary" disabled={!ready || busy}>Apply</Btn>
         <Btn type="button" size="sm" disabled={busy} onClick={onClose}>Cancel</Btn>
       </div>

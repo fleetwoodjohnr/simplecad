@@ -27,7 +27,7 @@ export function TextPanel({ busy, planar, preset, at, onChange, onPreview, onApp
     onChange()
   }
   useLivePreview(JSON.stringify([settings, at]), enabled, () => onPreview(settings))
-  return <form aria-label="Text settings" className="grid max-h-[50%] shrink-0 gap-2 overflow-auto text-xs"
+  return <form aria-label="Text settings" className="grid shrink-0 gap-2 text-xs"
     onSubmit={(event) => { event.preventDefault(); if (enabled) onApply(settings) }}>
     <label className="grid gap-1">Text to place
       <input className={inputCls} maxLength={256} value={settings.text} disabled={busy} {...firstField}
@@ -62,7 +62,7 @@ export function TextPanel({ busy, planar, preset, at, onChange, onPreview, onApp
       </label>)}
     </div>
     </More>
-    <div className="flex gap-1">
+    <div className="panel-actions flex gap-1">
       <Btn type="submit" size="sm" variant="primary" disabled={!enabled}>Apply</Btn>
       <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
     </div>

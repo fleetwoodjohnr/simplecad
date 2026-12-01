@@ -65,7 +65,7 @@ export function ThreadedConnectionPanel({ busy, picked, onClear, onChange, onPre
         Set the shaft into the hole first
       </label>
       </More>
-      <div className="flex gap-1">
+      <div className="panel-actions flex gap-1">
         <Btn type="submit" size="sm" variant="primary" disabled={!ready || busy}>Apply</Btn>
         <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
       </div>

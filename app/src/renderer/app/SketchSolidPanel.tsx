@@ -46,7 +46,7 @@ export function SketchSolidPanel({ kind, sketches, bodies, busy, onChange, onPre
     return { sketchSolid: { kind, profiles, inputs: JSON.stringify(inputs) } }
   }
 
-  return <form aria-label={profileOperations[kind]} className="grid max-h-[50%] shrink-0 gap-2 overflow-auto text-xs"
+  return <form aria-label={profileOperations[kind]} className="grid shrink-0 gap-2 text-xs"
     onSubmit={(event) => { event.preventDefault(); if (valid) onApply(edit()) }}>
     <strong>{profileOperations[kind]}</strong>
     {profiles.map((id, index) => {
@@ -108,7 +108,7 @@ export function SketchSolidPanel({ kind, sketches, bodies, busy, onChange, onPre
       </label>
     </>}
     </More>}
-    <div className="flex flex-wrap gap-1.5">
+    <div className="panel-actions flex flex-wrap gap-1.5">
       <Btn type="submit" size="sm" variant="primary" disabled={busy || !valid}>Apply</Btn>
       <Btn type="button" size="sm" disabled={busy} onClick={onClose}>Cancel</Btn>
     </div>

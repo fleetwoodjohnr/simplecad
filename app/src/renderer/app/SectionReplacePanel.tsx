@@ -66,7 +66,7 @@ export function SectionReplacePanel({ busy, picked, preset, onClear, onChange, o
         <div className="grid grid-cols-2 gap-2">{anchor('moving_anchor', 'Replacement anchor')}{anchor('target_anchor', 'Target anchor')}</div>
         {numbers}
       </More>}
-      <div className="flex gap-1">
+      <div className="panel-actions flex gap-1">
         <Btn type="submit" size="sm" variant="primary" disabled={!valid || busy}>Apply</Btn>
         <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
       </div>

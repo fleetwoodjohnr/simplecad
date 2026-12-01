@@ -53,7 +53,7 @@ export function FitPanel({ busy, onSave, onTestPrint, onThreadGauges, onClose }:
         <Btn type="button" size="sm" disabled={busy} onClick={onTestPrint}>Add calibration model</Btn>
         <Btn type="button" size="sm" disabled={busy} title="A P30 plug and gauges at 0.40, 0.60, 0.80 and 1.00 mm" onClick={onThreadGauges}>Add P30 thread gauges</Btn>
       </div>
-      <div className="flex gap-1">
+      <div className="panel-actions flex gap-1">
         <Btn type="submit" size="sm" variant="primary" disabled={!valid || busy}>Save measurements</Btn>
         <Btn type="button" size="sm" onClick={onClose}>Close</Btn>
       </div>

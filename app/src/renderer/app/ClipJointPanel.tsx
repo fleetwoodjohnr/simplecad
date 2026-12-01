@@ -148,7 +148,7 @@ export function ClipJointPanel({ busy, picked, fits, onClear, onChange, onPrevie
         Preview the first part slid out
       </label>}
       </More>
-      <div className="flex gap-1">
+      <div className="panel-actions flex gap-1">
         <Btn type="submit" size="sm" variant="primary" disabled={!ready || busy}>Apply</Btn>
         <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
       </div>

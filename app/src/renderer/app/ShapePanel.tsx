@@ -63,7 +63,7 @@ export function ShapePanel({ busy, saved, onApply, onPreview, onChange, onCancel
 
   // An edit previews as it is typed; a new shape shows once created.
   useLivePreview(JSON.stringify([kind, edits]), !!saved && !busy && hasChanges, () => submit(false))
-  return <form aria-label={saved ? `Edit ${saved.name}` : 'Create shape'} className="grid max-h-[50%] shrink-0 gap-2 overflow-auto text-xs"
+  return <form aria-label={saved ? `Edit ${saved.name}` : 'Create shape'} className="grid shrink-0 gap-2 text-xs"
     onSubmit={(event) => { event.preventDefault(); submit(true) }}>
     {!saved && <label className="grid gap-1">Shape type
       <select className={inputCls} value={kind} disabled={busy} onChange={(event) => { setKind(event.target.value); setEdits({}) }}>
@@ -75,7 +75,7 @@ export function ShapePanel({ busy, saved, onApply, onPreview, onChange, onCancel
         {...(index === 0 && saved ? firstField : {})}
         onChange={(event) => { setEdits({ ...edits, [key]: event.target.value }); onChange() }} />
     </label>)}
-    <div className="flex gap-2">
+    <div className="panel-actions flex gap-2">
       <Btn type="submit" size="sm" variant="primary" disabled={busy || !hasChanges}>{saved ? 'Apply' : 'Create'}</Btn>
       <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
     </div>

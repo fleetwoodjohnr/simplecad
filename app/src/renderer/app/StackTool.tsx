@@ -61,7 +61,7 @@ export function StackPanel({ faces, movingBody, label, target, onTarget, setting
   onCancel: () => void
 }) {
   return (
-    <section aria-label="Stack & Place" className="grid max-h-[50%] shrink-0 gap-2 overflow-auto text-xs">
+    <section aria-label="Stack & Place" className="grid shrink-0 gap-2 text-xs">
       <label className="grid gap-1">Target face
         <select value={target ?? ''} className={inputCls} disabled={busy}
           onChange={(e) => onTarget(e.target.value === '' ? undefined : Number(e.target.value))}>
@@ -70,7 +70,7 @@ export function StackPanel({ faces, movingBody, label, target, onTarget, setting
         </select>
       </label>
       <StackOptions settings={settings} onChange={onSettings} />
-      <div className="flex gap-2">
+      <div className="panel-actions flex gap-2">
         <Btn size="sm" variant="primary" disabled={!canPlace} onClick={onPlace}>Place</Btn>
         <Btn size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
       </div>
