@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react'
-import { HOOK_TURNS, SCREW_SIZES, SLIDE_STYLES, type ClipJointEdit, type SlideSettings } from '@/shared/engine-protocol'
+import { useEffect, useRef, useState } from 'react'
+import { HOOK_TURNS, SCREW_SIZES, SLIDE_STYLES, type ClipJointEdit, type JointNote, type SlideSettings } from '@/shared/engine-protocol'
+import { anyUnfit, JointPositions } from './JointPositions'
+import type { Spots } from './jointSpots'
 import { Btn, inputCls, useLivePreview, More } from '../ui'
 
 type Inputs = ClipJointEdit['clipJoint']['inputs']
@@ -40,6 +42,13 @@ interface Props {
   picked: string[]
   /** The printer's clearance for each fit, as calibrated. */
   fits?: Record<string, number>
+  /** Whether those were measured on this printer, or are the shipped estimates. */
+  measured?: boolean
+  /** The joints placed by hand; undefined while the automatic layout places them. */
+  spots?: Spots
+  /** The preview's rating of the joints. */
+  note?: JointNote
+  onSpots: (spots: Spots | undefined) => void
   onClear: () => void
   onChange: () => void
   onPreview: (inputs: Inputs) => void
@@ -49,7 +58,7 @@ interface Props {
 
 /** Two parts held together where they meet: printed connectors in paired sockets, snap tabs or keys on one part in
  * pockets cut into the other, or rails on one part sliding in channels on the other. */
-export function ClipJointPanel({ preset, busy, picked, fits, onClear, onChange, onPreview, onApply, onCancel }: Props) {
+export function ClipJointPanel({ preset, busy, picked, fits, measured, spots, note, onSpots, onClear, onChange, onPreview, onApply, onCancel }: Props) {
   const [inputs, setInputs] = useState<Inputs>(() => ({ ...defaultClipJoint, ...preset }))
   const [slide, setSlide] = useState(defaultSlide)
   const [apart, setApart] = useState(false)
@@ -57,7 +66,9 @@ export function ClipJointPanel({ preset, busy, picked, fits, onClear, onChange, 
   const set = (change: Partial<Inputs>) => {
     setInputs((current) => {
       const next = { ...current, ...change }
-      for (const key of ['removal_angle', 'screw', 'screw_length', 'counterbore', 'turn'] as const) if (next[key] === undefined) delete next[key]
+      if (next.style !== 'peg') { delete next.peg_diameter; delete next.peg_length }
+      if (!['snap_tab', 'connector', 'tab_slot'].includes(next.style)) delete next.rotation
+      for (const key of ['removal_angle', 'screw', 'screw_length', 'counterbore', 'turn', 'rotation', 'peg_diameter', 'peg_length'] as const) if (next[key] === undefined) delete next[key]
       return next
     })
     onChange()
@@ -73,17 +84,25 @@ export function ClipJointPanel({ preset, busy, picked, fits, onClear, onChange, 
   const hidden = (key: string) => (sliding && pushOnly.has(key)) || (screws && screwUnused.has(key)) ||
     (inputs.style === 'peg' && (key === 'retention' || key === 'material')) ||
     (inputs.style === 'hook' && (key === 'retention' || key === 'material' || key === 'lead_in'))
-  const shownLengths = lengths.filter(([key]) => !hidden(key))
+  // Spacing is the automatic layout's.
+  const shownLengths = lengths.filter(([key]) => !hidden(key) && !(spots && !sliding && key === 'spacing'))
   const shownRails = railLengths.filter(([key]) => key !== 'rail_angle' || inputs.style === 'dovetail')
   const ready = picked.length === 2 && shownLengths.every(([key]) => String(inputs[key]).trim()) &&
     (!sliding || shownRails.every(([key]) => String(slide[key]).trim()))
-  const request = (preview: boolean): Inputs => !sliding ? inputs
+  // A joint the preview says won't fit would only be refused: Apply waits until every one does.
+  const unfit = !sliding && !!note && anyUnfit(note, spots)
+  const request = (preview: boolean): Inputs => !sliding
+    ? { ...inputs, ...(spots ? { anchors: spots } : {}), ...(preview && apart ? { apart: true } : {}) }
     : { ...inputs, slide, ...(preview && apart ? { slid_apart: true } : {}) }
   useLivePreview(JSON.stringify([request(true), picked]), ready && !busy, () => onPreview(request(true)))
+  // A dragged joint is rated as it moves, not only once it rests: previews run one at a time, the newest next.
+  const latest = useRef(() => {})
+  latest.current = () => { if (spots && ready && !busy) onPreview(request(true)) }
+  useEffect(() => latest.current(), [JSON.stringify(spots)])
   return (
     <form aria-label="Clip Joint" className="grid shrink-0 gap-2 text-xs" onSubmit={(event) => {
       event.preventDefault()
-      if (ready && !busy) onApply(request(false))
+      if (ready && !busy && !unfit) onApply(request(false))
     }}>
       <div className="font-semibold">Clip Joint</div>
       <div role="status" aria-label="Joined faces" className="text-text-2">
@@ -91,6 +110,14 @@ export function ClipJointPanel({ preset, busy, picked, fits, onClear, onChange, 
           : picked.length === 1 ? `${picked[0]}, then click the face it meets on the other part.` : picked.join(' meets ')}
       </div>
       {picked.length > 0 && <Btn type="button" size="sm" className="justify-self-start" disabled={busy} onClick={onClear}>Pick again</Btn>}
+      {!sliding && note && picked.length === 2 && <>
+        <JointPositions note={note} spots={spots ?? note.spots.map((spot) => spot.uv)} byHand={!!spots} busy={busy}
+          onChange={(next) => { onSpots(next); onChange() }} />
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" checked={apart} disabled={busy} onChange={(event) => { setApart(event.target.checked); onChange() }} />
+          Show the parts apart
+        </label>
+      </>}
       {(['style'] as const).map((key) => <label key={key} className="grid gap-1">
         Style
         <select className={inputCls} value={inputs[key]} disabled={busy} onChange={(event) => {
@@ -110,6 +137,15 @@ export function ClipJointPanel({ preset, busy, picked, fits, onClear, onChange, 
       {inputs.removal_angle !== undefined && <label className="grid gap-1">Removal ramp angle (°, 10 to 70)
         <input className={inputCls} value={inputs.removal_angle} disabled={busy} onChange={(event) => set({ removal_angle: event.target.value })} />
       </label>}
+      {['snap_tab', 'connector', 'tab_slot'].includes(inputs.style) && <label className="grid gap-1">Turn each joint (°, blank = along the edge)
+        <input className={inputCls} value={inputs.rotation ?? ''} maxLength={255} disabled={busy}
+          onChange={(event) => set({ rotation: event.target.value.trim() ? event.target.value : undefined })} />
+      </label>}
+      {inputs.style === 'peg' && ([['peg_diameter', 'Peg diameter (mm, blank = standard)'], ['peg_length', 'Peg length (mm, blank = standard)']] as const)
+        .map(([key, label]) => <label key={key} className="grid gap-1">{label}
+          <input className={inputCls} value={inputs[key] ?? ''} maxLength={255} disabled={busy}
+            onChange={(event) => set({ [key]: event.target.value.trim() ? event.target.value : undefined })} />
+        </label>)}
       {screws && <>
         <label className="grid gap-1">Screw
           <select aria-label="Screw" className={inputCls} value={inputs.screw} disabled={busy} onChange={(event) => set({ screw: event.target.value as Inputs['screw'] })}>
@@ -129,6 +165,9 @@ export function ClipJointPanel({ preset, busy, picked, fits, onClear, onChange, 
           {options[key].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </label>)}
+      {!screws && measured !== undefined && <p className="text-text-2">{measured
+        ? 'Fit clearances are the ones measured on your printer.'
+        : 'Fit clearances are shipped estimates; Fit & Clearance measures them for your printer.'}</p>}
       {inputs.style === 'hook' && <label className="grid gap-1">Slide direction (turned, °)
         <select aria-label="Slide direction" className={inputCls} value={inputs.turn} disabled={busy}
           onChange={(event) => set({ turn: event.target.value as Inputs['turn'] })}>
@@ -173,7 +212,7 @@ export function ClipJointPanel({ preset, busy, picked, fits, onClear, onChange, 
           <input type="checkbox" checked={slide.detent} disabled={busy} onChange={(event) => setRails({ detent: event.target.checked })} />
           Detent: clicks home at the stop
         </label>
-      </> : <label className="grid gap-1">Number of joints (0 = as many as the spacing gives)
+      </> : !spots && <label className="grid gap-1">Number of joints (0 = as many as the spacing gives)
         <input className={inputCls} type="number" min={0} max={64} value={inputs.count} disabled={busy}
           onChange={(event) => set({ count: Math.max(0, Math.min(64, Math.round(Number(event.target.value) || 0))) })} />
       </label>}
@@ -190,7 +229,7 @@ export function ClipJointPanel({ preset, busy, picked, fits, onClear, onChange, 
       </label>}
       </More>
       <div className="panel-actions flex gap-1">
-        <Btn type="submit" size="sm" variant="primary" disabled={!ready || busy}>Apply</Btn>
+        <Btn type="submit" size="sm" variant="primary" disabled={!ready || busy || unfit}>Apply</Btn>
         <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
       </div>
     </form>

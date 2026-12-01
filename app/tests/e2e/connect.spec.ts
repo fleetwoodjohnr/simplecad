@@ -170,6 +170,140 @@ test('one Undo takes a joint off both parts', { tag: '@viewport' }, async () => 
   await expect(errors(page)).toHaveCount(0)
 })
 
+test('joints can be placed by hand: dragged, put back when they won’t fit, added and removed, then moved from History', { tag: '@viewport' }, async () => {
+  const { page } = await twoParts()
+  await command(page, 'Connect')
+  await joint(page, 'Peg & hole').click()
+  const clip = page.getByRole('form', { name: 'Clip Joint' })
+  await clip.getByText('More…').click()
+  await clip.getByLabel('Size').selectOption('small')
+  await clip.getByLabel('Number of joints (0 = as many as the spacing gives)').fill('2')
+  const ratings = page.getByRole('status', { name: 'Joint ratings' })
+  await expect(ratings).toContainText('2 joints, placed automatically.')
+  const dot = (i: number) => page.locator(`[data-model-handle="joint-${i}"]`)
+  const centre = async (i: number) => {
+    const box = (await dot(i).boundingBox())!
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  }
+  const drag = async (i: number, to: { x: number; y: number }) => {
+    const from = await centre(i)
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(to.x, to.y, { steps: 8 })
+    await page.mouse.up()
+  }
+  await expect(dot(1)).toBeVisible()
+  await expect(dot(0)).toHaveAttribute('data-tone', /ok|thin/)
+  // A quarter of the way toward the other joint stays on the face and clear of it; the other doesn't move.
+  const [first, second] = [await centre(0), await centre(1)]
+  const quarter = { x: first.x + (second.x - first.x) / 4, y: first.y + (second.y - first.y) / 4 }
+  // Held with Shift, so it goes just where it is dropped.
+  await page.keyboard.down('Shift')
+  await drag(0, quarter)
+  await page.keyboard.up('Shift')
+  await expect(ratings).toContainText('2 joints, placed by you.')
+  await expect(dot(0)).toHaveAttribute('data-tone', /ok|thin/)
+  await expect.poll(async () => Math.hypot((await centre(0)).x - quarter.x, (await centre(0)).y - quarter.y)).toBeLessThan(6)
+  await expect.poll(async () => Math.hypot((await centre(1)).x - second.x, (await centre(1)).y - second.y)).toBeLessThan(2)
+  // Off the face: it goes back where it was, and says why. (The note takes a line from the view, so the dots are
+  // compared with each other rather than with the screen.)
+  const apartBy = async () => {
+    const [a, b] = [await centre(0), await centre(1)]
+    return { x: a.x - b.x, y: a.y - b.y }
+  }
+  const placed = await apartBy()
+  const from = await centre(0)
+  await drag(0, { x: from.x, y: from.y - 220 })
+  await expect(page.getByText('does not fit clear of edges, holes, and other clips. It was put back.')).toBeVisible()
+  await expect.poll(async () => {
+    const now = await apartBy()
+    return Math.hypot(now.x - placed.x, now.y - placed.y)
+  }).toBeLessThan(4)
+  await expect(dot(0)).toHaveAttribute('data-tone', /ok|thin/)
+
+  const positions = clip.getByRole('group', { name: 'Joint positions' })
+  await positions.getByText('Positions', { exact: true }).click()
+  await positions.getByRole('button', { name: 'Remove joint 2' }).click()
+  await expect(ratings).toContainText('1 joint, placed by you.')
+  await expect(dot(1)).toHaveCount(0)
+  await positions.getByRole('button', { name: 'Automatic' }).click()
+  await expect(ratings).toContainText('2 joints, placed automatically.')
+  await positions.getByRole('button', { name: 'Remove joint 2' }).click()
+  await expect(ratings).toContainText('1 joint, placed by you.')
+  const [u, v] = ['U', 'V'].map((name) => clip.getByLabel(`Joint 1 ${name} (mm)`))
+  const type = async (field: typeof u, value: string) => {
+    await field.fill(value)
+    await field.press('Enter')
+    await expect(field).toHaveValue(value)
+  }
+  // Typed 0, 0 is the middle of where the parts meet. Moved off it and dragged back near, the joint snaps to it.
+  await type(u, '0')
+  await type(v, '0')
+  await expect(dot(0)).toHaveAttribute('data-tone', /ok|thin/)
+  await page.waitForTimeout(200)
+  const middle = await centre(0)
+  await type(u, '1')
+  await type(v, '4')
+  await expect.poll(async () => Math.hypot((await centre(0)).x - middle.x, (await centre(0)).y - middle.y)).toBeGreaterThan(12)
+  await drag(0, { x: middle.x + 3, y: middle.y + 2 })
+  await expect(u).toHaveValue('0')
+  await expect(v).toHaveValue('0')
+  // With Shift held it goes just where it is dropped.
+  const centred = await centre(0)
+  await page.keyboard.down('Shift')
+  await drag(0, { x: centred.x + 5, y: centred.y + 4 })
+  await page.keyboard.up('Shift')
+  await expect.poll(async () => [await u.inputValue(), await v.inputValue()].join()).not.toBe('0,0')
+  // Typed numbers place it exactly; Enter takes them without applying. Off the face, Apply waits.
+  await u.fill('100')
+  await u.press('Enter')
+  await expect(ratings).toContainText('does not fit clear of edges')
+  await expect(clip.getByRole('button', { name: 'Apply' })).toBeDisabled()
+  await u.fill('0')
+  await u.press('Enter')
+  await type(v, '1.5')
+  await type(v, '0')
+  await expect(clip.getByRole('button', { name: 'Apply' })).toBeEnabled()
+  await expect(history(page)).toHaveText(['Box', 'Box2', 'Move'])
+
+  // A look at the parts apart moves one part well away on screen.
+  const anchors = () => canvas(page).getAttribute('data-body-anchors')
+  const moved = async (from: string) => {
+    const [was, now] = [from, (await anchors())!].map((text) => Object.values(JSON.parse(text)) as [number, number][])
+    return Math.max(...was.map((point, i) => Math.hypot(point[0] - now[i][0], point[1] - now[i][1])))
+  }
+  const together = (await anchors())!
+  await clip.getByLabel('Show the parts apart').check()
+  await expect.poll(() => moved(together)).toBeGreaterThan(24)
+  await clip.getByRole('button', { name: 'Apply' }).click()
+  await expect(history(page).nth(3)).toContainText('Clip Joint')
+  // Together again once applied: within a few pixels, the pegs and holes having changed the parts' shapes a little.
+  await expect.poll(() => moved(together)).toBeLessThan(12)
+
+  // History: the same dots; one more joint, and one Undo takes it away again.
+  const volume = await page.getByTestId('engine-status').textContent()
+  await page.getByRole('button', { name: 'Edit Clip Joint' }).click()
+  const edit = page.getByRole('form', { name: 'Clip Joint', exact: true })
+  await expect(ratings).toContainText('1 joint, placed by you.')
+  await expect(dot(0)).toBeVisible()
+  const whole = (await anchors())!
+  await edit.getByLabel('Show the parts apart').check()
+  await expect.poll(() => moved(whole)).toBeGreaterThan(24)
+  await edit.getByLabel('Show the parts apart').uncheck()
+  await expect.poll(() => moved(whole)).toBeLessThan(12)
+  await edit.getByRole('group', { name: 'Joint positions' }).getByText('Positions', { exact: true }).click()
+  await edit.getByRole('button', { name: 'Add' }).click()
+  await expect(ratings).toContainText('2 joints, placed by you.')
+  await expect(dot(1)).toHaveAttribute('data-tone', /ok|thin/)
+  await edit.getByRole('button', { name: 'Apply' }).click()
+  await expect(edit).toBeHidden()
+  await expect(dot(0)).toHaveCount(0)
+  await expect(page.getByTestId('engine-status')).not.toHaveText(volume!)
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(page.getByTestId('engine-status')).toHaveText(volume!)
+  await expect(errors(page)).toHaveCount(0)
+})
+
 test('parts apart: says so, and the faces are clicked; hinges open ready on the chosen type', { tag: '@viewport' }, async () => {
   const { page } = await twoParts('60')
   await command(page, 'Connect')

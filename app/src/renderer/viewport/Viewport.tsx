@@ -22,9 +22,20 @@ export interface ModelHandle {
   axis?: Vec3
   /** What the drag reads beside the cursor. */
   reading: (value: number) => string
-  onDrag: (value: number, commit: boolean) => void
+  onDrag?: (value: number, commit: boolean) => void
+  /** Dragged across a plane instead: its two directions, each 1 mm long, and how far along each (`reading` gets the
+   * distance). `reach` is how near, in mm along each, a snap may catch (the same on screen both ways): none with Shift
+   * held. */
+  across?: [Vec3, Vec3]
+  onAcross?: (first: number, second: number, commit: boolean, reach: [number, number]) => void
+  /** How a placed joint rates: its dot's colour. */
+  tone?: 'ok' | 'thin' | 'invalid'
   onCancel: () => void
 }
+
+/** How near, on screen, a dragged joint snaps. */
+const SNAP_PIXELS = 8
+const tones = { ok: 'bg-success', thin: 'bg-warn', invalid: 'bg-danger' } as const
 
 /** The step a drag snaps to: 0.25 mm, free with Shift, 0.05 mm with Ctrl. */
 export const snapStep = (event: { shiftKey: boolean; ctrlKey: boolean }) => event.shiftKey ? 0 : event.ctrlKey ? 0.05 : 0.25
@@ -109,7 +120,7 @@ export function Viewport(props: Props) {
   const handleReading = useRef<HTMLSpanElement>(null)
   /** From model points to the view: where a point shows, and how many millimetres a pixel is at its depth. */
   const view = useRef<{ screen(point: Vec3): Vector2; mmPerPx(point: Vec3): number }>(undefined)
-  const handleDrag = useRef<{ key: string; pointer: number; start: Vector2; perMm?: Vector2; mmPerPx: number; escape: (e: KeyboardEvent) => void } | null>(null)
+  const handleDrag = useRef<{ key: string; pointer: number; start: Vector2; perMm?: Vector2; plane?: [Vector2, Vector2]; mmPerPx: number; escape: (e: KeyboardEvent) => void } | null>(null)
 
   useEffect(() => {
     const el = host.current!
@@ -1054,8 +1065,12 @@ export function Viewport(props: Props) {
     const handle = props.handles?.find((h) => h.key === key)
     const at = handle?.at[index]
     if (e.button !== 0 || !handle || !at || !view.current) return
-    const perMm = handle.axis ? view.current.screen(at.map((v, i) => v + handle.axis![i]) as Vec3).sub(view.current.screen(at)) : undefined
+    const perMmAlong = (axis: Vec3) => view.current!.screen(at.map((v, i) => v + axis[i]) as Vec3).sub(view.current!.screen(at))
+    const perMm = handle.axis ? perMmAlong(handle.axis) : undefined
     if (perMm && perMm.lengthSq() < 0.01) return
+    const plane = handle.across?.map(perMmAlong) as [Vector2, Vector2] | undefined
+    // Seen edge on, a plane has no two directions to drag along.
+    if (plane && Math.abs(plane[0].cross(plane[1])) < 0.05) return
     const button = e.currentTarget
     const pointer = e.pointerId
     const escape = (event: KeyboardEvent) => {
@@ -1067,15 +1082,21 @@ export function Viewport(props: Props) {
       if (button.hasPointerCapture(pointer)) button.releasePointerCapture(pointer)
     }
     window.addEventListener('keydown', escape, true)
-    handleDrag.current = { key, pointer, start: new Vector2(e.clientX, e.clientY), perMm, mmPerPx: view.current.mmPerPx(at), escape }
+    handleDrag.current = { key, pointer, start: new Vector2(e.clientX, e.clientY), perMm, plane, mmPerPx: view.current.mmPerPx(at), escape }
     button.setPointerCapture(pointer)
   }
   const moveHandle = (e: ReactPointerEvent<HTMLButtonElement>, commit: boolean) => {
     const active = handleDrag.current
     if (!active || active.pointer !== e.pointerId) return
     const delta = new Vector2(e.clientX, e.clientY).sub(active.start)
-    const value = snapped(active.perMm ? delta.dot(active.perMm) / active.perMm.lengthSq() : delta.length() * active.mmPerPx, snapStep(e))
-    const handle = props.handles?.find((h) => h.key === active.key)
+    // The latest handle: a drag that places something moves its own dot.
+    const handle = current.current.handles?.find((h) => h.key === active.key)
+    const across = active.plane && [
+      delta.cross(active.plane[1]) / active.plane[0].cross(active.plane[1]),
+      active.plane[0].cross(delta) / active.plane[0].cross(active.plane[1])
+    ].map((v) => snapped(v, snapStep(e)))
+    const value = across ? snapped(Math.hypot(across[0], across[1]), 0.01)
+      : snapped(active.perMm ? delta.dot(active.perMm) / active.perMm.lengthSq() : delta.length() * active.mmPerPx, snapStep(e))
     const label = handleReading.current
     const box = frameRef.current?.getBoundingClientRect()
     if (label && box && handle) {
@@ -1085,7 +1106,8 @@ export function Viewport(props: Props) {
       label.style.top = `${e.clientY - box.top + 16}px`
     }
     if (commit) endHandle()
-    handle?.onDrag(value, commit)
+    if (across) handle?.onAcross?.(across[0], across[1], commit, active.plane!.map((perMm) => e.shiftKey ? 0 : SNAP_PIXELS / perMm.length()) as [number, number])
+    else handle?.onDrag?.(value, commit)
   }
 
   return (
@@ -1096,7 +1118,7 @@ export function Viewport(props: Props) {
         // Hidden until the view places it on its next frame: until then it would sit in the view's corner.
         <button key={`${h.key}:${index}`} type="button" data-model-handle={h.key} data-index={index} hidden
           aria-label={index ? undefined : h.label} aria-hidden={index ? true : undefined} tabIndex={index ? -1 : undefined} title={h.label}
-          className="absolute z-10 grid size-6 -translate-x-1/2 -translate-y-1/2 touch-none place-items-center rounded-full border-2 border-white bg-accent shadow-md [cursor:grab] active:[cursor:grabbing] [&[hidden]]:hidden"
+          data-tone={h.tone} className={`absolute z-10 grid size-6 -translate-x-1/2 -translate-y-1/2 touch-none place-items-center rounded-full border-2 border-white ${h.tone ? tones[h.tone] : 'bg-accent'} shadow-md [cursor:grab] active:[cursor:grabbing] [&[hidden]]:hidden`}
           // A handle takes no focus: Enter after a drag still applies the tool.
           onMouseDown={(e) => e.preventDefault()}
           onPointerDown={(e) => startHandle(e, h.key, index)}

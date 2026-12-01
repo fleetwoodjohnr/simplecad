@@ -40,7 +40,23 @@ export interface DisplayShape extends MeshData {
   contact?: number
   /** The parts an Align preview moves. */
   moved?: number[]
+  /** A joint preview's spots on the second part's face, each rated, for placing joints by hand. */
+  joints?: JointNote
 }
+
+/** Where a joint goes: its two numbers on the face (from its centre, along `u` and `v` of the note), the same point in
+ * the model, the way its footprint's first side runs, and how it rates; `why` says why one won't fit. */
+export interface JointSpot { uv: [number, number]; at: Vec3; along: Vec3; status: 'ok' | 'thin' | 'invalid'; why: string }
+export interface JointNote {
+  origin: Vec3; u: Vec3; v: Vec3; normal: Vec3
+  /** The shared area along `u` and `v`: lowest u and v, then highest. */
+  extent: [number, number, number, number]
+  footprint: [number, number]; spots: JointSpot[]
+  /** Placed by hand, rather than laid out automatically. */
+  byHand: boolean
+}
+/** The most joints placed by hand on one face, as the engine takes them. */
+export const MAX_SPOTS = 64
 
 /** The target face's frame (its centre, normal and in-face axes u and v) with its extent along each from the centre,
  * the placed part's extent about its mounting face's centre, and where that centre went (u, v) and how far off the face. */
@@ -177,8 +193,17 @@ export interface ClipJointEdit {
       style: 'snap_tab' | 'connector' | 'tab_slot' | 'peg' | 'screw' | 'hook' | typeof SLIDE_STYLES[number]; male: 'a' | 'b'
       /** A hook joint's slide direction, in degrees around the joined face. */
       turn?: typeof HOOK_TURNS[number]
+      /** How a clip is turned from the way the seam runs, in degrees; along it when absent. */
+      rotation?: string
+      /** A peg's own diameter and length; the size's when absent. */
+      peg_diameter?: string; peg_length?: string
       /** A screw joint's: the size, the length ('0': the shortest standard one that holds) and a recess for heads. */
       screw?: typeof SCREW_SIZES[number]; screw_length?: string; counterbore?: boolean
+      /** Joints placed by hand, each as two numbers on the second face from its centre; laid out along the seam when
+       * absent. */
+      anchors?: [number, number][]
+      /** A preview's look at the two parts apart; never applied. */
+      apart?: boolean
       /** The snap's pull-off ramp, in degrees; the retention's own when absent. */
       removal_angle?: string
       size: 'small' | 'medium' | 'large'; retention: 'easy' | 'standard' | 'firm'; material: 'pla' | 'petg'
@@ -521,7 +546,9 @@ function isSavedStep(value: unknown): value is SavedStepEdit {
   const { editStepId, changes } = value as Partial<SavedStepEdit>
   if (!isName(editStepId) || !changes || typeof changes !== 'object' || Array.isArray(changes)) return false
   const entries = Object.entries(changes)
-  return entries.length <= 14 && entries.every(([key, value]) => /^[a-z_]{1,32}$/.test(key) && typeof value === 'string' && value.length <= 256)
+  // A joint's hand-placed spots are a list: up to 64 pairs of numbers.
+  return entries.length <= 16 && entries.every(([key, value]) => /^[a-z_]{1,32}$/.test(key) && typeof value === 'string' &&
+    value.length <= (key === 'anchors' ? 4096 : 256))
 }
 
 function isTransformEdit(value: unknown): value is TransformEdit {
@@ -650,7 +677,15 @@ const isClipJoint = (value: unknown): value is ClipJointEdit => {
   if (!screwed && (i.screw_length !== undefined || i.counterbore !== undefined)) return false
   const hook = i.style === 'hook'
   if (hook !== (i.turn !== undefined) || (hook && !HOOK_TURNS.includes(i.turn!))) return false
-  const extra = (i.slide === undefined ? 0 : 1) + (i.slid_apart === undefined ? 0 : 1) + (i.removal_angle === undefined ? 0 : 1) + (screwed ? 3 : 0) + (hook ? 1 : 0)
+  if (i.rotation !== undefined && (!['snap_tab', 'connector', 'tab_slot'].includes(i.style!) || !text(i.rotation))) return false
+  const pegSizes = [i.peg_diameter, i.peg_length].filter((v) => v !== undefined)
+  if (pegSizes.length && (i.style !== 'peg' || !pegSizes.every(text))) return false
+  const number = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e6
+  if (i.anchors !== undefined && (sliding || !Array.isArray(i.anchors) || !i.anchors.length || i.anchors.length > MAX_SPOTS ||
+    !i.anchors.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(number)))) return false
+  if (i.apart !== undefined && (sliding || typeof i.apart !== 'boolean')) return false
+  const extra = (i.slide === undefined ? 0 : 1) + (i.slid_apart === undefined ? 0 : 1) + (i.removal_angle === undefined ? 0 : 1) + (screwed ? 3 : 0) + (hook ? 1 : 0) +
+    (i.anchors === undefined ? 0 : 1) + (i.apart === undefined ? 0 : 1) + pegSizes.length + (i.rotation === undefined ? 0 : 1)
   return ['snap_tab', 'connector', 'tab_slot', 'peg', 'screw', 'hook', ...SLIDE_STYLES].includes(i.style!) && (i.male === 'a' || i.male === 'b') &&
     ['small', 'medium', 'large'].includes(i.size!) && ['easy', 'standard', 'firm'].includes(i.retention!) &&
     ['pla', 'petg'].includes(i.material!) && ['snug', 'sliding', 'loose', 'press'].includes(i.clearance_preset!) &&
@@ -901,7 +936,9 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         ((m.op === 'previewSketchSolid' || m.op === 'applySketchSolid') && isSketchSolid(m)) ||
         (m.op === 'repairInput' && isReferenceRepair(m)) ||
         (m.op === 'keepLastGood' && isKeep(m)) ||
-        ((m.op === 'previewSavedStep' || m.op === 'editSavedStep') && isSavedStep(m)) ||
+        // What a preview asks (how joints rate, the parts apart) is never saved into a step.
+        (m.op === 'previewSavedStep' && isSavedStep(m)) ||
+        (m.op === 'editSavedStep' && isSavedStep(m) && !['spots', 'apart'].some((key) => key in (m as SavedStepEdit).changes)) ||
         (m.op === 'importModel' && isName(m.importName) && isImportFormat(m.importFormat) && isImportSource(m))
       ))) return m as RendererRequest
   throw new Error('Invalid geometry command or arguments.')

@@ -10,7 +10,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 3 | One codebase, clean structure, one version source | a Python app beside the Electron app; a second version number at 0.4.4 | partial: `App.tsx` still holds several tool panels, and the final audit remains |
 | 4 | Copy, cut, paste, duplicate | missing | open |
 | 5 | Stack and Align as 0.2.0 | target-face dropdown; no line-up Align | done (`stack.rs`, `stack.spec.ts`, `align.spec.ts`, `lineUp.test.ts`); picking two particular edges to join isn't offered |
-| 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | partial: one Connect tool over the existing joints, faces found, two-colour X-ray (`connect.rs`, `connect.spec.ts`). Peg & hole, press fit, screws and hook & slot added. Open: placing and editing each connector, per-connector checks |
+| 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | partial: one Connect tool over the existing joints, faces found, two-colour X-ray (`connect.rs`, `connect.spec.ts`). Peg & hole, press fit, screws and hook & slot added; every type measured; joints placed by hand, rated and edited from History (`joint_spots.rs`, `jointSpots.test.ts`) |
 | 7 | Contextual panels sized to content | fixed width, leftover height caps | done: `panels.spec.ts`. The remaining tool panels still live in `App.tsx` until Stack, Align and Connect are rebuilt |
 | 8 | Edit, replace and remove face textures | parameters editable only | open |
 | 9 | No history limit | 100 edits per session | partial: limit removed and growth cut; crash recovery still replays every edit; the 3,000-operation run and the window Undo timing are still to do |
@@ -731,6 +731,9 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
 - **46640106146** (`0550457`: Screws, Hook & slot): the Windows build failed: `clip.cpp` took an array iterator as
   `const auto *`, a pointer only on Linux and macOS. Both Macs, Ubuntu and the Linux window tests passed; the Linux
   packages were skipped. Fixed with the per-joint checks below.
+- **46650502745** (`9ad33b7`: per-joint checks): Windows, both Linux jobs and the Intel Mac passed. On the macOS
+  arm64 runner all 182 window tests passed, then Apple's `hdiutil` failed to attach the new disk image
+  ("Resource temporarily unavailable"), a runner fault. That job was re-run.
 
 ### Phase 4, Stack, 2026-12-01
 
@@ -909,4 +912,43 @@ Window: `connect.spec.ts` also checks one Undo gives both parts back, and passes
 
 Local gate: 180 engine tests, typecheck, 88 unit tests, 183/183 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged.
+
+### Phase 4, Connect: placing joints, 2026-12-01
+
+Clips, hooks, pegs, screws and printed connectors can be placed by hand on the face where the parts meet. The
+preview rates every joint (fits, thin wall, or won't fit with the reason) without refusing; Apply refuses what it
+always refused, and the window waits to offer it until every joint fits. A dot per joint is dragged across the face,
+snapping within 8 pixels to the middle of where the parts meet and into line with another joint or its mirror image
+(Shift stops the snapping). A dot dropped where it won't fit goes back, saying why. Under Positions: type U and V
+from that middle, add, copy, remove, mirror either way, space evenly, or go back to the automatic layout. Clips can
+be turned, pegs given their own diameter and length, and the parts shown apart. History's Edit shows the same dots
+and list. New fit text says whether clearances were measured on the printer or are shipped estimates.
+
+Found and fixed on the way:
+
+- A History edit that changed how many printed connectors a joint makes kept the old list of parts, so new
+  connectors were never listed (to print) although History said they were made.
+- Positions are saved from the middle of the second part's face; the window now works from the middle of the area
+  the parts share, which can be a corner of that face.
+
+Tests (`joint_spots.rs`): ratings and unchanged refusals; the automatic layout read back as hand-placed positions
+builds the identical joint (peg, snap tab, screw, hook), all rated as fitting; History moving, adding and removing
+spots and going back to automatic; connector parts following the count; peg sizes and turning, from History too; the
+apart view. `jointSpots.test.ts`: add, copy, mirror, spacing and snapping, including a shared area in a corner of the
+face. `protocol.test.ts`: positions, sizes and the preview-only settings, including 64 positions in a History edit.
+`connect.spec.ts`: drag, Shift, snap, typing, put-back, Apply waiting, apart, and the same from History with one
+Undo.
+
+Limits:
+
+- A joint moved by hand still takes its direction from the nearest edge of the shared area (as 0.4 did), so dragging
+  one across the face's diagonal turns it a quarter turn; the turn field adds to that. Hooks keep one direction.
+- Snapping is to the shared area and the other joints, not to features of the parts (hole centres, corners).
+- Snap-tab, tab & slot and hook sizes come from the three size presets; peg and screw sizes can be set.
+- Fits are Snug, Sliding, Press and Loose, with Easy, Standard and Firm holds for snaps; there's no separate
+  "permanent" preset. Rails are laid out by direction and aren't dragged; hinges follow their edge, threads their
+  cylinder.
+
+Screenshots in both themes at 800×600 and 1024×728. Local gate: 187 engine tests, typecheck, 98 unit tests,
+184/184 packaged window tests with `--fail-on-flaky-tests`, `oracle.mjs check` 15/15 PASS, originals unchanged.
 

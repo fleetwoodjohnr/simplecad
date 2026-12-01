@@ -179,6 +179,8 @@ pub mod ffi {
         pub shift: f64,
         pub rotation: f64,
         pub male_on_a: bool,
+        /// Rate every spot instead of refusing: one that won't fit is left uncut. Only for previews.
+        pub survey: bool,
     }
 
     /// SimpleCAD 0.4's sliding joints (`slides.py`): rails on one part, channels on the other.
@@ -301,6 +303,15 @@ pub mod ffi {
         pub area: f64,
     }
 
+    /// Where a joint went on the target face, for placing them by hand: its point in the model, the way its
+    /// footprint's first side runs, and how it rates: 0 fine, 1 thin walls, 2 won't fit (`why`).
+    pub struct JointSpot {
+        pub at: [f64; 3],
+        pub along: [f64; 3],
+        pub rating: u8,
+        pub why: String,
+    }
+
     pub struct ClipOutput {
         pub first: UniquePtr<Shape>,
         pub second: UniquePtr<Shape>,
@@ -314,6 +325,13 @@ pub mod ffi {
         pub slide_y: f64,
         pub slide_z: f64,
         pub travel: f64,
+        /// Every joint's spot, the footprint each takes, and how deep the joint reaches, mm.
+        pub spots: Vec<JointSpot>,
+        /// The corners of the area the two faces share, x, y and z of each.
+        pub seam: Vec<f64>,
+        pub footprint_x: f64,
+        pub footprint_y: f64,
+        pub depth: f64,
     }
 
     pub struct TextResult {

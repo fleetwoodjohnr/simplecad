@@ -24,6 +24,8 @@ import { PrintCheckPanel } from './PrintCheckPanel'
 import { FitPanel } from './FitPanel'
 import { HingePanel } from './HingePanel'
 import { ClipJointPanel } from './ClipJointPanel'
+import { anyUnfit, JointPositions } from './JointPositions'
+import { sameSpot, snapSpot, type Spots } from './jointSpots'
 import { DraftPanel, type DraftInputs } from './DraftPanel'
 import { ThreadedConnectionPanel } from './ThreadedConnectionPanel'
 import { healthChecks, printChecks } from './printability'
@@ -115,7 +117,13 @@ export function App() {
   const [hingeSwing, setHingeSwing] = useState<number>()
   /** Clip Joint's two picked faces, and the printer's clearance for each fit. */
   const [clipPicks, setClipPicks] = useState<number[]>([])
+  /** The joints placed by hand, in the open Clip tool and in History's edit of a joint ([] there: automatic). */
+  const [clipSpots, setClipSpots] = useState<Spots>()
+  const [stepSpots, setStepSpots] = useState<Spots>()
+  const spotDrag = useRef<{ before?: Spots; from: Spots } | undefined>(undefined)
+  const spotDrop = useRef<{ index: number; spots: Spots; before?: Spots } | undefined>(undefined)
   const [clipFits, setClipFits] = useState<Record<string, number>>()
+  const [fitsMeasured, setFitsMeasured] = useState<boolean>()
   /** The Threaded connection's two picked round faces. */
   const [threadPicks, setThreadPicks] = useState<number[]>([])
   const [sectionPicks, setSectionPicks] = useState<number[]>([])
@@ -807,7 +815,7 @@ export function App() {
         // on the second.
         const met = faces.length === 2 && !!model && facesMeet(model.shape.faces[faces[0]], model.shape.faces[faces[1]])
         setTool({ type: 'clip', entry: bodies, connect: bodies, preset: { ...choice.inputs, ...(met ? { seat: false } : {}) } })
-        void window.simplecad.readCalibration().then((calibration) => setClipFits(calibration.fits), () => setClipFits(undefined))
+        void window.simplecad.readCalibration().then((calibration) => { setClipFits(calibration.fits); setFitsMeasured(calibration.calibrated) }, () => setClipFits(undefined))
       }
     }
     clearPreview()
@@ -1085,7 +1093,7 @@ export function App() {
         select()
         setClipPicks([])
         setTool({ type: 'clip', entry: chosenBodies })
-        void window.simplecad.readCalibration().then((calibration) => setClipFits(calibration.fits), () => setClipFits(undefined))
+        void window.simplecad.readCalibration().then((calibration) => { setClipFits(calibration.fits); setFitsMeasured(calibration.calibrated) }, () => setClipFits(undefined))
       } },
     chamfer: { enabled: canTransform, hint: 'Show a body first', run: () => { select(); setEdgePicks([]); setTool({ type: 'edgeFinish', kind: 'chamfer' }) } },
     draft: { enabled: canTransform, hint: 'Show a body first', run: () => { select(); setTool({ type: 'draft', picks: [] }) } },
@@ -1166,6 +1174,27 @@ export function App() {
     } }
   }
 
+  // Whose joints the dots place: the open Clip tool's, or those of the joint History is editing (rails have none).
+  const editedStep = editingMove ? model?.steps.find((step) => step.id === editingMove && !step.undone) : undefined
+  const spotting = clip && clipPicks.length === 2 ? { spots: clipSpots, set: setClipSpots, history: false }
+    : editedStep?.kind === 'clip_joint' && editedStep.faceSettings && editedStep.faceSettings.rails === undefined
+      ? { spots: stepSpots, set: setStepSpots, history: true } : undefined
+  const joints = spotting ? preview?.joints : undefined
+  const shownSpots: Spots = !joints ? [] : spotting?.spots?.length ? spotting.spots : joints.spots.map((spot) => spot.uv)
+  /** A dropped dot whose rating says it won't fit goes back where it was, and says why. */
+  const settleDrop = () => {
+    const drop = spotDrop.current
+    const rated = drop && joints?.spots[drop.index]
+    if (!drop || !rated || !sameSpot(rated.uv, drop.spots[drop.index])) return
+    spotDrop.current = undefined
+    if (rated.status !== 'invalid') return
+    spotting?.set(drop.before)
+    setNotice(`${rated.why} It was put back.`)
+  }
+  useEffect(() => settleDrop(), [joints])
+  useEffect(() => { setClipSpots(undefined); spotDrop.current = undefined }, [clipPicks])
+  useEffect(() => { setStepSpots(undefined); spotDrop.current = undefined }, [editingMove])
+
   // 0.2.0's handles on the model: a clicked edge's round (letting go applies), and Split's plane (it sets the position).
   const lengthText = (mm: number) => `${format.format(displayLength(mm, unit))} ${unit}`
   const modelHandles: ModelHandle[] = []
@@ -1212,6 +1241,39 @@ export function App() {
         splitFrom.current = undefined
         if (from !== undefined) setSplit((s) => ({ ...s, position: String(from) }))
       }
+    })
+  }
+
+  // A joint's spots: dots on the second part's face, dragged across it, coloured by how each rates.
+  if (spotting && joints && !busy) {
+    shownSpots.forEach((uv, i) => {
+      const rated = joints.spots[i]
+      modelHandles.push({
+        key: `joint-${i}`, label: `Drag joint ${i + 1}`,
+        at: [joints.origin.map((c, k) => c + uv[0] * joints.u[k] + uv[1] * joints.v[k]) as Vec3],
+        across: [joints.u, joints.v],
+        tone: rated && sameSpot(rated.uv, uv) ? rated.status : undefined,
+        reading: (moved) => `Joint ${i + 1} moved ${lengthText(moved)}`,
+        onAcross: (du, dv, commit, reach) => {
+          // The first move places every joint where the automatic layout had it, so only this one moves.
+          spotDrag.current ??= { before: spotting.spots, from: shownSpots }
+          const { before, from } = spotDrag.current
+          const moved: [number, number] = [snapped(from[i][0] + du, 0.01), snapped(from[i][1] + dv, 0.01)]
+          const next = from.map((spot, k) => k === i ? snapSpot(moved, from.filter((_, other) => other !== i), reach, joints) : spot)
+          spotting.set(next)
+          setNotice('')
+          if (commit) {
+            spotDrag.current = undefined
+            spotDrop.current = { index: i, spots: next, before }
+            settleDrop()
+          }
+        },
+        onCancel: () => {
+          const drag = spotDrag.current
+          spotDrag.current = undefined
+          if (drag) spotting.set(drag.before)
+        }
+      })
     })
   }
 
@@ -1504,7 +1566,12 @@ export function App() {
             {model && editingMove && revision !== undefined && (() => {
               const step = model.steps.find((entry) => entry.id === editingMove && !entry.undone)
               return step?.faceSettings && <StepSettingsPanel key={step.id} kind={step.kind} name={step.name} busy={busy} preset={step.faceSettings}
-                onCancel={() => closeTool('stepSettings')}
+                onCancel={() => { closeTool('stepSettings'); clearPreview() }}
+                joint={spotting?.history ? {
+                  anchors: stepSpots, unfit: !!joints && anyUnfit(joints, stepSpots), onPreview: (changes) => livePreview(() => previewSavedStep(revision, { editStepId: step.id, changes })),
+                  positions: joints && <JointPositions note={joints} spots={shownSpots} byHand={stepSpots ? stepSpots.length > 0 : joints.byHand} busy={busy}
+                    onChange={(next) => { setStepSpots(next ?? []); keepPreview() }} />
+                } : undefined}
                 onEdit={(changes) => mutate(() => editSavedStep(revision, { editStepId: step.id, changes }))} />
             })()}
             {model && section && revision !== undefined && <SectionReplacePanel key={section.editing ?? 'new'} busy={busy}
@@ -1565,7 +1632,8 @@ export function App() {
             {model && clip && revision !== undefined && (() => {
               const request = (inputs: ClipJointEdit['clipJoint']['inputs']) => ({ clipJoint: { faces: [clipPicks[0], clipPicks[1]] as [number, number], inputs } })
               const open = toolOf(tool, 'clip')
-              return <ClipJointPanel key={JSON.stringify(open?.preset ?? null)} preset={open?.preset} busy={busy} fits={clipFits}
+              return <ClipJointPanel key={JSON.stringify(open?.preset ?? null)} preset={open?.preset} busy={busy} fits={clipFits} measured={fitsMeasured}
+                spots={clipSpots} note={joints} onSpots={setClipSpots}
                 picked={clipPicks.map((face) => model.shape.faces[face] ? faceLabel(model.shape.faces[face], model.bodies, unit) : 'Face')}
                 onClear={() => { setClipPicks([]); setSelected(undefined); clearPreview() }} onChange={keepPreview} onCancel={closeClip}
                 onPreview={(inputs) => livePreview(() => previewClipJoint(revision, request(inputs)))}

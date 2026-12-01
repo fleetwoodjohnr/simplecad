@@ -643,7 +643,28 @@ impl Model {
         } else {
             allowed
         };
-        if changes.is_empty() || changes.keys().any(|key| !allowed.contains(&key.as_str())) {
+        // A joint's spots come as a list, and a preview may ask how they rate (`spots`) or to see the parts apart.
+        let mut changes = changes;
+        let (mut placed, mut asked) = (None, Vec::new());
+        let rails = matches!(
+            updated["inputs"]["style"].as_str(),
+            Some("dovetail" | "t_rail" | "tongue_groove")
+        );
+        if updated["type"] == "clip_joint" && !rails {
+            if let Some(text) = changes.remove("anchors") {
+                let list = serde_json::from_str(&text)
+                    .map_err(|_| "A clip anchor could not be read.".to_string())?;
+                placed = Some(read_anchors(&list)?);
+            }
+            for key in ["spots", "apart"] {
+                if changes.remove(key).as_deref() == Some("true") {
+                    asked.push(key);
+                }
+            }
+        }
+        if (changes.is_empty() && placed.is_none() && asked.is_empty())
+            || changes.keys().any(|key| !allowed.contains(&key.as_str()))
+        {
             return Err("Choose a setting to edit on this history step.".into());
         }
         let inputs = updated["inputs"]
@@ -670,7 +691,118 @@ impl Model {
             };
             inputs.insert(key, value);
         }
+        for key in asked {
+            inputs.insert(key.into(), json!(true));
+        }
+        if let Some(placed) = placed {
+            let placement = if placed.is_empty() { "auto" } else { "manual" };
+            inputs.insert("placement".into(), json!(placement));
+            inputs.insert("anchors".into(), json!(placed));
+        }
+        if updated["type"] == "clip_joint"
+            && updated["inputs"]["clip_version"] == 2
+            && updated["inputs"]["style"] == "connector"
+        {
+            self.refresh_connectors(position, &mut updated, original, shown)?;
+        }
         self.rebuild_recipe(position, updated, "Edit step", original, shown)
+    }
+
+    /// A printed connector is a part of its own, so after an edit the joint's list of parts has to match what it now
+    /// makes. It's built once with names to spare, then keeps only those that come out: the ones it had first, so
+    /// they stay the same parts.
+    fn refresh_connectors(
+        &self,
+        position: usize,
+        updated: &mut Value,
+        original: &[u8],
+        shown: &HashMap<String, crate::rebuild::Shape>,
+    ) -> Result<(), String> {
+        let id = updated["id"]
+            .as_str()
+            .ok_or("This step has no identity.")?
+            .to_owned();
+        let strings = |value: &Value| -> Vec<String> {
+            let list = value.as_array().into_iter().flatten();
+            list.filter_map(|v| v.as_str().map(String::from)).collect()
+        };
+        let mut outputs = strings(&updated["outputs"]);
+        let own = outputs.split_off(outputs.len().min(2));
+        let taken: HashSet<String> = ["bodies", "groups"]
+            .iter()
+            .flat_map(|key| self.list(key))
+            .filter_map(|v| v.get("name")?.as_str().map(String::from))
+            .filter(|name| !own.contains(name))
+            .collect();
+        let inputs = &updated["inputs"];
+        let by_hand = inputs["anchors"]
+            .as_array()
+            .filter(|_| inputs["placement"] == "manual")
+            .map(Vec::len);
+        // A count of 0 spaces them out, up to the most there can be.
+        let count = inputs["count"].as_u64().filter(|count| *count > 0);
+        let wanted = by_hand.unwrap_or_else(|| count.map_or(64, |count| count.min(64) as usize));
+        let mut names: Vec<String> = Vec::new();
+        let fresh = (1..).map(|suffix| match suffix {
+            1 => "Clip".to_string(),
+            _ => format!("Clip{suffix}"),
+        });
+        for name in own
+            .iter()
+            .cloned()
+            .chain(strings(&inputs["connector_names"]))
+            .chain(fresh)
+        {
+            if names.len() >= wanted {
+                break;
+            }
+            if !taken.contains(&name) && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        let ids = updated["output_ids"].clone();
+        let id_of_step = id.clone();
+        let with = |step: &mut Value, made: &[String]| {
+            let all: Vec<String> = outputs
+                .iter()
+                .cloned()
+                .chain(made.iter().cloned())
+                .collect();
+            let output_ids: Map<String, Value> = all
+                .iter()
+                .map(|name| {
+                    let id = ids.get(name).cloned();
+                    let id =
+                        id.unwrap_or_else(|| json!(crate::graph::output_id(&id_of_step, name)));
+                    (name.clone(), id)
+                })
+                .collect();
+            step["outputs"] = json!(all);
+            step["output_ids"] = Value::Object(output_ids);
+        };
+        updated["inputs"]["connector_names"] = json!(names);
+        let mut trial = updated.clone();
+        with(&mut trial, &names);
+        let mut candidate = self.clone();
+        candidate.payload["features"][position] = trial;
+        let report = crate::rebuild::rebuild(
+            &mut candidate,
+            original,
+            shown,
+            &BTreeSet::from([id.clone()]),
+        )?;
+        if let Some(error) = report.failures.get(&id) {
+            return Err(error.clone());
+        }
+        let made: Vec<String> = names
+            .into_iter()
+            .filter(|name| {
+                let found = report.bodies.iter().find(|body| &body.name == name);
+                found.is_some_and(|body| body.shape.is_some())
+            })
+            .collect();
+        with(updated, &made);
+        Ok(())
     }
 
     /// Rebind a deleted Combine tool or Align target to a selected object.
@@ -1831,6 +1963,11 @@ impl Model {
             );
         }
         let connectors = style == "connector";
+        let turn = inputs["rotation"].as_str().unwrap_or("0").to_owned();
+        let placed = match inputs.get("anchors") {
+            Some(anchors) => read_anchors(anchors)?,
+            None => Vec::new(),
+        };
         let male = match inputs["male"].as_str() {
             Some("b") if !connectors => "b",
             None | Some("a" | "b") => "a",
@@ -1873,19 +2010,23 @@ impl Model {
             .filter(|name| !taken.contains(name))
             .take(if !connectors {
                 0
+            } else if !placed.is_empty() {
+                placed.len() as u64
             } else if count == 0 {
                 MAX_CONNECTORS
             } else {
                 count
             } as usize)
             .collect();
+        // Placed by hand when spots are given; otherwise laid out along the seam.
+        let placement = if placed.is_empty() { "auto" } else { "manual" };
         for (key, value) in [
             ("clip_version", json!(2)),
             ("style", json!(style)),
-            ("placement", json!("auto")),
-            ("anchors", json!([])),
+            ("placement", json!(placement)),
+            ("anchors", json!(placed)),
             ("male", json!(male)),
-            ("rotation", json!("0")),
+            ("rotation", json!(turn)),
             ("shift", json!("0")),
             ("connector_names", json!(names)),
         ] {
@@ -1895,6 +2036,10 @@ impl Model {
             .as_object_mut()
             .ok_or("The clip settings could not be read.")?;
         let slide = settings.remove("slide");
+        if ["peg", "screw", "hook"].contains(&style.as_str()) {
+            // Round, or facing the way its slide direction says: there's nothing to turn.
+            settings.remove("rotation");
+        }
         if style == "peg" {
             // A peg has no snap, so neither of these means anything; History doesn't offer them.
             settings.remove("retention");
@@ -3098,6 +3243,31 @@ fn arrangement_picks(feature: &Value, settings: &mut HashMap<String, String>) {
 }
 
 /// `DependencyGraph.dependents`: `ids` and every step downstream of them.
+/// Hand-placed joint spots: up to 64 pairs of numbers on the target face, measured from its centre.
+fn read_anchors(value: &Value) -> Result<Vec<[f64; 2]>, String> {
+    let error = || "A clip anchor could not be read.".to_string();
+    let list = value
+        .as_array()
+        .filter(|list| list.len() <= 64)
+        .ok_or_else(error)?;
+    list.iter()
+        .map(|pair| {
+            let number = |value: &Value| {
+                value
+                    .as_f64()
+                    .filter(|number| number.is_finite() && number.abs() <= 1e6)
+            };
+            match pair.as_array().map(Vec::as_slice) {
+                Some([u, v]) => number(u)
+                    .zip(number(v))
+                    .map(|(u, v)| [u, v])
+                    .ok_or_else(error),
+                _ => Err(error()),
+            }
+        })
+        .collect()
+}
+
 fn edit_values(feature: &Value, fields: Option<&[&str]>) -> Option<HashMap<String, String>> {
     Some(
         fields?
@@ -3198,6 +3368,11 @@ fn body_edit_fields(kind: &Value) -> Option<&'static [&'static str]> {
             "lead_in",
             "spacing",
             "edge_offset",
+            // How a clip is turned from the way the seam runs.
+            "rotation",
+            // A peg's own sizes, when set.
+            "peg_diameter",
+            "peg_length",
             // A hook joint's.
             "turn",
             // A screw joint's.

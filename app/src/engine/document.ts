@@ -3,7 +3,7 @@ import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_PROJECT_BYTES, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type JointNote, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
 import { lineUpOffsets } from './lineUp'
 
 /** How many session states either side of the shown one are kept whole, so Undo and Redo near it are immediate.
@@ -376,19 +376,20 @@ export class EngineDocument {
       'bodyOperation' in edit ? this.bodyOperation(edit) :
       'edgeFinish' in edit ? { edgeFinish: edit.edgeFinish, edges: edit.edges, value: edit.value } :
       'hinge' in edit ? { hinge: edit.hinge } :
-      'clipJoint' in edit ? { clipJoint: edit.clipJoint } :
+      'clipJoint' in edit ? this.rated(edit) :
       'threadedConnection' in edit ? { threadedConnection: edit.threadedConnection } :
       'arrange' in edit ? { ...edit, preview: true } as ArrangeEdit :
       'sectionTarget' in edit ? { sectionTarget: edit.sectionTarget, sectionReplacement: edit.sectionReplacement, inputs: edit.inputs } :
-      'editStepId' in edit ? this.resolveStepSettings(edit) :
+      'editStepId' in edit ? this.rated(this.resolveStepSettings(edit)) :
       'sketchSolid' in edit ? { sketchSolid: edit.sketchSolid } :
       'shapeKind' in edit ? { shapeKind: edit.shapeKind, values: edit.values } : this.resolve(edit)
     const state = this.prepare(step)
     const shown = this.show(state.bodies)
     const shape = 'moving' in step ? { ...shown, contact: this.displayFace(step.moving, state.bodies) } : shown
     if (!state.stepNote) return shape
-    const parsed = JSON.parse(state.stepNote) as Omit<ArrangementNote, 'marked'> | { placement: PlacementNote }
+    const parsed = JSON.parse(state.stepNote) as Omit<ArrangementNote, 'marked'> | { placement: PlacementNote } | { joints: JointNote }
     if ('placement' in parsed) return { ...shape, placement: parsed.placement }
+    if ('joints' in parsed) return { ...shape, joints: parsed.joints }
     const note = parsed
     const problems = new Set(note.problems.map((problem) => problem.name))
     const marked = this.shown(state.bodies).flatMap(({ body }) => problems.has(state.bodies[body].name) ? [body] : [])
@@ -555,7 +556,9 @@ export class EngineDocument {
     } else if ('keepStepId' in edit) {
       step = { keepStepId: edit.keepStepId }
     } else if ('editStepId' in edit) {
-      step = this.resolveStepSettings(edit)
+      // Asking how the spots rate, and looking at the parts apart, are only ever a preview's.
+      const { apart: _, spots: __, ...changes } = edit.changes
+      step = this.resolveStepSettings({ editStepId: edit.editStepId, changes })
     } else if ('sketchDraft' in edit) {
       step = { sketchDraft: edit.sketchDraft }
     } else if ('sketchSolid' in edit) {
@@ -567,7 +570,8 @@ export class EngineDocument {
     } else if ('hinge' in edit) {
       step = { hinge: edit.hinge }
     } else if ('clipJoint' in edit) {
-      step = { clipJoint: edit.clipJoint }
+      const { apart: _, ...inputs } = edit.clipJoint.inputs
+      step = { clipJoint: { ...edit.clipJoint, inputs } }
     } else if ('threadedConnection' in edit) {
       step = { threadedConnection: edit.threadedConnection }
     } else if ('edgeFinish' in edit) {
@@ -895,6 +899,21 @@ export class EngineDocument {
       local -= count
     }
     throw new Error('Select a face of the model.')
+  }
+
+  /** A joint's preview asks how each of its spots rates; a sliding joint has rails, not spots. */
+  private rated<T extends ClipJointEdit | SavedStepEdit>(edit: T): T {
+    if ('clipJoint' in edit) {
+      const { faces, inputs } = edit.clipJoint
+      return (SLIDE_STYLES as readonly string[]).includes(inputs.style) ? edit
+        : { clipJoint: { faces, inputs: { ...inputs, spots: true } } } as unknown as T
+    }
+    return this.placesJoints(edit.editStepId) ? { ...edit, changes: { ...edit.changes, spots: 'true' } } : edit
+  }
+
+  private placesJoints(stepId: string): boolean {
+    const step = this.current.project.steps().find((step) => step.id === stepId)
+    return step?.kind === 'clip_joint' && step.faceSettings?.rails === undefined
   }
 
   private resolveStepSettings({ editStepId, changes }: SavedStepEdit): SavedStepEdit {

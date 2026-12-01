@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { Btn, inputCls } from '../ui'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Btn, inputCls, useLivePreview } from '../ui'
+import type { Spots } from './jointSpots'
 
 const labels: Record<string, string> = {
   dx: 'Move X', dy: 'Move Y', dz: 'Move Z', rx: 'Turn about X (°)', ry: 'Turn about Y (°)', rz: 'Turn about Z (°)', angle: 'Turn (°)',
@@ -9,7 +10,7 @@ const labels: Record<string, string> = {
   axial_clearance: 'Gap between knuckles', open_max: 'Opens to (°)', stop: 'Stop at the limit', flex: 'Strip thickness',
   flex_length: 'Bending length', size: 'Size', retention: 'Retention', material: 'Material', depth_clearance: 'Depth clearance',
   min_wall: 'Minimum wall', lead_in: 'Lead-in', spacing: 'Spacing', edge_offset: 'Edge offset', designation: 'Thread size', form: 'Profile',
-  tooth_depth: 'Thread depth', turn: 'Slide direction (turned, °)', screw: 'Screw', screw_length: 'Screw length (mm, 0 = shortest that holds)', counterbore: 'Recess the heads', rails: 'Rails', rail_width: 'Rail width', rail_height: 'Rail height', rail_angle: 'Dovetail angle (°)', rail_length: 'Rail length (0 = full)'
+  tooth_depth: 'Thread depth', peg_diameter: 'Peg diameter (mm)', peg_length: 'Peg length (mm)', turn: 'Slide direction (turned, °)', screw: 'Screw', screw_length: 'Screw length (mm, 0 = shortest that holds)', counterbore: 'Recess the heads', rails: 'Rails', rail_width: 'Rail width', rail_height: 'Rail height', rail_angle: 'Dovetail angle (°)', rail_length: 'Rail length (0 = full)'
 }
 /** Names that differ by step: a draft's angle is its taper, not a turn. */
 const labelsFor: Record<string, Record<string, string>> = {
@@ -37,14 +38,28 @@ interface Props {
   preset: Record<string, string>
   onEdit: (changes: Record<string, string>) => void
   onCancel: () => void
+  /** A joint step is previewed as it's edited, its spots rated; `anchors` is where they were moved to here ([] for the
+   * automatic layout; absent as saved), `positions` the list of them. */
+  joint?: { anchors?: Spots; positions?: ReactNode; unfit: boolean; onPreview: (changes: Record<string, string>) => void }
 }
 
 /** Edits a saved step's settings in place as one undoable step; what else it was made with stays. */
-export function StepSettingsPanel({ kind, name, busy, preset, onEdit, onCancel }: Props) {
+export function StepSettingsPanel({ kind, name, busy, preset, onEdit, onCancel, joint }: Props) {
   const options = { ...choices, ...choicesFor[kind ?? ''] }
   const [values, setValues] = useState(preset)
-  const changes = Object.fromEntries(Object.entries(values).filter(([key, value]) => preset[key] !== value))
-  const valid = Object.values(values).every((value) => value.trim()) && Object.keys(changes).length > 0
+  const [apart, setApart] = useState(false)
+  const changes = {
+    ...Object.fromEntries(Object.entries(values).filter(([key, value]) => preset[key] !== value)),
+    ...(joint?.anchors ? { anchors: JSON.stringify(joint.anchors) } : {})
+  }
+  const filled = Object.values(values).every((value) => value.trim())
+  const valid = filled && Object.keys(changes).length > 0 && !joint?.unfit
+  const preview = () => joint?.onPreview({ ...changes, ...(apart ? { apart: 'true' } : {}) })
+  useLivePreview(JSON.stringify([changes, apart]), !!joint && filled && !busy, preview)
+  // A dragged joint is rated as it moves.
+  const latest = useRef(() => {})
+  latest.current = () => { if (joint?.anchors && filled && !busy) preview() }
+  useEffect(() => latest.current(), [JSON.stringify(joint?.anchors)])
   return (
     <form aria-label={name} className="grid shrink-0 gap-2 text-xs" onSubmit={(event) => {
       event.preventDefault()
@@ -66,6 +81,9 @@ export function StepSettingsPanel({ kind, name, busy, preset, onEdit, onCancel }
             : <input className={inputCls} value={values[key]} maxLength={255} disabled={busy} onChange={(event) => set(event.target.value)} />}
         </label>
       })}
+      {joint?.positions}
+      {joint && <label className="flex items-center gap-2">
+        <input type="checkbox" checked={apart} disabled={busy} onChange={(event) => setApart(event.target.checked)} />Show the parts apart</label>}
       <div className="panel-actions flex gap-1">
         <Btn type="submit" size="sm" variant="primary" disabled={!valid || busy}>Apply</Btn>
         <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>

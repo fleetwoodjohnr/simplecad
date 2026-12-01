@@ -4,7 +4,7 @@ use crate::align::{format_g, joint_anchors, joint_frame, seat_joint, truthy};
 use crate::evaluate::Dimension;
 use crate::rebuild::{Context, Shape, StepError, alias, failed};
 use occt::{ClipPlacementSpec, ClipSpec, SlideSpec};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -896,8 +896,10 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<BTreeMap<String, Shape>, StepEr
             Dimension::Angle,
         )?,
         male_on_a: ctx.input("male").and_then(Value::as_str) != Some("b"),
+        // A preview's question: how does each spot rate? (`spots` is never saved.)
+        survey: truthy(ctx.input("spots")),
     };
-    let result = occt::clip_connectors(
+    let mut result = occt::clip_connectors(
         &body_a, &body_b, &face_a, &face_b, &clip, &settings, &anchors,
     )
     .map_err(kernel)?;
@@ -906,6 +908,59 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<BTreeMap<String, Shape>, StepEr
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
+    let frame = joint_frame((&owner_b, index_b))?;
+    let [centre, u, v, normal] = [0, 3, 6, 9].map(|at| [frame[at], frame[at + 1], frame[at + 2]]);
+    if settings.survey {
+        let spots: Vec<Value> = result
+            .spots
+            .iter()
+            .map(|spot| {
+                let along = |axis: [f64; 3]| {
+                    (0..3)
+                        .map(|i| (spot.at[i] - centre[i]) * axis[i])
+                        .sum::<f64>()
+                };
+                let status = ["ok", "thin", "invalid"][usize::from(spot.rating.min(2))];
+                json!({ "uv": [along(u), along(v)], "at": spot.at, "along": spot.along,
+                    "status": status, "why": spot.why.clone() })
+            })
+            .collect();
+        // How far the area the faces share reaches along the face's two directions: where a new joint can go.
+        let mut extent = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for corner in result.seam.as_chunks::<3>().0 {
+            for (i, axis) in [u, v].into_iter().enumerate() {
+                let along: f64 = (0..3).map(|k| (corner[k] - centre[k]) * axis[k]).sum();
+                extent[i] = extent[i].min(along);
+                extent[i + 2] = extent[i + 2].max(along);
+            }
+        }
+        ctx.set_note(json!({ "joints": { "origin": centre, "u": u, "v": v, "normal": normal,
+            "extent": extent, "footprint": [result.footprint_x, result.footprint_y], "byHand": manual, "spots": spots } }));
+    }
+    // A preview's look at them apart: A, the part set onto B, lifted straight off past what reaches into B, and for
+    // hooks set back the length of their slide. (`apart` is never saved.)
+    if truthy(ctx.input("apart")) {
+        let gap = result.depth.max(5.0) + 5.0;
+        let back = if settings.male_on_a {
+            -result.travel
+        } else {
+            result.travel
+        };
+        let slide = [result.slide_x, result.slide_y, result.slide_z];
+        let lift = |shape: &occt::Shape, part: f64| {
+            let by = [0, 1, 2].map(|i| (normal[i] * gap + slide[i] * back) * part);
+            occt::transform_shape(shape, &occt::trsf_translation(&by), true).map_err(kernel)
+        };
+        result.first = lift(&result.first, 1.0)?;
+        for connector in &mut result.connectors {
+            connector.shape = lift(&connector.shape, 0.5)?;
+        }
+    }
     let count = result.placed as usize;
     if code == 0 && names.len() < count {
         return Err(failed(

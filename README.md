@@ -112,7 +112,7 @@ pick a tool from the bar beside it.
 | Stack parts | Choose the part (Ctrl-click for more), Stack & Place, click the face it goes on, or a part in the list for its top. The face set down is chosen for you; click another face of the moving part to use it instead. Drag it on that face (it catches flush and centred), with its distances from the face's edges shown |
 | Measure | With nothing selected, Measure snaps to corners, centres and midpoints: click two points for the distance and ΔX, ΔY, ΔZ |
 | Arrange parts | Right-drag a box round them, Arrange, then click the face or the plate they go on |
-| Join two parts | Choose both (Ctrl-click) or click a face on each, then Connect and pick a joint: clips, hooks, pegs, rails, screws, hinges or a thread. Where the parts touch, the faces are found for you; both show see-through while you set it up |
+| Join two parts | Choose both (Ctrl-click) or click a face on each, then Connect and pick a joint: clips, hooks, pegs, rails, screws, hinges or a thread. Where the parts touch, the faces are found for you; both show see-through while you set it up. Drag the dots to move clips, pegs, screws or hooks, or type their positions; green fits, orange is thin, red won't fit |
 | Tools | Each opens as a short panel beside what you clicked and previews as you type. More… holds the rest of its settings. Enter applies, Esc cancels |
 | Every other tool | The ⋯ on the bar, or command search (`Ctrl+K`, or the search button) |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Shift+Z` |

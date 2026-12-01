@@ -315,6 +315,8 @@ Geometry shared_face(const Layout &layout, const Shape &a, const Shape &b, const
 struct Pick {
   Point at;
   double angle;
+  // Why it won't fit (a survey only; otherwise that throws).
+  std::string problem{};
 };
 
 double wrap(double position, double total) {
@@ -386,8 +388,9 @@ std::vector<Pick> plan(const Layout &layout, const GEOSGeometry *region, const D
         angle += tangent(*track, GEOSProject_r(ctx, track->ring, point.get()));
       }
       if (!place(position, angle)) {
-        throw std::runtime_error("Clip " + std::to_string(i / 3 + 1) +
-            " does not fit clear of edges, holes, and other clips.");
+        const auto problem = "Clip " + std::to_string(i / 3 + 1) + " does not fit clear of edges, holes, and other clips.";
+        if (!settings.survey) throw std::runtime_error(problem);
+        result.push_back({position, angle, problem});
       }
     }
     return result;
@@ -856,11 +859,35 @@ ClipOutput clip_connectors(const Shape &body_a, const Shape &body_b,
   auto female = placement.male_on_a ? body_b.shape : body_a.shape;
   const gp_Dir normal = placement.male_on_a ? normal_a : normal_a.Reversed();
   // The first part's thickness at each screw, all measured before any of them is cut.
-  std::vector<double> thick;
+  std::vector<double> thick(picks.size(), 0.0);
+  std::vector<std::string> unmeasured(picks.size());
   if (screws) {
-    for (const auto &pick : picks) thick.push_back(thickness(male, world(frame_b, pick.at), normal.Reversed()));
-    result.screw_length = screw_length(clip, thick);
+    std::vector<double> measured;
+    for (std::size_t i = 0; i < picks.size(); ++i) {
+      if (!picks[i].problem.empty()) continue;
+      try {
+        thick[i] = thickness(male, world(frame_b, picks[i].at), normal.Reversed());
+        measured.push_back(thick[i]);
+      } catch (const std::exception &error) {
+        if (!placement.survey) throw;
+        unmeasured[i] = error.what();
+      }
+    }
+    if (!measured.empty()) result.screw_length = screw_length(clip, measured);
   }
+  for (auto *polygon : layout.polygons(seam.get())) {
+    for (const auto &corner : layout.coordinates(GEOSGetExteriorRing_r(layout.context, polygon))) {
+      const auto at = world(frame_b, corner);
+      for (const double each : {at.X(), at.Y(), at.Z()}) result.seam.push_back(each);
+    }
+  }
+  result.footprint_x = d.wall_width;
+  result.footprint_y = d.wall_thickness;
+  result.depth = d.depth;
+  // A survey's closer look at a spot that fits: would it still with half the minimum wall more, front to back?
+  const auto roomy_check = box(d.wall_width + clip.min_wall, d.wall_thickness + clip.min_wall, 0.05,
+                               d.depth + 1.5 * clip.min_wall - 0.05);
+  const auto roomy_male_check = screws ? TopoDS_Shape() : moved(roomy_check, mirror);
   for (std::size_t i = 0; i < picks.size(); ++i) {
     const auto pick = picks[i];
     const auto along = gp_Vec(frame_b.XDirection()) * std::cos(pick.angle) +
@@ -873,30 +900,65 @@ ClipOutput clip_connectors(const Shape &body_a, const Shape &body_b,
       result.slide_z = x.Z();
       result.travel = hook_travel(clip);
     }
-    gp_Trsf where;
-    where.SetDisplacement(gp_Ax3(gp::Origin(), gp::DZ(), gp::DX()), gp_Ax3(world(frame_b, pick.at), normal, x));
-    if (screws) {
-      drive_screw(male, female, where, thick[i], result.screw_length, clip, i + 1);
-      continue;
-    }
-    const auto wall = [&](const TopoDS_Shape &body, const TopoDS_Shape &cutter, bool first) {
-      if (contained(body, moved(cutter, where))) return;
-      std::ostringstream message;
-      message << "Clip " << i + 1 << " would break through the " << (first ? "first" : "second")
-              << " part or leave a wall under " << clip.min_wall << " mm.";
-      throw std::runtime_error(message.str());
+    const auto point = world(frame_b, pick.at);
+    JointSpot spot{{point.X(), point.Y(), point.Z()}, {x.X(), x.Y(), x.Z()}, 0, rust::String()};
+    const auto refused = [&](const std::string &why) {
+      spot.rating = 2;
+      spot.why = why;
+      result.spots.push_back(spot);
     };
-    wall(female, check, !placement.male_on_a);
-    female = boolean<BRepAlgoAPI_Cut>(female, moved(pocket, where));
-    if (!connectors) {
-      male = boolean<BRepAlgoAPI_Fuse>(male, moved(part, where));
+    if (!pick.problem.empty() || !unmeasured[i].empty()) {
+      refused(pick.problem.empty() ? unmeasured[i] : pick.problem);
       continue;
     }
-    wall(male, male_check, placement.male_on_a);
-    male = boolean<BRepAlgoAPI_Cut>(male, moved(male_pocket, where));
-    result.connectors.push_back({{}, std::make_unique<Shape>(moved(clip_shape->shape, where)), {}});
+    gp_Trsf where;
+    where.SetDisplacement(gp_Ax3(gp::Origin(), gp::DZ(), gp::DX()), gp_Ax3(point, normal, x));
+    // Thin: it fits, but not with half the minimum wall more around its pocket.
+    bool thin = false;
+    try {
+      if (screws) {
+        if (placement.survey) {
+          auto through = male, into = female;
+          auto roomier = clip;
+          roomier.min_wall *= 1.5;
+          try {
+            drive_screw(through, into, where, thick[i], result.screw_length, roomier, i + 1);
+          } catch (const std::exception &) {
+            thin = true;
+          }
+        }
+        drive_screw(male, female, where, thick[i], result.screw_length, clip, i + 1);
+      } else {
+        const auto wall = [&](const TopoDS_Shape &body, const TopoDS_Shape &cutter, bool first) {
+          if (contained(body, moved(cutter, where))) return;
+          std::ostringstream message;
+          message << "Clip " << i + 1 << " would break through the " << (first ? "first" : "second")
+                  << " part or leave a wall under " << clip.min_wall << " mm.";
+          throw std::runtime_error(message.str());
+        };
+        wall(female, check, !placement.male_on_a);
+        if (connectors) wall(male, male_check, placement.male_on_a);
+        if (placement.survey) {
+          thin = !contained(female, moved(roomy_check, where)) ||
+                 (connectors && !contained(male, moved(roomy_male_check, where)));
+        }
+        female = boolean<BRepAlgoAPI_Cut>(female, moved(pocket, where));
+        if (connectors) {
+          male = boolean<BRepAlgoAPI_Cut>(male, moved(male_pocket, where));
+          result.connectors.push_back({{}, std::make_unique<Shape>(moved(clip_shape->shape, where)), {}});
+        } else {
+          male = boolean<BRepAlgoAPI_Fuse>(male, moved(part, where));
+        }
+      }
+    } catch (const std::exception &error) {
+      if (!placement.survey) throw;
+      refused(error.what());
+      continue;
+    }
+    spot.rating = thin ? 1 : 0;
+    result.spots.push_back(spot);
+    ++result.placed;
   }
-  result.placed = static_cast<std::uint32_t>(picks.size());
   result.first = unify(Shape(placement.male_on_a ? male : female));
   result.second = unify(Shape(placement.male_on_a ? female : male));
   if (!is_valid(*result.first) || !is_valid(*result.second)) {
