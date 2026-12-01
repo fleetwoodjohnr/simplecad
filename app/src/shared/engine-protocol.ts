@@ -174,7 +174,7 @@ export interface ClipJointEdit {
   clipJoint: {
     faces: [number, number]
     inputs: {
-      style: 'snap_tab' | 'connector' | 'tab_slot' | typeof SLIDE_STYLES[number]; male: 'a' | 'b'
+      style: 'snap_tab' | 'connector' | 'tab_slot' | 'peg' | typeof SLIDE_STYLES[number]; male: 'a' | 'b'
       /** The snap's pull-off ramp, in degrees; the retention's own when absent. */
       removal_angle?: string
       size: 'small' | 'medium' | 'large'; retention: 'easy' | 'standard' | 'firm'; material: 'pla' | 'petg'
@@ -640,7 +640,7 @@ const isClipJoint = (value: unknown): value is ClipJointEdit => {
     typeof r.stop === 'boolean' && typeof r.detent === 'boolean' &&
     [r.rail_width, r.rail_height, r.rail_angle, r.rail_length].every(text) && Object.keys(r).length === 9
   const extra = (i.slide === undefined ? 0 : 1) + (i.slid_apart === undefined ? 0 : 1) + (i.removal_angle === undefined ? 0 : 1)
-  return ['snap_tab', 'connector', 'tab_slot', ...SLIDE_STYLES].includes(i.style!) && (i.male === 'a' || i.male === 'b') &&
+  return ['snap_tab', 'connector', 'tab_slot', 'peg', ...SLIDE_STYLES].includes(i.style!) && (i.male === 'a' || i.male === 'b') &&
     ['small', 'medium', 'large'].includes(i.size!) && ['easy', 'standard', 'firm'].includes(i.retention!) &&
     ['pla', 'petg'].includes(i.material!) && ['snug', 'sliding', 'loose', 'press'].includes(i.clearance_preset!) &&
     [i.clearance, i.depth_clearance, i.min_wall, i.lead_in, i.spacing, i.edge_offset].every(text) &&

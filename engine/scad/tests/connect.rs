@@ -276,3 +276,184 @@ fn clipped_volume(extra: Value, base: &Value) -> f64 {
         .unwrap();
     occt::volume(body.shape.as_ref().unwrap())
 }
+
+/// The clip styles SimpleCAD already had, as they built before Peg & hole was added: each part's volume and face
+/// count. New styles must not change them.
+#[test]
+fn the_existing_clip_styles_build_as_before() {
+    type Parts = &'static [(&'static str, f64, usize)];
+    let recorded: &[(&str, &str, Parts)] = &[
+        (
+            "snap_tab",
+            "small",
+            &[("Box", 36152.5210, 171), ("Box2", 71734.8083, 71)],
+        ),
+        (
+            "snap_tab",
+            "medium",
+            &[("Box", 36452.2083, 171), ("Box2", 71283.9521, 71)],
+        ),
+        (
+            "snap_tab",
+            "large",
+            &[("Box", 37188.1678, 166), ("Box2", 70210.0496, 71)],
+        ),
+        (
+            "tab_slot",
+            "small",
+            &[("Box", 36442.6131, 61), ("Box2", 71486.8906, 81)],
+        ),
+        (
+            "tab_slot",
+            "medium",
+            &[("Box", 36985.1570, 61), ("Box2", 70897.9915, 81)],
+        ),
+        (
+            "tab_slot",
+            "large",
+            &[("Box", 38698.9617, 61), ("Box2", 69075.1859, 81)],
+        ),
+        (
+            "connector",
+            "small",
+            &[
+                ("Box", 35734.8083, 71),
+                ("Box2", 71734.8083, 71),
+                ("Clip", 61.0084, 62),
+                ("Clip2", 61.0084, 62),
+                ("Clip3", 61.0084, 62),
+                ("Clip4", 61.0084, 62),
+                ("Clip5", 61.0084, 62),
+            ],
+        ),
+        (
+            "connector",
+            "medium",
+            &[
+                ("Box", 35283.9521, 71),
+                ("Box2", 71283.9521, 71),
+                ("Clip", 180.8833, 62),
+                ("Clip2", 180.8833, 62),
+                ("Clip3", 180.8833, 62),
+                ("Clip4", 180.8833, 62),
+                ("Clip5", 180.8833, 62),
+            ],
+        ),
+        (
+            "connector",
+            "large",
+            &[
+                ("Box", 34210.0496, 71),
+                ("Box2", 70210.0496, 71),
+                ("Clip", 475.2671, 60),
+                ("Clip2", 475.2671, 60),
+                ("Clip3", 475.2671, 60),
+                ("Clip4", 475.2671, 60),
+                ("Clip5", 475.2671, 60),
+            ],
+        ),
+    ];
+    for &(style, size, expected) in recorded {
+        let mut inputs = json!({ "male": "a", "size": size, "retention": "standard", "material": "petg",
+            "clearance": "0.15", "clearance_preset": "snug", "depth_clearance": "0.3", "min_wall": "0.8",
+            "lead_in": "0.4", "count": 0, "spacing": "30", "edge_offset": "1", "seat": false });
+        inputs["style"] = json!(style);
+        let (mut model, shown, names) = two_boxes(
+            json!({ "width": "20 mm", "depth": "60 mm", "height": "30 mm", "x": "40 mm" }),
+            json!({ "width": "40 mm", "depth": "60 mm", "height": "30 mm" }),
+        );
+        let [a, b] = [&names[0], &names[1]].map(|n| shown_by_name(&model, &shown, n));
+        let pair = contact_faces(&a, &b).unwrap()[0];
+        let report = model
+            .add_clip_joint(
+                (&names[0], pair.a),
+                (&names[1], pair.b),
+                inputs,
+                &[],
+                &shown,
+            )
+            .unwrap();
+        assert_eq!(report.bodies.len(), expected.len(), "{style} {size}");
+        for &(name, volume, faces) in expected {
+            let body = report.bodies.iter().find(|body| body.name == name).unwrap();
+            let shape = body.shape.as_ref().unwrap();
+            let found = (occt::volume(shape), occt::faces(shape).unwrap().len());
+            assert!(
+                (found.0 - volume).abs() < 1e-3 && found.1 == faces,
+                "{style} {size} {name}: {found:?}, was ({volume}, {faces})"
+            );
+        }
+    }
+}
+
+/// Peg & hole between two blocks sharing a face: each peg stands out of the first part into its hole in the second.
+/// Assembled, a snug one has no overlap and starts to bind when shifted past half its clearance; a press fit overlaps
+/// by the ring the hole is made smaller by.
+#[test]
+fn peg_and_hole_fit_to_their_clearance() {
+    let joined = |fit: &str| {
+        let inputs = json!({ "style": "peg", "male": "a", "size": "medium", "retention": "standard", "material": "petg",
+            "clearance": fit, "clearance_preset": fit, "depth_clearance": "0.3", "min_wall": "0.8", "lead_in": "0.4",
+            "count": 2, "spacing": "80", "edge_offset": "1", "seat": false });
+        let (mut model, shown, names) = two_boxes(
+            json!({ "width": "20 mm", "depth": "60 mm", "height": "30 mm", "x": "40 mm" }),
+            json!({ "width": "40 mm", "depth": "60 mm", "height": "30 mm" }),
+        );
+        let [a, b] = [&names[0], &names[1]].map(|n| shown_by_name(&model, &shown, n));
+        let before = [occt::volume(&a), occt::volume(&b)];
+        let pair = contact_faces(&a, &b).unwrap()[0];
+        let report = model
+            .add_clip_joint(
+                (&names[0], pair.a),
+                (&names[1], pair.b),
+                inputs,
+                &[],
+                &shown,
+            )
+            .unwrap();
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        let [male, female] = [&names[0], &names[1]].map(|n| {
+            report
+                .bodies
+                .iter()
+                .find(|body| &body.name == n)
+                .unwrap()
+                .shape
+                .clone()
+                .unwrap()
+        });
+        // Two pegs added to the first, two holes cut from the second.
+        assert!(
+            occt::volume(&male) > before[0] + 2.0 * 80.0
+                && occt::volume(&female) < before[1] - 2.0 * 80.0
+        );
+        (male, female)
+    };
+    let overlap = |male: &occt::Shape, female: &occt::Shape| {
+        let mut other = occt::shapes_new();
+        occt::shapes_push(other.pin_mut(), female);
+        occt::combine(2, male, &other, 0.0)
+            .map(|shape| occt::volume(&shape))
+            .unwrap_or(0.0)
+    };
+    let snug = scad::calibration::fit("snug").unwrap();
+    let (male, female) = joined("snug");
+    assert!(overlap(&male, &female) < 1e-3);
+    // Shifted across the pegs: nothing binds until past half the clearance.
+    let shifted = |by: f64| {
+        occt::transform_shape(&male, &occt::trsf_translation(&[0.0, by, 0.0]), true).unwrap()
+    };
+    assert!(overlap(&shifted(snug / 2.0 - 0.02), &female) < 1e-3);
+    assert!(overlap(&shifted(snug / 2.0 + 0.05), &female) > 1e-3);
+    // A press fit's hole is a little smaller than the 5 mm peg: a thin ring on each, along its straight part (6 mm,
+    // less the 0.4 mm chamfer and the hole's 0.4 mm mouth).
+    let press = scad::calibration::fit("press").unwrap();
+    assert!(press < 0.0);
+    let (male, female) = joined("press");
+    let rings = 2.0 * std::f64::consts::PI * 5.0 * (-press / 2.0) * (6.0 - 0.4 - 0.4);
+    let found = overlap(&male, &female);
+    assert!(
+        found > 0.8 * rings && found < 1.2 * rings,
+        "{found} against {rings}"
+    );
+}

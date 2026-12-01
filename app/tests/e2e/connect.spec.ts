@@ -43,6 +43,15 @@ test('touching parts: the faces are found, both parts go X-ray in two colours, a
   await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
   await expect(errors(page)).toHaveCount(0)
 
+  // A press-fit peg starts at the press clearance; what a snap needs and a peg doesn't isn't shown.
+  await page.getByRole('button', { name: 'All joint types' }).click()
+  await joint(page, 'Press-fit peg').click()
+  await clip.getByText('More…').click()
+  await expect(clip.getByLabel('Clearance (mm, total)')).toHaveValue('-0.05')
+  await expect(clip.getByLabel('Retention')).toHaveCount(0)
+  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
+  await expect(errors(page)).toHaveCount(0)
+
   // Then out: nothing changed.
   await page.getByRole('button', { name: 'All joint types' }).click()
   await expect(gallery(page)).toBeVisible()
@@ -71,6 +80,25 @@ test('Place keeps the parts where they touch, is one Undo, and History edits it'
   await page.getByRole('button', { name: 'Edit Clip Joint' }).click()
   const edit = page.getByRole('form', { name: 'Clip Joint', exact: true })
   await edit.getByLabel('Edge offset').fill('1.5')
+  await edit.getByRole('button', { name: 'Apply' }).click()
+  await expect(edit).toBeHidden()
+  await expect(errors(page)).toHaveCount(0)
+})
+
+test('pegs are placed, and History edits them without a snap\'s settings', { tag: '@viewport' }, async () => {
+  const { page } = await twoParts()
+  await command(page, 'Connect')
+  await joint(page, 'Peg & hole').click()
+  const clip = page.getByRole('form', { name: 'Clip Joint' })
+  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
+  await clip.getByRole('button', { name: 'Apply' }).click()
+  await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Clip Joint'])
+  await page.getByRole('button', { name: 'Edit Clip Joint' }).click()
+  const edit = page.getByRole('form', { name: 'Clip Joint', exact: true })
+  await expect(edit.getByLabel('Size')).toBeVisible()
+  await expect(edit.getByLabel('Retention')).toHaveCount(0)
+  await expect(edit.getByLabel('Material')).toHaveCount(0)
+  await edit.getByLabel('Size').selectOption('small')
   await edit.getByRole('button', { name: 'Apply' }).click()
   await expect(edit).toBeHidden()
   await expect(errors(page)).toHaveCount(0)

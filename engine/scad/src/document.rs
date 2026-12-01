@@ -1822,7 +1822,7 @@ impl Model {
             .ok_or("Choose up to 64 connectors, or 0 to space them out.")?;
         let style = inputs["style"].as_str().unwrap_or("connector").to_owned();
         let sliding = ["dovetail", "t_rail", "tongue_groove"].contains(&style.as_str());
-        if !sliding && !["connector", "snap_tab", "tab_slot"].contains(&style.as_str()) {
+        if !sliding && !["connector", "snap_tab", "tab_slot", "peg"].contains(&style.as_str()) {
             return Err(
                 "Choose a printed connector, snap tab, tab & slot or sliding joint.".into(),
             );
@@ -1892,6 +1892,11 @@ impl Model {
             .as_object_mut()
             .ok_or("The clip settings could not be read.")?;
         let slide = settings.remove("slide");
+        if style == "peg" {
+            // A peg has no snap, so neither of these means anything; History doesn't offer them.
+            settings.remove("retention");
+            settings.remove("material");
+        }
         if sliding {
             // As SimpleCAD 0.4's Joint tool saves rails: no count, anchors, spacing, shift, turn, size or retention.
             let slide = slide

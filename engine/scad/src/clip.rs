@@ -13,10 +13,12 @@ fn kernel(error: occt::Exception) -> StepError {
 }
 
 /// SimpleCAD 0.4's version-2 joint styles this engine builds, with the names its message uses.
-const STYLES: [(&str, &str); 3] = [
+const STYLES: [(&str, &str); 4] = [
     ("connector", "printed connector"),
     ("snap_tab", "snap tab"),
     ("tab_slot", "tab & slot"),
+    // Added in 0.7.0; the others build as they did.
+    ("peg", "peg & hole"),
 ];
 
 /// SimpleCAD 0.4's sliding joints (`slides.py`), with the names its message uses.
@@ -102,6 +104,67 @@ fn key(ctx: &Context<'_>) -> Result<ClipSpec, StepError> {
         ));
     }
     Ok(spec)
+}
+
+/// Peg & hole: a round peg on one part and its hole in the other. The fit sets the hole's size against the peg: a
+/// press fit makes it a little smaller. The sizes are estimates for a 0.4 mm nozzle, to be tried in print.
+fn peg(ctx: &Context<'_>) -> Result<ClipSpec, StepError> {
+    let length = |key, default| ctx.value(key, default, Dimension::Length);
+    let fit = choice(ctx, "clearance", "snug");
+    let clearance = if matches!(fit.as_str(), "press" | "snug" | "sliding" | "loose") {
+        crate::calibration::fit(&fit).expect("embedded clip clearance")
+    } else {
+        length("clearance", 0.15)?
+    };
+    let (depth_clearance, lead_in, min_wall) = (
+        length("depth_clearance", 0.3)?,
+        length("lead_in", 0.4)?,
+        length("min_wall", 0.8)?,
+    );
+    let [diameter, long] = match choice(ctx, "size", "medium").as_str() {
+        "small" => [3.0, 4.0],
+        "medium" => [5.0, 6.0],
+        "large" => [8.0, 9.0],
+        _ => return Err(failed("Unknown peg size.")),
+    };
+    let (diameter, long) = (
+        length("peg_diameter", diameter)?,
+        length("peg_length", long)?,
+    );
+    if diameter < 2.0 || long <= 0.0 {
+        return Err(failed(
+            "A peg needs a length, and a diameter of at least 2 mm.",
+        ));
+    }
+    if min_wall < 0.4 {
+        return Err(failed("The minimum wall must be at least 0.4 mm."));
+    }
+    if depth_clearance < 0.0 || lead_in < 0.0 {
+        return Err(failed("Depth clearance and lead-in cannot be negative."));
+    }
+    if clearance < -0.2 {
+        return Err(failed(
+            "That clearance is tighter than any printer can press together.",
+        ));
+    }
+    Ok(ClipSpec {
+        arm_width: 0.0,
+        slot: 0.0,
+        thickness: 0.0,
+        engagement: 0.0,
+        bridge: 0.0,
+        barb: 0.0,
+        removal_angle: 0.0,
+        clearance,
+        depth_clearance,
+        lead_in,
+        min_wall,
+        style: 3,
+        key_width: diameter,
+        key_thickness: 0.0,
+        key_length: long,
+        bump: 0.0,
+    })
 }
 
 fn dimensions(ctx: &Context<'_>, style: u8) -> Result<ClipSpec, StepError> {
@@ -650,10 +713,10 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<BTreeMap<String, Shape>, StepEr
     if name_a.is_empty() || name_b.is_empty() || name_a == name_b {
         return Err(failed("Joining needs faces on two different parts."));
     }
-    let clip = if code == 2 {
-        key(ctx)?
-    } else {
-        dimensions(ctx, code as u8)?
+    let clip = match code {
+        2 => key(ctx)?,
+        3 => peg(ctx)?,
+        _ => dimensions(ctx, code as u8)?,
     };
     let JointParts {
         body_a,

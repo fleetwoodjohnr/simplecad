@@ -19,6 +19,7 @@
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <TopoDS.hxx>
@@ -37,7 +38,7 @@ constexpr double facing = -0.9994;
 constexpr double touching = 0.05;
 // The least shared area worth suggesting, about the smallest snap tab's footprint, mm².
 constexpr double smallest_seam = 10.0;
-enum Style : std::uint8_t { printed_connector = 0, snap_tab = 1, tab_slot = 2 };
+enum Style : std::uint8_t { printed_connector = 0, snap_tab = 1, tab_slot = 2, round_peg = 3 };
 
 struct Dimensions {
   double shank;
@@ -52,6 +53,12 @@ struct Dimensions {
 
 Dimensions dimensions(const ClipSpec &s) {
   const double lead = 2 * s.lead_in + 0.8;
+  if (s.style == round_peg) {
+    // `key_width` is the peg's diameter and `key_length` its length.
+    const double hole = s.key_width + s.clearance;
+    const double wall = std::max(hole + 2 * s.min_wall, hole + lead);
+    return {0, hole, hole, hole, s.key_length, s.key_length + s.depth_clearance, wall, wall};
+  }
   if (s.style == tab_slot) {
     const double mouth = s.key_width + s.clearance, across = s.key_thickness + s.clearance;
     const double footprint_across = s.key_thickness + 2 * s.bump + s.clearance;
@@ -197,11 +204,33 @@ std::unique_ptr<Shape> connector(const ClipSpec &s, const Dimensions &d) {
   return clean;
 }
 
-/** What stands proud of the male face (snap tab, tab & slot), rooted 0.3 mm into it. */
+/** The peg's hole: its diameter plus the clearance (a press fit's is below zero), with the lead-in at its mouth. */
+TopoDS_Shape peg_hole(const ClipSpec &s, const Dimensions &d) {
+  const double radius = d.mouth_width / 2;
+  TopoDS_Shape hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -0.02), gp::DZ()), radius, d.depth + 0.02).Shape();
+  if (s.lead_in > 0) {
+    const auto mouth = BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(0, 0, -0.02), gp::DZ()),
+                                            radius + s.lead_in + 0.02, radius, s.lead_in + 0.02).Shape();
+    hole = boolean<BRepAlgoAPI_Fuse>(hole, mouth);
+  }
+  return hole;
+}
+
+/** What stands proud of the male face (snap tab, tab & slot, peg), rooted 0.3 mm into it. */
 TopoDS_Shape male_half(const ClipSpec &s, const Dimensions &d) {
   constexpr double root = 0.3;
   TopoDS_Shape part;
-  if (s.style == tab_slot) {
+  if (s.style == round_peg) {
+    // The tip is chamfered to start into the hole, but never to a point.
+    const double radius = s.key_width / 2;
+    const double chamfer = std::min({s.lead_in, radius / 2, s.key_length / 2});
+    part = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -root), gp::DZ()), radius, s.key_length - chamfer + root).Shape();
+    if (chamfer > 0) {
+      const auto tip = BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(0, 0, s.key_length - chamfer), gp::DZ()),
+                                            radius, radius - chamfer, chamfer).Shape();
+      part = boolean<BRepAlgoAPI_Fuse>(part, tip);
+    }
+  } else if (s.style == tab_slot) {
     part = box(s.key_width, s.key_thickness, -root, s.key_length + root);
     for (const auto &bump : key_bumps(s, 0, 0)) part = boolean<BRepAlgoAPI_Fuse>(part, bump);
   } else {
@@ -674,13 +703,14 @@ ClipOutput clip_connectors(const Shape &body_a, const Shape &body_b,
   if (layout.empty(seam.get()) || layout.area(seam.get()) < 1e-6) {
     throw std::runtime_error("The two faces do not overlap.");
   }
-  if (clip.style > tab_slot) throw std::runtime_error("Unknown joint style.");
+  if (clip.style > round_peg) throw std::runtime_error("Unknown joint style.");
   const auto d = dimensions(clip);
   const auto picks = plan(layout, seam.get(), d, placement, frame_b, manual_points);
   const bool connectors = clip.style == printed_connector;
   const auto clip_shape = connectors ? connector(clip, d) : nullptr;
   const auto part = connectors ? TopoDS_Shape() : male_half(clip, d);
-  const auto pocket = clip.style == tab_slot ? key_pocket(clip, d) : socket(clip, d);
+  const auto pocket = clip.style == tab_slot ? key_pocket(clip, d)
+      : clip.style == round_peg ? peg_hole(clip, d) : socket(clip, d);
   const auto check = box(d.wall_width, d.wall_thickness, 0.05, d.depth + clip.min_wall - 0.05);
   gp_Trsf mirror;
   mirror.SetMirror(gp_Ax2(gp::Origin(), gp::DZ()));

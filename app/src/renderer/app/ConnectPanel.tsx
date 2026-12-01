@@ -1,9 +1,12 @@
 // Connect (brief §6): the joints, each by name with a drawing and a line on what it is. Choosing one opens its tool
 // with the faces already found where they can be told.
+import fits from '../../../../data/fits.json'
 import type { ClipJointEdit, HINGE_TYPES } from '@/shared/engine-protocol'
 import { Btn } from '../ui'
 
 type ClipInputs = ClipJointEdit['clipJoint']['inputs']
+/** A fit's settings, with its shipped clearance until the printer's calibration is read. */
+const fit = (name: 'snug' | 'press' | 'sliding') => ({ clearance_preset: name, clearance: String(fits.fits[name].clearance) })
 export type Joint = { id: string; name: string; about: string; draw: [string, string] } & (
   { tool: 'clip'; inputs: Partial<ClipInputs> } | { tool: 'hinge'; type: typeof HINGE_TYPES[number] } | { tool: 'thread' })
 
@@ -19,13 +22,19 @@ export const JOINTS: { group: string; joints: Joint[] }[] = [
     { id: 'connector', name: 'Printed connector', about: 'Separate printed clips in a pocket in each part', tool: 'clip',
       inputs: { style: 'connector' }, draw: ['M17 6h6v16h-6zM14 8h12v3H14zM14 17h12v3H14z', 'M2 2h36v11H27v-7H13v7H2zM2 15h11v7h14v-7h11v11H2z'] }
   ] },
+  { group: 'Pegs', joints: [
+    { id: 'peg', name: 'Peg & hole', about: 'Round pegs on one part drop into holes in the other', tool: 'clip',
+      inputs: { style: 'peg', ...fit('snug') }, draw: ['M2 2h36v10H23v11l-2 2h-2l-2-2V12H2z', 'M2 13h14v14h8V13h14v14H2z'] },
+    { id: 'press_peg', name: 'Press-fit peg', about: 'A peg a little bigger than its hole, pushed in to stay', tool: 'clip',
+      inputs: { style: 'peg', ...fit('press') }, draw: ['M2 2h36v10H24v11l-2 2h-4l-2-2V12H2z', 'M2 13h14v14h8V13h14v14H2z'] }
+  ] },
   { group: 'Sliding', joints: [
     { id: 'dovetail', name: 'Dovetail', about: 'A flared rail slides into a matching channel', tool: 'clip',
-      inputs: { style: 'dovetail', clearance_preset: 'sliding' }, draw: ['M2 2h36v10H23l5 9H12l5-9H2z', 'M2 13h14l-6 10h20l-6-10h14v14H2z'] },
+      inputs: { style: 'dovetail', ...fit('sliding') }, draw: ['M2 2h36v10H23l5 9H12l5-9H2z', 'M2 13h14l-6 10h20l-6-10h14v14H2z'] },
     { id: 't_rail', name: 'T-rail', about: 'A T-shaped rail, held every way but along it', tool: 'clip',
-      inputs: { style: 't_rail', clearance_preset: 'sliding' }, draw: ['M2 2h36v10H23v6h6v5H11v-5h6v-6H2z', 'M2 13h14v4h-6v7h20v-7h-6v-4h14v14H2z'] },
+      inputs: { style: 't_rail', ...fit('sliding') }, draw: ['M2 2h36v10H23v6h6v5H11v-5h6v-6H2z', 'M2 13h14v4h-6v7h20v-7h-6v-4h14v14H2z'] },
     { id: 'tongue_groove', name: 'Tongue & groove', about: 'A straight tongue in a groove, to line parts up', tool: 'clip',
-      inputs: { style: 'tongue_groove', clearance_preset: 'sliding' }, draw: ['M2 2h36v10H24v9h-8v-9H2z', 'M2 13h13v9h10v-9h13v14H2z'] }
+      inputs: { style: 'tongue_groove', ...fit('sliding') }, draw: ['M2 2h36v10H24v9h-8v-9H2z', 'M2 13h13v9h10v-9h13v14H2z'] }
   ] },
   { group: 'Hinges', joints: [
     { id: 'pin', name: 'Pin joint', about: 'Knuckles on both parts around a separate printed pin', tool: 'hinge', type: 'pin',

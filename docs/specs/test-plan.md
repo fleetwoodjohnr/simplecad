@@ -10,7 +10,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 3 | One codebase, clean structure, one version source | a Python app beside the Electron app; a second version number at 0.4.4 | partial: `App.tsx` still holds several tool panels, and the final audit remains |
 | 4 | Copy, cut, paste, duplicate | missing | open |
 | 5 | Stack and Align as 0.2.0 | target-face dropdown; no line-up Align | done (`stack.rs`, `stack.spec.ts`, `align.spec.ts`, `lineUp.test.ts`); picking two particular edges to join isn't offered |
-| 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | partial: one Connect tool over the existing joints, faces found, two-colour X-ray (`connect.rs`, `connect.spec.ts`). Open: peg and screw joints, placing and editing each connector, per-connector checks |
+| 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | partial: one Connect tool over the existing joints, faces found, two-colour X-ray (`connect.rs`, `connect.spec.ts`). Peg & hole and press fit added. Open: screw joints, placing and editing each connector, per-connector checks |
 | 7 | Contextual panels sized to content | fixed width, leftover height caps | done: `panels.spec.ts`. The remaining tool panels still live in `App.tsx` until Stack, Align and Connect are rebuilt |
 | 8 | Edit, replace and remove face textures | parameters editable only | open |
 | 9 | No history limit | 100 edits per session | partial: limit removed and growth cut; crash recovery still replays every edit; the 3,000-operation run and the window Undo timing are still to do |
@@ -23,7 +23,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 16 | Object colour | stored, never shown or edited | open |
 | 17 | X-ray and wireframe, per object and project | missing | done: `display.test.ts`, `display.spec.ts`. The five modes per part or several, and the project's from the toolbar; hiding is as before. View settings, hiding included, are not saved with the project |
 | 18 | Reliable, atomic deletion | reported inconsistent | done: `delete_dependents.rs`, `delete.spec.ts`. On large projects, the question takes up to 8–24 s to appear (below) |
-| 19 | Simpler workflows | | open |
+| 19 | Simpler workflows | | open. Noted for it: History's Edit looks clickable while the app is busy (e.g. while a restarted engine reloads) and silently does nothing |
 | 20 | Real parametric features, shared infrastructure | | open |
 | 21 | Performance, measured | | partial: history memory and save time (below) |
 | 22 | Tests for every requirement | | open |
@@ -723,6 +723,9 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   tests passed, Align's included. macOS Intel failed the snap-point speed check at 718 ms against its 500 ms limit.
   The limit is now 3 s (`f485522`; the slow method it guards against took 13 s on a fast machine). Because of that
   failure, the later Intel checks and the Linux packages didn't run. The next dry run covers them.
+- **46614759541** (`214656a`: Connect): Windows, Ubuntu and the Linux window tests passed. The macOS Intel thread
+  test and the macOS arm64 Align test failed on slow machines: a 4.8–5.0 s cut against a 5 s limit, and a click
+  while a restarted engine was still reloading (reproduced by pausing it). Both tests were fixed in `47005da`.
 
 ### Phase 4, Stack, 2026-12-01
 
@@ -823,5 +826,23 @@ Still to do: clearance measured for each type, peg and hole (press fit), screw, 
 connectors, per-connector checks, assembled/separated previews, and editing connector positions.
 
 Local gate: 172 engine tests, typecheck, 86 unit tests, 179/179 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` 15/15 PASS, originals unchanged.
+
+### Phase 4, Connect: Peg & hole, 2026-12-01
+
+A new clip style, `peg`: round pegs on the first part, with chamfered tips, and holes with a lead-in in the second.
+It's laid out, checked against the walls and edited like the other clips. Sizes are 3 × 4, 5 × 6 and 8 × 9 mm,
+estimates for a 0.4 mm nozzle. The gallery offers Peg & hole (snug) and Press-fit peg. The calibrated fit sets the
+hole against the peg (press is −0.05 mm, a slightly smaller hole). A peg step saves no retention or material, so
+History doesn't offer them. Sliding and peg choices start at their fit's shipped clearance, so a quick Apply can't
+use snug's value before your calibration is read.
+
+Tests (`connect.rs`): the clips that already existed build as recorded before the change (volume and face count,
+three sizes each). A snug peg assembles with no overlap and starts to bind only when shifted past half its
+clearance. A press fit overlaps by the expected ring, within 20%. `connect.spec.ts`: both gallery choices, Apply and
+History editing.
+Screenshots of the gallery at 800×600 in both themes.
+
+Local gate: 174 engine tests, typecheck, 86 unit tests, 180/180 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged.
 

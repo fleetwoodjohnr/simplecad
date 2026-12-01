@@ -17,7 +17,7 @@ export const defaultSlide: SlideSettings = {
   rail_width: '8', rail_height: '3', rail_angle: '15', rail_length: '0'
 }
 const options = {
-  style: [['snap_tab', 'Snap tab'], ['connector', 'Printed connector'], ['tab_slot', 'Tab & slot'],
+  style: [['snap_tab', 'Snap tab'], ['connector', 'Printed connector'], ['tab_slot', 'Tab & slot'], ['peg', 'Peg & hole'],
     ['dovetail', 'Dovetail rail'], ['t_rail', 'T-rail'], ['tongue_groove', 'Tongue & groove']],
   size: [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']],
   retention: [['easy', 'Easy to separate'], ['standard', 'Standard hold'], ['firm', 'Firm hold']],
@@ -102,7 +102,8 @@ export function ClipJointPanel({ preset, busy, picked, fits, onClear, onChange, 
       {inputs.removal_angle !== undefined && <label className="grid gap-1">Removal ramp angle (°, 10 to 70)
         <input className={inputCls} value={inputs.removal_angle} disabled={busy} onChange={(event) => set({ removal_angle: event.target.value })} />
       </label>}
-      {(Object.keys(options) as (keyof typeof options)[]).filter((key) => key !== 'style' && !(sliding && pushOnly.has(key))).map((key) => <label key={key} className="grid gap-1">
+      {(Object.keys(options) as (keyof typeof options)[]).filter((key) => key !== 'style' && !(sliding && pushOnly.has(key)) &&
+        !(inputs.style === 'peg' && (key === 'retention' || key === 'material'))).map((key) => <label key={key} className="grid gap-1">
         {{ style: 'Style', size: 'Size', retention: 'Retention', material: 'Material', clearance_preset: 'Fit' }[key]}
         <select className={inputCls} value={inputs[key]} disabled={busy} onChange={(event) => set({ [key]: event.target.value } as Partial<Inputs>)}>
           {options[key].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
