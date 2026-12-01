@@ -28,7 +28,8 @@ export const test = base.extend<{ cleanup: void }>({
           /* a test that quit the app itself */
         }
         const exited = !child || child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : once(child, 'exit').then(() => {})
-        await Promise.race([a.evaluate(({ app }) => app.exit(0)).catch(() => {}), new Promise((r) => setTimeout(r, 5000))])
+        // What a test copied is left behind on Windows and macOS when the app exits, for the next test to paste.
+        await Promise.race([a.evaluate(({ app, clipboard }) => { clipboard.clear(); app.exit(0) }).catch(() => {}), new Promise((r) => setTimeout(r, 5000))])
         try {
           if (child?.exitCode === null) child.kill('SIGKILL')
         } catch {
