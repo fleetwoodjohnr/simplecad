@@ -388,9 +388,9 @@ export function Viewport(props: Props) {
       grown = true
       draw()
     })
-    /** Handles under the tool's panel are brought beside it by moving the view: as they appear, after Fit view, and
-     * whenever the panel changes size while it covers one, also after the user has turned the view. Never during a
-     * handle's drag, and not merely because the user turns the view. */
+    /** Handles under the tool's panel are brought beside it by moving the view: as they appear (or when they appear
+     * outside the view altogether), after Fit view, and whenever the panel changes size while it covers one, also after
+     * the user has turned the view. Never during a handle's drag, and not merely because the user turns the view. */
     let cleared = ''
     const clearHandles = () => {
       const key = current.current.keepClear ?? ''
@@ -398,20 +398,29 @@ export function Viewport(props: Props) {
       const dots = current.current.handles?.flatMap((h) => h.at) ?? []
       if (!key) cleared = ''
       if (!key || !panel || !dots.length || handleDrag.current || (key === cleared && !grown)) return
+      const appearing = key !== cleared
       cleared = key
       grown = false
       const [view_, box] = [canvas.getBoundingClientRect(), panel.getBoundingClientRect()]
       // With a margin the size of a dot.
       const [left, right, top, bottom] = [box.left - view_.left - 16, box.right - view_.left + 16, box.top - view_.top - 16, box.bottom - view_.top + 16]
       const points = dots.map((dot) => toScreen(new Vector3(...dot)))
-      if (!points.some((at) => at.x > left && at.x < right && at.y > top && at.y < bottom)) return
+      const covered = (at: Vector2) => at.x > left && at.x < right && at.y > top && at.y < bottom
+      const outside = (at: Vector2) => at.x < 0 || at.x > width || at.y < 0 || at.y > height
+      if (!points.some((at) => covered(at) || (appearing && outside(at)))) return
       const room = left > width - right ? [0, left] : [right, width]
       if (room[1] - room[0] < 60) return
-      const middle = points.reduce((sum, at) => sum.add(at), new Vector2()).divideScalar(points.length)
-      const move = new Vector2((room[0] + room[1]) / 2, height / 2).sub(middle)
-      const perPixel = view.current!.mmPerPx(dots[0])
-      const across = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(-move.x * perPixel)
-      const by = across.add(new Vector3().setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(move.y * perPixel))
+      // The view slides so the dots' middle lands in the middle of the room. Their depth is measured along the view:
+      // the straight-line distance to a point far off it is much longer, and the view overshot to the other side.
+      const middle = dots.reduce((sum, dot) => sum.add(new Vector3(...dot)), new Vector3()).divideScalar(dots.length)
+      const forward = camera.getWorldDirection(new Vector3())
+      const ahead = middle.clone().sub(camera.position).dot(forward)
+      // Dots behind the camera come to the distance the view turns about.
+      const depth = ahead > 0 ? ahead : camera.position.distanceTo(controls.target)
+      const perPixel = 2 * depth * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, height)
+      const wanted = camera.position.clone().addScaledVector(forward, depth)
+        .addScaledVector(new Vector3().setFromMatrixColumn(camera.matrixWorld, 0), ((room[0] + room[1]) / 2 - width / 2) * perPixel)
+      const by = middle.sub(wanted)
       camera.position.add(by)
       controls.target.add(by)
       controls.update()

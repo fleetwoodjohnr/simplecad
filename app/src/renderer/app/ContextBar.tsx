@@ -27,7 +27,7 @@ const icons: Partial<Record<BarTool, LucideIcon>> = {
 // Each selection's tools, as 0.2.0 ordered them: the likeliest first on the bar, the rest behind ⋯.
 const lists: Record<SelectionKind, [BarTool[], BarTool[]]> = {
   face: [['hole', 'sketch', 'text', 'shell'], ['vent', 'faceTexture', 'offsetPlane', 'stack', 'measure']],
-  curvedFace: [['thread', 'shell'], ['faceTexture', 'stack', 'measure']],
+  curvedFace: [['thread', 'hole', 'shell'], ['faceTexture', 'stack', 'measure']],
   // The edge form leads (Round or Bevel, a size, its handle on the edge); the full Fillet and Chamfer panels are behind ⋯.
   edge: [['measure'], ['fillet', 'chamfer']],
   part: [['move', 'rotate', 'scale', 'split', 'measure', 'hide', 'delete'], ['mirror', 'rectangularPattern', 'circularPattern', 'draft']],

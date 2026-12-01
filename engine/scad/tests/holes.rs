@@ -45,6 +45,10 @@ impl Part {
 
     /// Drills the top face of a copy of the part, as the window does: the result, with what the step reported.
     fn drill(&self, extra: Value) -> Result<(Part, Option<Value>), String> {
+        self.drill_face(self.face(2), extra)
+    }
+
+    fn drill_face(&self, index: u32, extra: Value) -> Result<(Part, Option<Value>), String> {
         let mut inputs = json!({ "style": "simple", "depth_mode": "through", "diameter": "6 mm" });
         for (key, value) in extra.as_object().unwrap() {
             inputs[key] = value.clone();
@@ -53,7 +57,7 @@ impl Part {
         let picked = PickedFace {
             name: &self.name,
             shape: &self.shape,
-            index: self.face(2),
+            index,
         };
         let (shape, note) =
             scad::rebuild::create_noted_face_feature(&mut model, picked, "hole", inputs, None)?;
@@ -307,4 +311,249 @@ fn a_click_a_hair_off_the_face_still_counts() {
 fn the_preview_names_the_middle_the_numbers_are_measured_from() {
     let (_, note) = Part::block().drill(json!({ "spots": true })).unwrap();
     assert_eq!(note.unwrap()["joints"]["middle"], json!([0.0, 0.0]));
+}
+
+/// A part's round faces cut inward: each one's radius, a point on its axis and the axis direction.
+fn bores(part: &Part) -> Vec<(f64, [f64; 3], [f64; 3])> {
+    (0..occt::faces(&part.shape).unwrap().len() as u32)
+        .filter_map(|i| {
+            let face = occt::sub_face(&part.shape, i).unwrap();
+            let data = occt::cylinder_data(&face).unwrap();
+            (data.cylindrical && data.internal).then_some((
+                data.radius,
+                data.origin,
+                data.direction,
+            ))
+        })
+        .collect()
+}
+
+/// Whether some bore of radius `radius` has its axis along `along` through `through`.
+fn bored(part: &Part, radius: f64, through: [f64; 3], along: [f64; 3]) -> bool {
+    bores(part).iter().any(|(r, point, direction)| {
+        let parallel: f64 = (0..3).map(|i| direction[i] * along[i]).sum();
+        let off: [f64; 3] = std::array::from_fn(|i| through[i] - point[i]);
+        let on: f64 = (0..3).map(|i| off[i] * along[i]).sum();
+        let miss: f64 = (0..3).map(|i| (off[i] - on * along[i]).powi(2)).sum();
+        (r - radius).abs() < 1e-3 && parallel.abs() > 0.999 && miss < 1e-6
+    })
+}
+
+/// The face of the part that's a cylinder of `radius`, inside (a bore) or out.
+fn round_face(part: &Part, radius: f64, internal: bool) -> u32 {
+    (0..occt::faces(&part.shape).unwrap().len() as u32)
+        .find(|&i| {
+            let data = occt::cylinder_data(&occt::sub_face(&part.shape, i).unwrap()).unwrap();
+            data.cylindrical && data.internal == internal && (data.radius - radius).abs() < 1e-6
+        })
+        .unwrap()
+}
+
+/// On a cylinder's side the hole goes where it was clicked, straight in toward the axis, and History can move it along.
+#[test]
+fn a_hole_on_a_round_side_points_at_the_axis_and_moves_along_it() {
+    let rod = Part::new("cylinder", json!({ "radius": "10 mm", "height": "20 mm" }));
+    let side = round_face(&rod, 10.0, false);
+    // Clicked on the side at +Y, 7 up.
+    let (drilled, note) = rod
+        .drill_face(
+            side,
+            json!({ "click": [0.0, 10.0, 7.0], "diameter": "4 mm", "spots": true }),
+        )
+        .unwrap();
+    assert!(
+        bored(&drilled, 2.0, [0.0, 0.0, 7.0], [0.0, 1.0, 0.0]),
+        "{:?}",
+        bores(&drilled)
+    );
+    let round = note.unwrap()["round"].clone();
+    assert_eq!(round["status"], "ok", "{round}");
+    assert!(
+        close(round["around"].as_f64().unwrap(), 90.0)
+            && close(round["along"].as_f64().unwrap(), 7.0),
+        "{round}"
+    );
+    let (drilled, _) = rod
+        .drill_face(
+            side,
+            json!({ "click": [0.0, 10.0, 7.0], "diameter": "4 mm" }),
+        )
+        .unwrap();
+    let saved = drilled.inputs();
+    assert!(
+        saved["curved"] == true && saved.get("click").is_none(),
+        "{saved}"
+    );
+
+    let mut model = drilled.model.clone();
+    let id = model.payload["bodies"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let shown = HashMap::from([(id, drilled.shape.clone())]);
+    let step = model.steps().pop().unwrap();
+    assert!(step.face_settings.unwrap().contains_key("along"));
+    let report = model
+        .edit_step_settings(
+            &step.id,
+            [("along".to_string(), "15 mm".to_string())].into(),
+            &[],
+            &shown,
+        )
+        .unwrap();
+    let moved = Part {
+        model,
+        name: drilled.name,
+        shape: report.bodies[0].shape.clone().unwrap(),
+    };
+    assert!(
+        bored(&moved, 2.0, [0.0, 0.0, 15.0], [0.0, 1.0, 0.0]),
+        "{:?}",
+        bores(&moved)
+    );
+}
+
+/// Inside a tube's bore the hole goes outward into the wall.
+#[test]
+fn a_hole_inside_a_bore_goes_into_the_wall() {
+    let tube = Part::new(
+        "tube",
+        json!({ "outer_radius": "20 mm", "inner_radius": "10 mm", "height": "20 mm" }),
+    );
+    let bore = round_face(&tube, 10.0, true);
+    let (drilled, _) = tube
+        .drill_face(bore, json!({ "click": [10.0, 0.0, 10.0], "diameter": "4 mm", "depth_mode": "blind", "depth": "5 mm" }))
+        .unwrap();
+    let removed = tube.volume() - drilled.volume();
+    assert!(
+        (removed - PI * 4.0 * 5.0).abs() < 0.03 * PI * 20.0,
+        "{removed}"
+    );
+    assert!(
+        bored(&drilled, 2.0, [0.0, 0.0, 10.0], [1.0, 0.0, 0.0]),
+        "{:?}",
+        bores(&drilled)
+    );
+}
+
+#[test]
+fn a_round_side_refuses_a_hole_too_wide_for_it_and_warns_at_its_ends() {
+    let rod = Part::new("cylinder", json!({ "radius": "5 mm", "height": "20 mm" }));
+    let side = round_face(&rod, 5.0, false);
+    let error = rod
+        .drill_face(
+            side,
+            json!({ "click": [5.0, 0.0, 10.0], "diameter": "12 mm" }),
+        )
+        .err()
+        .unwrap();
+    assert!(error.contains("doesn't fit a round side"), "{error}");
+    let (_, note) = rod
+        .drill_face(
+            side,
+            json!({ "click": [5.0, 0.0, 19.5], "diameter": "4 mm", "spots": true }),
+        )
+        .unwrap();
+    let round = note.unwrap()["round"].clone();
+    assert_eq!(round["status"], "thin", "{round}");
+    assert!(round["why"].as_str().unwrap().contains("end"), "{round}");
+    // Past the end there is nothing to drill: the preview says so, and Apply is refused with the same words.
+    let past = json!({ "curved": true, "around": "0", "along": "30 mm", "diameter": "4 mm", "spots": true });
+    let (_, note) = rod.drill_face(side, past).unwrap();
+    assert_eq!(note.unwrap()["round"]["status"], "invalid");
+    let past = json!({ "curved": true, "around": "0", "along": "30 mm", "diameter": "4 mm" });
+    let error = rod.drill_face(side, past).err().unwrap();
+    assert!(error.contains("off the round face"), "{error}");
+}
+
+/// A countersink in a bore keeps its width at the wall and its angle, though the drill starts inside the bore.
+#[test]
+fn a_countersink_inside_a_bore_keeps_its_angle() {
+    let tube = Part::new(
+        "tube",
+        json!({ "outer_radius": "20 mm", "inner_radius": "10 mm", "height": "20 mm" }),
+    );
+    let bore = round_face(&tube, 10.0, true);
+    let (drilled, _) = tube
+        .drill_face(
+            bore,
+            json!({ "click": [10.0, 0.0, 10.0], "style": "countersink", "diameter": "4 mm",
+            "countersink_diameter": "12 mm", "countersink_angle": "90" }),
+        )
+        .unwrap();
+    // 5.5 mm above the hole's own axis, a 90° countersink 12 mm wide at the wall reaches 0.5 mm into it.
+    let hit = occt::first_ray_hit(&drilled.shape, &[0.0, 0.0, 15.5], &[1.0, 0.0, 0.0]).unwrap();
+    assert!((hit - 10.5).abs() < 0.02, "{hit}");
+}
+
+/// A bore drilled from the top has its own axis pointing down; the distance along it still counts from the bottom.
+#[test]
+fn the_distance_along_a_round_face_counts_from_its_lower_end() {
+    let (bored_block, _) = Part::block().drill(json!({ "diameter": "12 mm" })).unwrap();
+    let face = round_face(&bored_block, 6.0, true);
+    let axis = occt::cylinder_data(&occt::sub_face(&bored_block.shape, face).unwrap()).unwrap();
+    assert!(
+        axis.direction[2] < 0.0,
+        "this test needs a bore whose axis points down: {:?}",
+        axis.direction
+    );
+    let bounds = occt::bounds(&bored_block.shape).unwrap();
+    let centre = [(bounds[0] + bounds[3]) / 2.0, (bounds[1] + bounds[4]) / 2.0];
+    let click = [centre[0] + 6.0, centre[1], bounds[2] + 3.0];
+    let (crossed, _) = bored_block
+        .drill_face(face, json!({ "click": click, "diameter": "3 mm" }))
+        .unwrap();
+    assert_eq!(crossed.inputs()["along"], "3 mm", "{}", crossed.inputs());
+    assert!(
+        bored(
+            &crossed,
+            1.5,
+            [centre[0], centre[1], bounds[2] + 3.0],
+            [1.0, 0.0, 0.0]
+        ),
+        "{:?}",
+        bores(&crossed)
+    );
+}
+
+/// One hole, moved off the face: the preview still answers, with its rating and the part undrilled.
+#[test]
+fn a_preview_with_nothing_to_drill_still_rates() {
+    let (same, note) = Part::block()
+        .drill(json!({ "positions": [[100.0, 0.0]], "spots": true }))
+        .unwrap();
+    assert_eq!(note.unwrap()["joints"]["spots"][0]["status"], "invalid");
+    assert!((same.volume() - 24_000.0).abs() < 1e-6);
+}
+
+/// The other styles drill on round sides too: a recess and a printed thread, each leaving one sound part.
+#[test]
+fn round_sides_take_recessed_and_threaded_holes() {
+    let tube = Part::new(
+        "tube",
+        json!({ "outer_radius": "20 mm", "inner_radius": "10 mm", "height": "20 mm" }),
+    );
+    for (face, x) in [
+        (round_face(&tube, 20.0, false), 20.0),
+        (round_face(&tube, 10.0, true), 10.0),
+    ] {
+        let place = json!({ "click": [x, 0.0, 10.0], "diameter": "6 mm" });
+        let (plain, _) = tube.drill_face(face, place.clone()).unwrap();
+        for style in ["counterbore", "threaded"] {
+            let mut settings = place.clone();
+            settings["style"] = json!(style);
+            let (made, _) = tube
+                .drill_face(face, settings)
+                .unwrap_or_else(|error| panic!("{style} at {x}: {error}"));
+            assert_eq!(occt::solid_count(&made.shape), 1, "{style} at {x}");
+            let (removed, bore) = (
+                tube.volume() - made.volume(),
+                tube.volume() - plain.volume(),
+            );
+            assert!(
+                removed > 0.6 * bore && removed < 4.0 * bore,
+                "{style} at {x}: {removed} against {bore}"
+            );
+        }
+    }
 }

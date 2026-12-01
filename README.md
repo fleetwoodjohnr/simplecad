@@ -12,7 +12,7 @@ and every dimension accepts an expression as readily as a number.
 | **Make** | Boxes, cylinders and the other basic shapes without sketching; sketches with constraints for extrude, revolve, sweep and loft; 3D text; construction planes, axes and points |
 | **Change** | Click and drag to move or turn; push and pull faces; fillet, chamfer, shell, draft; split, combine, mirror, pattern, scale; face textures and vents; replace a section |
 | **Place** | Stack & Place on a face; Arrange in rows, grids, circles and other patterns |
-| **Join** | Simple, counterbored, countersunk and threaded holes; printable threads and matching parts; clip joints and sliding rails; hinges |
+| **Join** | Simple, counterbored, countersunk and threaded holes, dragged or typed into place on flat faces and round sides; printable threads and matching parts; clip joints and sliding rails; hinges |
 | **Check** | Measure points, edges, faces and bodies; print checks; fit and clearance calibration; thread test gauges |
 | **Files** | `.scad3` projects with full editable history. Imports STEP, B-Rep, IGES, STL, OBJ, 3MF, glTF and OpenSCAD (needs OpenSCAD installed). Exports STEP, STL, OBJ and 3MF; sends to your slicer |
 | **Keeps your work** | Autosave and crash recovery; the geometry engine runs in its own process, so a failed operation does not take the window with it |

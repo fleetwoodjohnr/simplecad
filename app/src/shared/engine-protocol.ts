@@ -42,6 +42,15 @@ export interface DisplayShape extends MeshData {
   moved?: number[]
   /** A joint preview's spots on the second part's face, each rated, for placing joints by hand. */
   joints?: JointNote
+  /** A preview of a hole in a round side: where it goes, and how that rates. */
+  round?: RoundNote
+}
+
+/** A hole aimed at a cylinder's axis: `around` degrees about it and `along` mm up it from the face's lower end (the
+ * face is `length` long), with that point in the model and the axis. */
+export interface RoundNote {
+  at: Vec3; axis: Vec3; around: number; along: number; length: number; radius: number
+  status: JointSpot['status']; why: string
 }
 
 /** Where a joint goes: its two numbers on the face (from its centre, along `u` and `v` of the note), the same point in
@@ -344,6 +353,9 @@ export interface HoleSettings extends Omit<ThreadSettings, 'length' | 'resize'> 
   thread_length: string
   /** The holes' places on the face as JSON pairs, from its middle; the middle when absent. */
   positions?: string
+  /** On a round side instead: the angle about its axis and the distance up it. Where it was clicked when absent. */
+  around?: string
+  along?: string
 }
 export type FaceOperation =
   | { faceOperation: 'offset_plane'; settings: { distance: string } }
@@ -817,6 +829,7 @@ function isFaceEdit(value: unknown): value is FaceEdit {
       [h.diameter, h.depth, h.counterbore_diameter, h.counterbore_depth,
         h.countersink_diameter, h.countersink_angle, h.thread_length].every(short) &&
       (h.positions === undefined || (typeof h.positions === 'string' && h.positions.length <= 4096)) &&
+      [h.around, h.along].every((value) => value === undefined || short(value)) &&
       // How places rate is a preview's question, asked by the engine's side; never the window's to send.
       !('spots' in h) &&
       (h.depth_mode === 'to_object' ? isIndex(edit.untilBody) && edit.untilBody < MAX_BODIES : edit.untilBody === undefined) &&

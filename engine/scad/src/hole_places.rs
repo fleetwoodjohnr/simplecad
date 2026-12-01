@@ -108,3 +108,112 @@ pub(crate) fn rate(
     }
     ratings
 }
+
+/// A cylinder's side, for holes aimed at its axis: places are an angle about the axis and a distance along it from
+/// the face's lower end (for a level axis, the end toward -X, or -Y). The angle starts at +X for an upright cylinder,
+/// and at the top for one lying down.
+pub(crate) struct RoundFace {
+    origin: [f64; 3],
+    pub(crate) axis: [f64; 3],
+    x: [f64; 3],
+    y: [f64; 3],
+    pub(crate) radius: f64,
+    pub(crate) length: f64,
+    /// A bore, drilled outward into the wall around it.
+    pub(crate) internal: bool,
+}
+
+impl RoundFace {
+    pub(crate) fn of(face: &occt::Shape) -> Option<Self> {
+        let data = occt::cylinder_data(face)
+            .ok()
+            .filter(|data| data.cylindrical)?;
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let unit = |a: [f64; 3]| a.map(|value| value / dot(a, a).sqrt());
+        let mut axis = unit(data.direction);
+        let mut origin = data.origin;
+        // The kernel's own axis may point either way (a drilled bore's points down).
+        let decides = [axis[2], axis[0], axis[1]]
+            .into_iter()
+            .find(|part| part.abs() > 1e-6);
+        if decides.is_some_and(|part| part < 0.0) {
+            origin = std::array::from_fn(|i| origin[i] + axis[i] * data.length);
+            axis = axis.map(|part| -part);
+        }
+        let start = if axis[2].abs() >= 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        let lean = dot(start, axis);
+        let x = unit(std::array::from_fn(|i| start[i] - lean * axis[i]));
+        let y = [
+            axis[1] * x[2] - axis[2] * x[1],
+            axis[2] * x[0] - axis[0] * x[2],
+            axis[0] * x[1] - axis[1] * x[0],
+        ];
+        Some(RoundFace {
+            origin,
+            axis,
+            x,
+            y,
+            radius: data.radius,
+            length: data.length,
+            internal: data.internal,
+        })
+    }
+
+    /// The way out from the axis at `around` degrees.
+    fn radial(&self, around: f64) -> [f64; 3] {
+        let (sin, cos) = around.to_radians().sin_cos();
+        std::array::from_fn(|i| cos * self.x[i] + sin * self.y[i])
+    }
+
+    pub(crate) fn point(&self, around: f64, along: f64) -> [f64; 3] {
+        let out = self.radial(around);
+        std::array::from_fn(|i| self.origin[i] + self.axis[i] * along + out[i] * self.radius)
+    }
+
+    /// The way into the material at `around`: toward the axis, or away from it in a bore.
+    pub(crate) fn inward(&self, around: f64) -> [f64; 3] {
+        let out = self.radial(around);
+        if self.internal {
+            out
+        } else {
+            out.map(|value| -value)
+        }
+    }
+
+    /// A point on the face as (degrees around, mm along).
+    pub(crate) fn place(&self, point: [f64; 3]) -> (f64, f64) {
+        let from: [f64; 3] = std::array::from_fn(|i| point[i] - self.origin[i]);
+        let part = |along: [f64; 3]| from[0] * along[0] + from[1] * along[1] + from[2] * along[2];
+        (
+            part(self.y).atan2(part(self.x)).to_degrees(),
+            part(self.axis),
+        )
+    }
+
+    /// How a hole `reach` wide from its middle rates at `along`, where `at` is on the face or not.
+    pub(crate) fn rate(&self, face: &occt::Shape, at: [f64; 3], along: f64, reach: f64) -> Rating {
+        let (rating, why) = if !on_face(face, at) {
+            (
+                2,
+                "The hole is off the round face: there's nothing there to drill.".to_string(),
+            )
+        } else if along - reach < 0.0 || along + reach > self.length {
+            (
+                1,
+                "The hole breaks out of an end of the round face.".to_string(),
+            )
+        } else if along - reach < WALL || along + reach > self.length - WALL {
+            (
+                1,
+                format!("The hole leaves a wall under {WALL} mm to an end."),
+            )
+        } else {
+            (0, String::new())
+        };
+        Rating { rating, why }
+    }
+}

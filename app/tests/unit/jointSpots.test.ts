@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addSpot, copySpot, mirrorSpots, removeSpot, snapSpot, spaceEvenly, type Spots } from '@/renderer/app/jointSpots'
+import { addSpot, copySpot, mirrorSpots, removeSpot, faceTargets, snapSpot, spaceEvenly, type Spots } from '@/renderer/app/jointSpots'
 
 /** A 30 × 60 mm face from its centre, and a 6.75 mm joint, as the engine reports them. */
 const face = { extent: [-15, -30, 15, 30] as [number, number, number, number], footprint: [6.75, 6.75] as [number, number] }
@@ -59,5 +59,30 @@ describe('placing joints by hand', () => {
     // Each direction has its own reach: one seen at a slant takes in more millimetres.
     expect(snapSpot([-4.5, 9.5], [], [0.2, 2], corner)).toEqual([-4.5, 8])
     expect(snapSpot([0.2, 0.2], [], [0.6, 0.6], corner)).toEqual([0.2, 0.2])
+  })
+
+  it('offers the parts’ corners, edge middles and circle centres that lie on the face, once each', () => {
+    // A face at z = 20 whose U runs along +Y and V along −X.
+    const plane = { origin: [10, 5, 20], u: [0, 1, 0], v: [-1, 0, 0], normal: [0, 0, 1] } as const
+    const targets = faceTargets(plane as never, [
+      { kind: 'vertex', point: [0, 0, 20] },
+      { kind: 'center', point: [8, 9.1234, 20.004] },
+      { kind: 'midpoint', point: [8, 9.1234, 20] },
+      // Not on the face, or not a point.
+      { kind: 'vertex', point: [0, 0, 0] },
+      { kind: 'axis', point: [10, 5, 20], end: [10, 5, 0] },
+      { kind: 'part', point: [10, 5, 20] }
+    ])
+    // A centre wins over a midpoint at the same place.
+    expect(targets).toEqual([{ kind: 'center', uv: [4.123, 2] }, { kind: 'vertex', uv: [-5, 10] }])
+  })
+
+  it('snaps onto a named point within reach in both directions, before lining up with anything', () => {
+    const face = { extent: [-20, -15, 20, 15] as [number, number, number, number], middle: [0, 0] as [number, number] }
+    expect(snapSpot([19.8, 0.2], [], [0.5, 0.5], face, [[20, 0.4]])).toEqual([20, 0.4])
+    // Near in one direction only: the point doesn't catch it; the middle line still does.
+    expect(snapSpot([15, 0.2], [], [0.5, 0.5], face, [[20, 0.4]])).toEqual([15, 0])
+    // Shift (no reach): where it was dropped.
+    expect(snapSpot([19.8, 0.2], [], [0, 0], face, [[20, 0.4]])).toEqual([19.8, 0.2])
   })
 })

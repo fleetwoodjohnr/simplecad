@@ -761,14 +761,29 @@ pub fn create_noted_face_feature(
             let values: Vec<f64> = click.as_array()?.iter().filter_map(Value::as_f64).collect();
             <[f64; 3]>::try_from(values).ok()
         });
-        // A curved face has no frame; drilling it says so.
         if !fields.contains_key("positions")
             && !fields.contains_key("position")
-            && let Ok(frame) = crate::align::face_frame(picked.shape, picked.index)
+            && !fields.contains_key("curved")
         {
             let face = occt::sub_face(picked.shape, picked.index).map_err(kernel)?;
-            let place = crate::hole_places::first_place(&face, &frame, click)?;
-            fields.insert("positions".into(), json!([place]));
+            if let Ok(frame) = crate::align::face_frame(picked.shape, picked.index) {
+                let place = crate::hole_places::first_place(&face, &frame, click)?;
+                fields.insert("positions".into(), json!([place]));
+            } else if let Some(side) = crate::hole_places::RoundFace::of(&face) {
+                // Where it was clicked, or the middle of the side, aimed at the axis.
+                let (around, along) =
+                    click.map_or((0.0, side.length / 2.0), |point| side.place(point));
+                // (Adding 0.0 keeps "-0" out of the saved angle.)
+                let tidy =
+                    |value: f64| crate::align::format_g((value * 1000.0).round() / 1000.0 + 0.0);
+                fields.insert("curved".into(), json!(true));
+                fields
+                    .entry("around")
+                    .or_insert_with(|| json!(tidy(around)));
+                fields
+                    .entry("along")
+                    .or_insert_with(|| json!(format!("{} mm", tidy(along))));
+            }
         }
     }
     let mark = occt::face_fingerprint(picked.shape, picked.index).map_err(kernel)?;
@@ -815,10 +830,15 @@ pub fn create_noted_face_feature(
     let mut outputs = execute(kind, &ctx, None)
         .ok_or("This face operation is unavailable.")?
         .map_err(|error| error.message)?;
-    let geometry = outputs
-        .remove(picked.name)
-        .and_then(|shape| Rc::try_unwrap(shape).ok())
-        .ok_or("The face operation produced no geometry.")?;
+    let geometry = match outputs.remove(picked.name).map(Rc::try_unwrap) {
+        Some(Ok(shape)) => shape,
+        // A preview with nothing to drill hands back the part it was given, still shared: copy it.
+        Some(Err(given)) => {
+            occt::transform_shape(&given, &occt::trsf_translation(&[0.0; 3]), false)
+                .map_err(kernel)?
+        }
+        None => return Err("The face operation produced no geometry.".into()),
+    };
     let brep = occt::write_brep(&geometry).map_err(kernel)?;
     let threaded_hole =
         kind == "hole" && ctx.input("style").and_then(Value::as_str) == Some("threaded");
@@ -1450,9 +1470,13 @@ fn drill(ctx: &Context) -> Result<Shape, StepError> {
     let (source, index) = ctx.face("face")?;
     let face = occt::sub_face(&source, index).map_err(kernel)?;
     let plane = occt::plane_frame(&face).map_err(kernel)?;
-    if !plane.planar {
+    // A hole on a cylinder's side is marked so: saved steps on other faces were refused, and still are.
+    let round = (!plane.planar && crate::align::truthy(ctx.input("curved")))
+        .then(|| crate::hole_places::RoundFace::of(&face))
+        .flatten();
+    if !plane.planar && round.is_none() {
         return Err(failed(
-            "Holes are placed on flat faces. Select a planar face to drill into.",
+            "Holes are placed on flat faces and round sides. Select one to drill into.",
         ));
     }
     let length = |key, default| ctx.value(key, default, Dimension::Length);
@@ -1494,8 +1518,13 @@ fn drill(ctx: &Context) -> Result<Shape, StepError> {
         .sum::<f64>()
         .sqrt()
         + 10.0;
-    // One hole at `position` in `body`.
-    let hole = |body: &Shape, position: [f64; 3]| -> Result<Shape, StepError> {
+    // One hole from `position` going `inward` into `body`; the drill starts `back` short of it, for a surface that
+    // curves toward the drill.
+    let hole = |body: &Shape,
+                position: [f64; 3],
+                inward: [f64; 3],
+                back: f64|
+     -> Result<Shape, StepError> {
         let depth = match ctx
             .input("depth_mode")
             .and_then(Value::as_str)
@@ -1524,21 +1553,74 @@ fn drill(ctx: &Context) -> Result<Shape, StepError> {
             }
             _ => length("depth", 10.0)?,
         };
+        // A countersink's cone has to start at the surface, or its width there would change.
+        let shift = if tapered { 0.0 } else { back };
+        let behind = |by: f64| std::array::from_fn(|i| position[i] - inward[i] * by);
         let spec = occt::HoleCut {
-            position,
+            position: behind(shift),
             inward,
             diameter,
-            depth,
+            depth: depth + shift,
             cap_diameter: cap,
-            cap_depth,
+            cap_depth: if cap > 0.0 {
+                cap_depth + shift
+            } else {
+                cap_depth
+            },
             tapered,
         };
-        let cut = occt::hole_cut(body, &spec).map_err(kernel)?;
+        let mut cut = occt::hole_cut(body, &spec).map_err(kernel)?;
+        if tapered && back > 0.0 {
+            let throat = occt::HoleCut {
+                position: behind(back),
+                inward,
+                diameter: cap,
+                depth: back + 0.001,
+                cap_diameter: 0.0,
+                cap_depth: 0.0,
+                tapered: false,
+            };
+            cut = occt::hole_cut(&cut, &throat).map_err(kernel)?;
+        }
         match &thread {
             Some(thread) => thread.drill(ctx, &cut, &spec),
             None => Ok(Rc::new(cut)),
         }
     };
+    let survey = crate::align::truthy(ctx.input("spots"));
+    if let Some(side) = round {
+        let reach = diameter.max(cap) / 2.0;
+        if reach >= side.radius {
+            return Err(failed(format!(
+                "A hole {} mm wide doesn't fit a round side of radius {} mm.",
+                crate::align::format_g(2.0 * reach),
+                crate::align::format_g(side.radius)
+            )));
+        }
+        let around = ctx.value("around", 0.0, Dimension::Angle)?;
+        let along = length("along", side.length / 2.0)?;
+        let at = side.point(around, along);
+        let rated = side.rate(&face, at, along, reach);
+        if survey {
+            let status = ["ok", "thin", "invalid"][usize::from(rated.rating)];
+            ctx.set_note(json!({ "round": { "at": at, "axis": side.axis, "around": around, "along": along,
+                "length": side.length, "radius": side.radius, "status": status, "why": rated.why } }));
+        }
+        if rated.rating == 2 {
+            return if survey {
+                Ok(shape)
+            } else {
+                Err(failed(rated.why))
+            };
+        }
+        // Inside a bore the surface at the hole's edge is nearer the drill than at its middle.
+        let back = if side.internal {
+            side.radius - (side.radius * side.radius - reach * reach).sqrt() + 0.01
+        } else {
+            0.0
+        };
+        return hole(&shape, at, side.inward(around), back);
+    }
     let Some(places) = ctx.input("positions").and_then(Value::as_array) else {
         // As SimpleCAD saved holes before: one, at a point in the model.
         let position = if let Some(values) = ctx
@@ -1552,7 +1634,7 @@ fn drill(ctx: &Context) -> Result<Shape, StepError> {
         } else {
             plane.center
         };
-        return hole(&shape, position);
+        return hole(&shape, position, inward, 0.0);
     };
     let places: Vec<[f64; 2]> = places
         .iter()
@@ -1570,7 +1652,6 @@ fn drill(ctx: &Context) -> Result<Shape, StepError> {
     let frame = crate::align::face_frame(&source, index)?;
     let radius = diameter.max(cap) / 2.0;
     // A preview rates every place and drills those it can; otherwise one that can't be drilled stops the step.
-    let survey = crate::align::truthy(ctx.input("spots"));
     let ratings = crate::hole_places::rate(&face, &frame, &places, radius, survey);
     if !survey && let Some(refused) = ratings.iter().find(|rated| rated.rating == 2) {
         return Err(failed(refused.why.clone()));
@@ -1595,7 +1676,7 @@ fn drill(ctx: &Context) -> Result<Shape, StepError> {
     let mut drilled = shape.clone();
     for (&[u, v], rated) in places.iter().zip(&ratings) {
         if rated.rating < 2 {
-            drilled = hole(&drilled, frame.point(u, v))?;
+            drilled = hole(&drilled, frame.point(u, v), inward, 0.0)?;
         }
     }
     Ok(drilled)

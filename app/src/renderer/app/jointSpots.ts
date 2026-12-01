@@ -1,11 +1,32 @@
 // Placing joints by hand (brief §6.4): adding, copying, mirroring and spacing the spots on the second part's face. The
 // engine rates each one, so these only have to put them somewhere sensible.
-import { MAX_SPOTS, type JointNote } from '@/shared/engine-protocol'
+import { MAX_SPOTS, type JointNote, type SnapCandidate } from '@/shared/engine-protocol'
 
 export type Spots = [number, number][]
 type Face = Pick<JointNote, 'extent' | 'middle' | 'footprint'>
 
 const rounded = (value: number) => Math.round(value * 100) / 100 || 0
+
+/** A named point of some part that lies on the face, as a place on it. */
+export interface FaceTarget { uv: [number, number]; kind: 'center' | 'vertex' | 'midpoint' }
+const TARGET_KINDS = ['center', 'vertex', 'midpoint'] as const
+
+/** The circle centres, corners and edge middles (from the parts' exact geometry) that lie on the face, one at a place,
+ * in that order. */
+export function faceTargets({ origin, u, v, normal }: Pick<JointNote, 'origin' | 'u' | 'v' | 'normal'>, candidates: SnapCandidate[]): FaceTarget[] {
+  const found = new Map<string, FaceTarget>()
+  for (const kind of TARGET_KINDS) {
+    for (const candidate of candidates) {
+      if (candidate.kind !== kind) continue
+      const from = candidate.point.map((value, i) => value - origin[i])
+      const along = (axis: number[]) => Math.round((from[0] * axis[0] + from[1] * axis[1] + from[2] * axis[2]) * 1000) / 1000 || 0
+      if (Math.abs(along(normal)) > 0.01) continue
+      const uv: [number, number] = [along(u), along(v)]
+      if (!found.has(uv.join())) found.set(uv.join(), { uv, kind })
+    }
+  }
+  return [...found.values()]
+}
 /** The middle of the area where the parts meet. Positions are saved from the middle of the second part's face, which
  * needn't be there: the parts may only share a corner of it. */
 export const middleOf = ({ extent, middle }: Pick<JointNote, 'extent' | 'middle'>): [number, number] =>
@@ -30,9 +51,14 @@ function freeSpot(spots: Spots, from: [number, number], { extent, footprint }: F
   return [rounded(u), rounded(v)]
 }
 
-/** A dragged joint catches on the shared area's middle line, or in line with another joint or that joint's mirror
- * image across it, within `reach` mm along each of the face's two directions. */
-export function snapSpot(spot: [number, number], others: Spots, reach: [number, number], face: Pick<JointNote, 'extent' | 'middle'>): [number, number] {
+/** A dragged joint catches on a named point (`points`), else on the shared area's middle line, or in line with another
+ * joint or that joint's mirror image across it, within `reach` mm along each of the face's two directions. */
+export function snapSpot(spot: [number, number], others: Spots, reach: [number, number], face: Pick<JointNote, 'extent' | 'middle'>,
+  points: Spots = []): [number, number] {
+  // How far off a point is, as a share of the reach each way: up to 1 catches.
+  const off = ([u, v]: [number, number]) => Math.hypot((u - spot[0]) / reach[0], (v - spot[1]) / reach[1])
+  const caught = reach[0] > 0 && reach[1] > 0 ? points.filter((point) => off(point) <= 1).sort((a, b) => off(a) - off(b))[0] : undefined
+  if (caught) return [caught[0], caught[1]]
   const middle = middleOf(face)
   const catches = (axis: 0 | 1) => {
     const lines = [middle[axis], ...others.flatMap((other) => [other[axis], rounded(2 * middle[axis] - other[axis])])]

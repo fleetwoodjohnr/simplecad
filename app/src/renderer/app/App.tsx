@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Redo2, Search, Trash2, Undo2, Ungroup } from 'lucide-react'
-import type { DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
+import type { SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { displayLength } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
 import { deletePlan, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
@@ -25,7 +25,7 @@ import { FitPanel } from './FitPanel'
 import { HingePanel } from './HingePanel'
 import { ClipJointPanel } from './ClipJointPanel'
 import { anyUnfit, JointPositions } from './JointPositions'
-import { sameSpot, snapSpot, type Spots } from './jointSpots'
+import { faceTargets, sameSpot, snapSpot, type Spots } from './jointSpots'
 import { DraftPanel, type DraftInputs } from './DraftPanel'
 import { ThreadedConnectionPanel } from './ThreadedConnectionPanel'
 import { healthChecks, printChecks } from './printability'
@@ -37,7 +37,7 @@ import { CommandSearch } from './CommandSearch'
 import { ShapePanel } from './ShapePanel'
 import { SketchEditor } from './SketchEditor'
 import { SketchSolidPanel } from './SketchSolidPanel'
-import { defaultHoleSettings, defaultThreadSettings } from './HolePanel'
+import { defaultHoleSettings, defaultThreadSettings, type RoundPlace } from './HolePanel'
 import { MeasurePanel } from './MeasurePanel'
 import { MatchingPartPanel } from './MatchingPartPanel'
 import { PreferencesDialog } from './PreferencesDialog'
@@ -122,6 +122,9 @@ export function App() {
   const [stepSpots, setStepSpots] = useState<Spots>()
   /** The Hole tool's places, once moved. */
   const [holeSpots, setHoleSpots] = useState<Spots>()
+  const [holePlace, setHolePlace] = useState<RoundPlace>()
+  /** A round side's hole being slid along it: where it started, to go back to if the drag is cancelled. */
+  const holeSlide = useRef<{ from: number; before?: RoundPlace }>(undefined)
   const spotDrag = useRef<{ before?: Spots; from: Spots } | undefined>(undefined)
   const spotDrop = useRef<{ index: number; spots: Spots; before?: Spots } | undefined>(undefined)
   const [clipFits, setClipFits] = useState<Record<string, number>>()
@@ -1236,6 +1239,30 @@ export function App() {
       : faceTool === 'hole' && (editingFace || selected !== undefined)
         ? { spots: holeSpots, set: setHoleSpots, history: false, noun: 'hole', key: `hole ${editingFace ?? selected}` } : undefined
   const joints = spotting ? preview?.joints : undefined
+  // The parts' named points, for a dragged hole or joint to snap onto and a hole's numbers to be measured from.
+  const [placeCandidates, setPlaceCandidates] = useState<SnapCandidate[]>([])
+  const placing = !!joints
+  useEffect(() => {
+    setPlaceCandidates([])
+    if (!placing || revision === undefined || !model) return
+    let current = true
+    const visible = model.bodies.flatMap((body, index) => body.visible && !body.empty ? [index] : [])
+    // A part whose points can't be read offers none: placing works without them.
+    void Promise.all(visible.map((index) => readSnapPoints(revision, index).catch(() => [])))
+      .then((all) => { if (current) setPlaceCandidates(all.flat()) })
+    return () => { current = false }
+  }, [placing, revision])
+  // A saved step's own holes or joints are cut into the model already: their rims aren't targets.
+  const savedSpots = useRef<{ key: string; spots: Spots }>(undefined)
+  const editingSaved = !!spotting && (spotting.history || (spotting.noun === 'hole' && !!editingFace))
+  if (spotting && editingSaved && joints && !spotting.spots && savedSpots.current?.key !== spotting.key) {
+    savedSpots.current = { key: spotting.key, spots: joints.spots.map((spot) => spot.uv) }
+  }
+  const onFace = useMemo(() => joints ? faceTargets(joints, placeCandidates) : [],
+    [placeCandidates, JSON.stringify(joints && [joints.origin, joints.u, joints.v, joints.normal])])
+  const ownSpots = editingSaved && savedSpots.current?.key === spotting?.key ? savedSpots.current?.spots ?? [] : []
+  const spotTargets = onFace.filter(({ kind, uv }) => !preferences.snapOff.includes(kind) &&
+    ownSpots.every((spot) => Math.hypot(uv[0] - spot[0], uv[1] - spot[1]) > Math.max(...joints?.footprint ?? [0]) / 2 + 0.05))
   const shownSpots: Spots = !joints ? [] : spotting?.spots?.length ? spotting.spots : joints.spots.map((spot) => spot.uv)
   /** A dropped dot whose rating says it won't fit goes back where it was, and says why. */
   const settleDrop = () => {
@@ -1250,7 +1277,8 @@ export function App() {
   useEffect(() => settleDrop(), [joints])
   useEffect(() => { setClipSpots(undefined); spotDrop.current = undefined }, [clipPicks])
   useEffect(() => { setStepSpots(undefined); spotDrop.current = undefined }, [editingMove])
-  useEffect(() => { setHoleSpots(undefined); spotDrop.current = undefined }, [selected, faceTool, editingFace])
+  useEffect(() => { setHoleSpots(undefined); setHolePlace(undefined); spotDrop.current = undefined }, [selected, faceTool, editingFace])
+  const roundHole = spotting?.noun === 'hole' ? preview?.round : undefined
 
   // 0.2.0's handles on the model: a clicked edge's round (letting go applies), and Split's plane (it sets the position).
   const lengthText = (mm: number) => `${format.format(displayLength(mm, unit))} ${unit}`
@@ -1301,6 +1329,25 @@ export function App() {
     })
   }
 
+  // A hole in a round side: its dot slides along the axis (the angle is typed).
+  if (roundHole && !busy) {
+    modelHandles.push({
+      key: 'hole-0', label: 'Drag the hole along the side', at: [roundHole.at], axis: roundHole.axis, tone: roundHole.status,
+      reading: (moved) => `Along ${lengthText((holeSlide.current?.from ?? roundHole.along) + moved)}`,
+      onDrag: (moved, commit) => {
+        const slide = holeSlide.current ??= { from: roundHole.along, before: holePlace }
+        const along = `${snapped(slide.from + moved, 0.01)} mm`
+        setHolePlace((place) => ({ ...place, along }))
+        if (commit) holeSlide.current = undefined
+      },
+      onCancel: () => {
+        const slide = holeSlide.current
+        holeSlide.current = undefined
+        if (slide) setHolePlace(slide.before)
+      }
+    })
+  }
+
   // A joint's spots: dots on the second part's face, dragged across it, coloured by how each rates.
   if (spotting && joints && !busy) {
     shownSpots.forEach((uv, i) => {
@@ -1316,7 +1363,8 @@ export function App() {
           spotDrag.current ??= { before: spotting.spots, from: shownSpots }
           const { before, from } = spotDrag.current
           const moved: [number, number] = [snapped(from[i][0] + du, 0.01), snapped(from[i][1] + dv, 0.01)]
-          const next = from.map((spot, k) => k === i ? snapSpot(moved, from.filter((_, other) => other !== i), reach, joints) : spot)
+          const next = from.map((spot, k) => k === i
+            ? snapSpot(moved, from.filter((_, other) => other !== i), reach, joints, spotTargets.map((target) => target.uv)) : spot)
           spotting.set(next)
           setNotice('')
           if (commit) {
@@ -1778,7 +1826,8 @@ export function App() {
               onApply={(edit) => mutate(() => createShape(revision, edit), true)} />}
             {faceTool && <FaceToolPanels tool={faceTool} editing={editingFace} busy={busy} model={model} selected={selected}
               holePosition={holePosition} body={movingBody} preset={faceStep?.faceSettings} saved={!!faceStep} holeInitial={holeInitial}
-              holeSpots={holeSpots} holeNote={spotting?.noun === 'hole' ? joints : undefined} onHoleSpots={setHoleSpots}
+              holeSpots={holeSpots} holeNote={spotting?.noun === 'hole' ? joints : undefined} holeTargets={spotTargets} onHoleSpots={setHoleSpots}
+              holeRound={roundHole} holePlace={holePlace} onHolePlace={setHolePlace}
               onChange={keepPreview} onCancel={cancelFaceTool} onPreview={showFacePreview} onApply={commitFace} />}
             {model && repairStep && missingInput && <RepairForm bodies={model.bodies} faces={model.shape.faces} step={repairStep.name}
               missing={missingInput} more={moreMissing} busy={busy} selected={selected} body={repairBody} onBody={setRepairBody}
@@ -1898,7 +1947,7 @@ export function App() {
               setSelectedEdge(edges.length ? { edges, point } : undefined)
             } : undefined}
             handles={modelHandles.length ? modelHandles : undefined}
-            keepClear={spotting && joints ? spotting.key : undefined}
+            keepClear={spotting && (joints || roundHole) ? spotting.key : undefined}
             plane={splitPlane && { centre: splitPlane.centre, normal: splitPlane.normal, size: splitPlane.size }}
             onOpenBody={idle && ready ? openPart : undefined}
             chosen={combining && transformBody !== undefined ? [transformBody] : connected ? [connected[0]] : chosenBodies}

@@ -3455,6 +3455,9 @@ fn face_edit_fields(kind: &Value) -> Option<&'static [&'static str]> {
         "fillet" => Some(&["radius"]),
         "chamfer" => Some(&["distance"]),
         "hole" => Some(&[
+            // On a round side: the angle about its axis and the distance along it (only such holes save these).
+            "around",
+            "along",
             "style",
             "depth_mode",
             "diameter",
