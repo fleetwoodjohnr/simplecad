@@ -34,7 +34,8 @@ describe('a part\'s snaps', () => {
     const many = Array.from({ length: 20_000 }, (_, i) => ({ kind: 'vertex' as const, point: [i, i % 7, 0] as [number, number, number] }))
     const started = performance.now()
     expect(partSnaps(shape, 1, [...many, ...many]).points).toHaveLength(20_001)
-    expect(performance.now() - started).toBeLessThan(500)
+    // Comparing points pair by pair took 13 s here (79 ms now); a slow CI Mac took 718 ms.
+    expect(performance.now() - started).toBeLessThan(3000)
   })
   it('measures the box', () => {
     expect(bodyBox(shape, 1)).toEqual({ low: [0, 0, 0], high: [10, 10, 0] })
