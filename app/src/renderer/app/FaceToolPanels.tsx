@@ -7,7 +7,7 @@ import { TexturePanel } from './TexturePanel'
 
 /** The panel of the open face tool, new or a saved step History is editing. */
 export function FaceToolPanels({ tool, editing, busy, model, selected, holePosition, body, preset, saved, holeInitial, holeSpots,
-  holeNote, holeTargets, onHoleSpots, holeRound, holePlace, onHolePlace, onCylinder, onChange, onCancel, onPreview, onApply }: {
+  holeNote, holeTargets, onHoleSpots, holeRound, holePlace, onHolePlace, onCylinder, holeTicked, onHoleTicked, onChange, onCancel, onPreview, onApply }: {
   tool: FaceOperation['faceOperation']
   /** The saved step being edited, and its settings. */
   editing?: string
@@ -31,6 +31,9 @@ export function FaceToolPanels({ tool, editing, busy, model, selected, holePosit
   onHolePlace: (place: RoundPlace) => void
   /** The clicked curved face is a cylinder. */
   onCylinder: boolean
+  /** The holes ticked to be worked on together. */
+  holeTicked: number[]
+  onHoleTicked: (ticked: number[]) => void
   onChange: () => void
   onCancel: () => void
   onPreview: (operation: FaceOperation) => void
@@ -67,7 +70,7 @@ export function FaceToolPanels({ tool, editing, busy, model, selected, holePosit
       bodies={model.bodies} body={body} preset={preset} initial={holeInitial} spots={holeSpots} note={holeNote} targets={holeTargets} onSpots={onHoleSpots}
       selected={saved || (selected !== undefined && (!!model.shape.faces[selected]?.planar || onCylinder))}
       curved={saved ? preset?.around !== undefined || preset?.along !== undefined : onCylinder}
-      round={holeRound} place={holePlace} onPlace={onHolePlace}
+      round={holeRound} place={holePlace} onPlace={onHolePlace} ticked={holeTicked} onTicked={onHoleTicked}
       onChange={onChange} onCancel={onCancel}
       onPreview={(settings, untilBody) => onPreview({ faceOperation: 'hole', settings, untilBody, position: holePosition })}
       onApply={(settings, untilBody) => onApply({ faceOperation: 'hole', settings, untilBody, position: holePosition })} />}

@@ -2,26 +2,27 @@ import { Fragment, type RefObject } from 'react'
 import {
   AlignStartVertical, ArrowUpFromLine, Link, Bolt, Box, Boxes, CircleDot, Combine, Ellipsis, EyeOff, Grid3x3, Layers, LayoutGrid, Magnet, Move, PenLine,
   Rotate3d, Ruler, Scaling, Scissors, SquareDashed, SquareMinus, SquareRoundCorner, SquareSlash, Spline, Trash2, Type,
-  Ungroup, Paperclip, type LucideIcon
+  Ungroup, Paperclip, Pencil, type LucideIcon
 } from 'lucide-react'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuSep, MenuTrigger, Segmented, inputCls } from '../ui'
 import { commands, type CommandActions, type CommandId } from './commands'
 
 /** What the bar can offer: the commands, and what is done straight to the chosen parts. */
-export type BarTool = CommandId | 'subtract' | 'join' | 'intersect' | 'group' | 'ungroup' | 'hide' | 'threadTogether'
+export type BarTool = CommandId | 'subtract' | 'join' | 'intersect' | 'group' | 'ungroup' | 'hide' | 'threadTogether' | 'editHole'
 export type BarActions = CommandActions & Record<Exclude<BarTool, CommandId>, CommandActions[CommandId]>
-export type SelectionKind = 'face' | 'curvedFace' | 'roundSide' | 'edge' | 'part' | 'parts' | 'manyParts' | 'group' | 'threadPair' | 'matchable'
+export type SelectionKind = 'face' | 'curvedFace' | 'roundSide' | 'holeWall' | 'edge' | 'part' | 'parts' | 'manyParts' | 'group' | 'threadPair' | 'matchable'
 
 const labels: Record<Exclude<BarTool, CommandId>, string> = {
   subtract: 'Subtract', join: 'Join', intersect: 'Intersect', group: 'Group', ungroup: 'Ungroup', hide: 'Hide',
-  threadTogether: 'Thread together'
+  threadTogether: 'Thread together',
+  editHole: 'Edit hole'
 }
 export const barLabel = (id: BarTool) => id in labels ? labels[id as keyof typeof labels] : commands[id as CommandId].label
 const icons: Partial<Record<BarTool, LucideIcon>> = {
   hole: CircleDot, sketch: PenLine, text: Type, shell: Box, thread: Spline, fillet: SquareRoundCorner, chamfer: SquareSlash,
   measure: Ruler, move: Move, rotate: Rotate3d, scale: Scaling, split: Scissors, hide: EyeOff, delete: Trash2,
   subtract: SquareMinus, join: Combine, intersect: Layers, group: Boxes, ungroup: Ungroup, stack: Magnet, lineUp: AlignStartVertical, connect: Link, clipJoint: Paperclip,
-  arrange: LayoutGrid, combine: Combine, faceTexture: Grid3x3, offsetPlane: SquareDashed, threadTogether: Spline, matchingPart: Bolt
+  arrange: LayoutGrid, combine: Combine, faceTexture: Grid3x3, offsetPlane: SquareDashed, threadTogether: Spline, matchingPart: Bolt, editHole: Pencil
 }
 
 // Each selection's tools, as 0.2.0 ordered them: the likeliest first on the bar, the rest behind ⋯.
@@ -30,6 +31,8 @@ const lists: Record<SelectionKind, [BarTool[], BarTool[]]> = {
   curvedFace: [['thread', 'shell'], ['faceTexture', 'stack', 'measure']],
   // A cylinder, which a hole can be drilled into the side of.
   roundSide: [['hole'], []],
+  // The wall of a hole a Hole step made: that step's settings, from the model.
+  holeWall: [['editHole'], []],
   // The edge form leads (Round or Bevel, a size, its handle on the edge); the full Fillet and Chamfer panels are behind ⋯.
   edge: [['measure'], ['fillet', 'chamfer']],
   part: [['move', 'rotate', 'scale', 'split', 'measure', 'hide', 'delete'], ['mirror', 'rectangularPattern', 'circularPattern', 'draft']],

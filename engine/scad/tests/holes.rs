@@ -665,3 +665,186 @@ fn a_hole_in_a_round_side_stays_at_its_end_when_the_part_is_turned_over() {
         bores(&over)
     );
 }
+
+/// A hole saved the old way, as a point in the model, shows where it is on its face when History asks, and putting it
+/// at that place on the face leaves the part exactly as it was.
+#[test]
+fn a_hole_saved_the_old_way_shows_its_place_and_converts_without_changing() {
+    let (old, _) = Part::block()
+        .drill(json!({ "position": [25.0, 10.0, 20.0], "diameter": "6 mm", "depth_mode": "blind", "depth": "8 mm" }))
+        .unwrap();
+    assert!(old.inputs().get("positions").is_none() && old.inputs()["position"].is_array());
+    let id = old.model.payload["bodies"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let shown = HashMap::from([(id, old.shape.clone())]);
+    let hole = old
+        .model
+        .steps()
+        .into_iter()
+        .find(|step| step.kind == "hole")
+        .unwrap()
+        .id;
+    let edit = |changes: &[(&str, String)]| {
+        let mut model = old.model.clone();
+        let changes = changes
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.clone()))
+            .collect();
+        let report = model
+            .edit_step_settings(&hole, changes, &[], &shown)
+            .unwrap();
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        (model, report)
+    };
+
+    // History asks how its place rates: one place, where the point lies on the face.
+    let (_, report) = edit(&[("spots", "true".into())]);
+    let note = report.notes[&hole]["joints"].clone();
+    assert_eq!(note["spots"].as_array().unwrap().len(), 1, "{note}");
+    let spot = &note["spots"][0];
+    assert_eq!(spot["status"], "ok", "{spot}");
+    for (axis, value) in [25.0, 10.0, 20.0].into_iter().enumerate() {
+        assert!(close(spot["at"][axis].as_f64().unwrap(), value), "{spot}");
+    }
+
+    // At that place on the face: the same part, now saved as places on the face.
+    let (model, report) = edit(&[("positions", json!([spot["uv"]]).to_string())]);
+    let converted = Part {
+        model,
+        name: old.name.clone(),
+        shape: report.bodies[0].shape.clone().unwrap(),
+    };
+    assert!(
+        close(converted.volume(), old.volume()),
+        "{} against {}",
+        converted.volume(),
+        old.volume()
+    );
+    assert_eq!(converted.holes(), old.holes());
+    assert!(
+        converted.inputs().get("position").is_none() && converted.inputs()["positions"].is_array()
+    );
+
+    // A size changed in History leaves a step saved the old way as it was.
+    let (model, _) = edit(&[("diameter", "4 mm".into())]);
+    let step = model
+        .steps()
+        .into_iter()
+        .find(|step| step.kind == "hole")
+        .unwrap();
+    assert!(!step.face_settings.unwrap().contains_key("positions"));
+}
+
+/// Drilled as they always were, a saved hole whose point is off its face is only a warning: it must not stop its
+/// size being edited.
+#[test]
+fn an_old_hole_off_its_face_is_a_warning_not_a_block() {
+    let (old, _) = Part::block()
+        .drill(json!({ "position": [100.0, 0.0, 20.0] }))
+        .unwrap();
+    let id = old.model.payload["bodies"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let shown = HashMap::from([(id, old.shape.clone())]);
+    let hole = old
+        .model
+        .steps()
+        .into_iter()
+        .find(|step| step.kind == "hole")
+        .unwrap()
+        .id;
+    let mut model = old.model.clone();
+    let report = model
+        .edit_step_settings(
+            &hole,
+            [("spots".to_string(), "true".to_string())].into(),
+            &[],
+            &shown,
+        )
+        .unwrap();
+    let spot = report.notes[&hole]["joints"]["spots"][0].clone();
+    assert_eq!(spot["status"], "thin", "{spot}");
+    assert!(
+        spot["why"].as_str().unwrap().contains("off the face"),
+        "{spot}"
+    );
+}
+
+/// A later step that depends on a hole (here, a fillet on its rim) says so when moving the hole takes its edge away
+/// or leaves it unusable, and the hole's own step still moves.
+#[test]
+fn moving_a_hole_names_the_later_step_that_no_longer_works() {
+    let (mut drilled, _) = Part::block().drill(json!({ "diameter": "10 mm" })).unwrap();
+    let id = drilled.model.payload["bodies"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut shown = HashMap::from([(id.clone(), drilled.shape.clone())]);
+    // The rim of the hole on the top face: the circular edge there.
+    let rim = occt::edge_fingerprints(&drilled.shape)
+        .unwrap()
+        .iter()
+        .position(|edge| {
+            edge.curve.radius > 4.9
+                && edge.curve.radius < 5.1
+                && (edge.curve.center[2] - 20.0).abs() < 1e-6
+        })
+        .unwrap() as u32;
+    let report = drilled
+        .model
+        .add_edge_finish("fillet", &drilled.name, &[rim], "1 mm", &[], &shown)
+        .unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    shown.insert(id, report.bodies[0].shape.clone().unwrap());
+    let hole = drilled
+        .model
+        .steps()
+        .into_iter()
+        .find(|step| step.kind == "hole")
+        .unwrap()
+        .id;
+    let fillet = drilled
+        .model
+        .steps()
+        .into_iter()
+        .find(|step| step.kind == "fillet")
+        .unwrap()
+        .id;
+
+    // Moved within the face, the fillet follows the rim.
+    let mut model = drilled.model.clone();
+    let report = model
+        .edit_step_settings(
+            &hole,
+            [("positions".to_string(), "[[8.0, 3.0]]".to_string())].into(),
+            &[],
+            &shown,
+        )
+        .unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+
+    // Moved over the edge of its face, the hole still moves; the fillet that was built on its rim is the step that
+    // says it can't be found, and History offers to keep its shape or repair it.
+    let mut model = drilled.model.clone();
+    let report = model
+        .edit_step_settings(
+            &hole,
+            [("positions".to_string(), "[[19.0, 0.0]]".to_string())].into(),
+            &[],
+            &shown,
+        )
+        .unwrap();
+    assert!(
+        !report.failures.contains_key(&hole),
+        "{:?}",
+        report.failures
+    );
+    let said = report
+        .failures
+        .get(&fillet)
+        .expect("the fillet on the old rim reported nothing");
+    assert!(said.contains("can no longer be found"), "{said}");
+}

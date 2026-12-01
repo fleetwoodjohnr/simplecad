@@ -194,7 +194,10 @@ test('Matching Part on a flat face opens Hole set to a threaded hole that fits t
   await more(hole)
   await expect(hole.getByLabel('Style')).toHaveValue('threaded')
   await expect(hole.getByLabel('Thread size')).toHaveValue('M20')
+  // A threaded M20 hole takes the engine over a second; on the slowest runner its preview, then the step, took more
+  // than the default five seconds together. Let the preview finish, then give the step room.
+  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown', { timeout: 30_000 })
   await hole.getByRole('button', { name: 'Apply' }).click()
-  await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread', 'Hole'])
+  await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread', 'Hole'], { timeout: 30_000 })
   await expect(errors(page)).toHaveCount(0)
 })

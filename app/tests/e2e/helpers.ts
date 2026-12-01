@@ -192,7 +192,11 @@ export async function command(page: Page, label: string) {
   const search = page.getByRole('dialog', { name: 'Command search' })
   await search.getByLabel('Search commands').fill(label)
   await search.getByRole('button', { name: label, exact: true }).click()
-  await expect(search).toHaveCount(0)
+  // A dialog that stays open once was seen on a CI Mac and not explained: if it does again, say what it held.
+  await expect(search).toHaveCount(0).catch(async (error) => {
+    const held = await search.evaluate((dialog) => dialog.outerHTML.slice(0, 1200)).catch(() => 'it had gone')
+    throw new Error(`Command search stayed open after choosing "${label}": ${held}\n${String(error)}`)
+  })
 }
 
 /** Where part `index` shows in the window: the view publishes a point on each part's top face on small models. */

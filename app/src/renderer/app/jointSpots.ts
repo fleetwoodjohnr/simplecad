@@ -71,10 +71,54 @@ export function snapSpot(spot: [number, number], others: Spots, reach: [number, 
   return [catches(0), catches(1)]
 }
 
+/** The places of those ticked (all, when none are), as a group's own box: its low and high corner. */
+const boxOf = (spots: Spots, picked: number[]) => {
+  const chosen = (picked.length ? picked : spots.map((_, i) => i)).filter((i) => spots[i])
+  const along = (axis: 0 | 1) => chosen.map((i) => spots[i][axis])
+  return { chosen, low: [Math.min(...along(0)), Math.min(...along(1))], high: [Math.max(...along(0)), Math.max(...along(1))] }
+}
+
+/** The ticked holes (all, when none are) moved together so their box is about the middle, keeping their spacing. */
+export function centreSpots(spots: Spots, picked: number[], face: Pick<JointNote, 'extent' | 'middle'>): Spots {
+  const { chosen, low, high } = boxOf(spots, picked)
+  const middle = middleOf(face)
+  const by = [0, 1].map((axis) => middle[axis] - (low[axis] + high[axis]) / 2)
+  return spots.map((spot, i): [number, number] => chosen.includes(i) ? [rounded(spot[0] + by[0]), rounded(spot[1] + by[1])] : spot)
+}
+
+/** The ticked holes (all, when none are) given the same U (axis 0) or V (axis 1): their average. */
+export function lineUp(spots: Spots, picked: number[], axis: 0 | 1): Spots {
+  const { chosen } = boxOf(spots, picked)
+  const average = rounded(chosen.reduce((sum, i) => sum + spots[i][axis], 0) / chosen.length)
+  return spots.map((spot, i): [number, number] => chosen.includes(i) ? (axis ? [spot[0], average] : [average, spot[1]]) : spot)
+}
+
+/** `spaceEvenly` among the ticked holes (all, when none are); the rest stay. */
+export function spaceTicked(spots: Spots, picked: number[]): Spots {
+  const { chosen } = boxOf(spots, picked)
+  const spaced = spaceEvenly(chosen.map((i) => spots[i]))
+  return spots.map((spot, i) => spaced[chosen.indexOf(i)] ?? spot)
+}
+
+/** The ticked holes all moved by the same step. */
+export const moveTogether = (spots: Spots, picked: number[], [du, dv]: [number, number]): Spots =>
+  spots.map((spot, i): [number, number] => picked.includes(i) ? [rounded(spot[0] + du), rounded(spot[1] + dv)] : spot)
+
 export const addSpot = (spots: Spots, face: Face): Spots => spots.length >= MAX_SPOTS ? spots : [...spots, freeSpot(spots, middleOf(face), face)]
 export const copySpot = (spots: Spots, index: number, face: Face): Spots =>
   spots.length >= MAX_SPOTS ? spots : [...spots, freeSpot(spots, spots[index], face)]
 export const removeSpot = (spots: Spots, index: number): Spots => spots.filter((_, i) => i !== index)
+/** Each ticked hole copied to the nearest free place beside it. */
+export function copySpots(spots: Spots, picked: number[], face: Face): Spots {
+  let all = spots
+  for (const index of picked) all = copySpot(all, index, face)
+  return all
+}
+/** The ticked holes removed; one is always left. */
+export const removeSpots = (spots: Spots, picked: number[]): Spots => {
+  const rest = spots.filter((_, i) => !picked.includes(i))
+  return rest.length ? rest : spots
+}
 
 /** Each joint's mirror image across the shared area's middle line (`axis` 0 flips u, 1 flips v), where there isn't
  * one. */

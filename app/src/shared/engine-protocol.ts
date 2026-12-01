@@ -80,6 +80,9 @@ export interface PlacementNote {
 
 /** A point a part offers for snapping, from its exact geometry (flat faces' centres come with its faces). An axis and a
  * straight edge run from `point` to `end`; `face` and `edge` number them within the part. */
+/** The Hole steps behind a round hole's wall, and where its axis is. */
+export interface HoleWall { steps: string[]; point: number[]; direction: number[] }
+
 export interface SnapCandidate {
   kind: 'vertex' | 'midpoint' | 'center' | 'axis' | 'line' | 'part'
   point: Vec3
@@ -469,6 +472,8 @@ export type RendererCommand =
   | { op: 'measure'; revision: number; picks: MeasurePick[] }
   /** Each face: a hole (true), a shaft (false), or not round (null). */
   | { op: 'roundFaces'; revision: number; faces: number[] }
+  /** The Hole steps that made the round hole whose wall this is. */
+  | { op: 'holeSteps'; revision: number; face: number }
   | ({ op: 'applyTransform' | 'previewTransform'; revision: number } & TransformEdit)
   | ({ op: 'applyBodyOperation' | 'previewBodyOperation'; revision: number } & BodyOperationEdit)
   | ({ op: 'applyEdgeFinish' | 'previewEdgeFinish'; revision: number } & EdgeFinishEdit)
@@ -511,7 +516,7 @@ export type RendererRequest = RendererCommand & { id: number }
 export interface EngineWarning { warning: 'autosave' | 'memory'; message: string }
 
 export type EngineResponse =
-  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | DeletePlan | SnapCandidate[] | Vec3 | [number, number] | CopiedParts | null }
+  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | DeletePlan | SnapCandidate[] | HoleWall | Vec3 | [number, number] | CopiedParts | null }
   | { id: number; ok: false; error: string }
 
 export const MAX_BODIES = 10_000
@@ -930,6 +935,7 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         m.op === 'undo' || m.op === 'redo' || m.op === 'reset' || m.op === 'save' || m.op === 'saved' ||
         (m.op === 'export' && isExportFormat(m.format)) ||
         (m.op === 'measure' && Array.isArray(m.picks) && m.picks.length <= MAX_BODIES && m.picks.every(isMeasurePick)) ||
+        (m.op === 'holeSteps' && isIndex(m.face) && (m.face as number) <= 0xffffffff) ||
         (m.op === 'roundFaces' && Array.isArray(m.faces) && m.faces.length <= 16 && m.faces.every((face) => isIndex(face) && (face as number) <= 0xffffffff)) ||
         (m.op === 'open' && isProjectData(m.data) && isName(m.name) && (m.recovered === undefined || typeof m.recovered === 'boolean')) ||
         (m.op === 'show' && isIndex(m.body) && (m.body as number) < MAX_BODIES && typeof m.visible === 'boolean') ||

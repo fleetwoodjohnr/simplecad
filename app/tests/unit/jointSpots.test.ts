@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addSpot, copySpot, mirrorSpots, removeSpot, faceTargets, snapSpot, spaceEvenly, type Spots } from '@/renderer/app/jointSpots'
+import { addSpot, centreSpots, copySpot, copySpots, faceTargets, lineUp, mirrorSpots, moveTogether, removeSpot, removeSpots, snapSpot, spaceEvenly, spaceTicked, type Spots } from '@/renderer/app/jointSpots'
 
 /** A 30 × 60 mm face from its centre, and a 6.75 mm joint, as the engine reports them. */
 const face = { extent: [-15, -30, 15, 30] as [number, number, number, number], footprint: [6.75, 6.75] as [number, number] }
@@ -86,5 +86,37 @@ describe('placing joints by hand', () => {
     expect(snapSpot([15, 0.2], [], [0.5, 0.5], face, [[20, 0.4]])).toEqual([15, 0])
     // Shift (no reach): where it was dropped.
     expect(snapSpot([19.8, 0.2], [], [0, 0], face, [[20, 0.4]])).toEqual([19.8, 0.2])
+  })
+
+  describe('working on several holes at once', () => {
+    const spread: Spots = [[2, 1], [8, 1], [14, 4]]
+    const about = (spots: Spots) => spots.map(([u, v]) => [Math.round(u * 100) / 100, Math.round(v * 100) / 100])
+
+    it('centres the group on the face’s middle, keeping the spacing and the count', () => {
+      // Their box is 12 × 3, about (8, 2.5): it moves by (-8, -2.5).
+      expect(about(centreSpots(spread, [0, 1, 2], face))).toEqual([[-6, -1.5], [0, -1.5], [6, 1.5]])
+      // Only the ticked ones move, as a group.
+      expect(about(centreSpots(spread, [0, 1], face))).toEqual([[-3, 0], [3, 0], [14, 4]])
+    })
+
+    it('lines up the ticked holes on their average U or V', () => {
+      expect(about(lineUp(spread, [0, 1, 2], 1))).toEqual([[2, 2], [8, 2], [14, 2]])
+      // Only the ticked ones: holes 1 and 3 share U 8 (the average of 2 and 14); hole 2 stays.
+      expect(about(lineUp(spread, [0, 2], 0))).toEqual([[8, 1], [8, 1], [8, 4]])
+    })
+
+    it('spaces only the ticked holes evenly, and copies or removes them as a group', () => {
+      const row: Spots = [[0, 0], [1, 0], [10, 0], [3, 5]]
+      expect(spaceTicked(row, [0, 1, 2])[1]).toEqual([5, 0])
+      expect(spaceTicked(row, [0, 1, 2])[3]).toEqual([3, 5])
+      expect(copySpots([[0, 0], [20, 0]], [0, 1], face)).toHaveLength(4)
+      expect(removeSpots([[0, 0], [20, 0], [5, 5]], [0, 2])).toEqual([[20, 0]])
+      // One is always left.
+      expect(removeSpots([[0, 0], [20, 0]], [0, 1])).toEqual([[0, 0], [20, 0]])
+    })
+
+    it('moves the ticked holes together by the same step', () => {
+      expect(moveTogether(spread, [0, 2], [1.5, -1])).toEqual([[3.5, 0], [8, 1], [15.5, 3]])
+    })
   })
 })

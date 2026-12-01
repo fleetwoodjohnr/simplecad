@@ -1,4 +1,5 @@
 // Making holes: a picked face drills at its middle unless the hole is placed elsewhere.
+import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { command, errors, expect, launch, partAt, test } from './helpers'
 
@@ -280,3 +281,177 @@ test('Hole is offered only where one can be drilled: not on a ball', { tag: '@vi
   await expect(errors(page)).toHaveCount(0)
 })
 
+/** The top face's Hole tool open on the starter box, 6 mm, its Positions list open. */
+async function topHole() {
+  const { page } = await launch()
+  await expect(status(page)).toContainText('24000 mm³')
+  const faces = page.getByLabel('Planar face')
+  await faces.focus()
+  await faces.selectOption({ label: (await faces.locator('option', { hasText: 'Top' }).first().innerText()).trim() })
+  await faces.blur()
+  await command(page, 'Hole')
+  const hole = page.getByRole('form', { name: 'Hole' })
+  await hole.getByLabel('Diameter').fill('6 mm')
+  const positions = hole.getByRole('group', { name: 'Hole positions' })
+  await positions.getByText('Positions', { exact: true }).click()
+  return { page, hole, positions }
+}
+
+test('holes can be ticked, centred, lined up, moved together and removed as a group', { tag: '@viewport' }, async () => {
+  const { page, hole, positions } = await topHole()
+  const ratings = page.getByRole('status', { name: 'Hole ratings' })
+  await positions.getByRole('button', { name: 'Add' }).click()
+  await positions.getByRole('button', { name: 'Add' }).click()
+  await expect(ratings).toContainText('3 holes')
+  const field = (n: number, axis: 'U' | 'V') => positions.getByLabel(`Hole ${n} ${axis} (mm)`)
+  const type = async (n: number, axis: 'U' | 'V', value: string) => {
+    await field(n, axis).fill(value)
+    await field(n, axis).press('Enter')
+    await expect(field(n, axis)).toHaveValue(value)
+  }
+  const place = async () => Promise.all([1, 2, 3].map(async (n) => [Number(await field(n, 'U').inputValue()), Number(await field(n, 'V').inputValue())]))
+  for (const [n, u, v] of [[1, '-12', '5'], [2, '0', '5.5'], [3, '12', '5']] as const) {
+    await type(n, 'U', u)
+    await type(n, 'V', v)
+  }
+
+  // Centre keeps all three and their spacing: their box (24 × 0.5) goes to the middle. None ticked: all of them.
+  await positions.getByRole('button', { name: 'Centre' }).click()
+  await expect(ratings).toContainText('3 holes')
+  await expect(field(1, 'V')).toHaveValue('-0.25')
+  await expect(field(2, 'V')).toHaveValue('0.25')
+  await expect(field(3, 'U')).toHaveValue('12')
+  await positions.getByRole('button', { name: 'Line up V' }).click()
+  for (const n of [1, 2, 3]) await expect(field(n, 'V')).toHaveValue('-0.08')
+
+  // Ticked holes move together when one of them is dragged: the same step each, the other stays.
+  await positions.getByLabel('Select hole 1').check()
+  await positions.getByLabel('Select hole 3').check()
+  await expect(positions).toContainText('2 selected')
+  await page.getByRole('button', { name: 'Fit view' }).click()
+  await page.waitForTimeout(500)
+  const before = await place()
+  const dot = page.locator('[data-model-handle="hole-0"]')
+  await expect(dot).toHaveAttribute('data-ticked', 'true')
+  const box = (await dot.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2 + 20, box.y + box.height / 2 + 14, { steps: 6 })
+  await page.mouse.up()
+  await expect.poll(async () => (await place())[0].join()).not.toBe(before[0].join())
+  const after = await place()
+  const moved = (n: number) => [after[n][0] - before[n][0], after[n][1] - before[n][1]]
+  expect(moved(2)).toEqual(moved(0))
+  expect(after[1]).toEqual(before[1])
+
+  // Ctrl or Cmd with a click ticks a dot.
+  await page.locator('[data-model-handle="hole-1"]').click({ modifiers: ['ControlOrMeta'] })
+  await expect(positions.getByLabel('Select hole 2')).toBeChecked()
+  await page.locator('[data-model-handle="hole-1"]').click({ modifiers: ['ControlOrMeta'] })
+  await expect(positions.getByLabel('Select hole 2')).not.toBeChecked()
+
+  // Removing the ticked ones leaves hole 2 alone.
+  await positions.getByRole('button', { name: 'Remove selected' }).click()
+  await expect(ratings).toContainText('1 hole')
+  await expect(field(1, 'U')).toHaveValue(String(before[1][0]))
+  await hole.getByRole('button', { name: 'Apply' }).click()
+  await expect(hole).toHaveCount(0)
+  await expect(status(page)).toContainText('23434.5')
+  await expect(errors(page)).toHaveCount(0)
+})
+
+test('a hole saved by an older version shows where it is, and moves without changing the part', { tag: '@viewport' }, async () => {
+  const { page } = await launch({ args: [path.resolve('tests/e2e/fixtures/old-hole.scad3')] })
+  // 24000 − π·3.5²·8: a 7 mm hole 8 mm deep, saved as a point in the model.
+  await expect(status(page)).toContainText('23692.12')
+  await page.getByRole('button', { name: 'Edit Hole' }).click()
+  const hole = page.getByRole('form', { name: 'Hole' })
+  const ratings = page.getByRole('status', { name: 'Hole ratings' })
+  await expect(ratings).toContainText('1 hole, placed by you')
+  await expect(page.locator('[data-model-handle="hole-0"]')).toBeVisible()
+  const positions = hole.getByRole('group', { name: 'Hole positions' })
+  await positions.getByText('Positions', { exact: true }).click()
+  // 6 mm either side of the top's middle.
+  expect(Math.abs(Number(await positions.getByLabel('Hole 1 U (mm)').inputValue()))).toBe(6)
+  expect(Math.abs(Number(await positions.getByLabel('Hole 1 V (mm)').inputValue()))).toBe(6)
+  // Sized again without moving it, it stays as saved; moved, it is saved on the face.
+  await hole.getByLabel('Diameter').fill('7 mm')
+  await positions.getByRole('button', { name: 'Centre' }).click()
+  await expect(positions.getByLabel('Hole 1 U (mm)')).toHaveValue('0')
+  await expect(ratings).toContainText('in the middle of the face')
+  await hole.getByRole('button', { name: 'Apply' }).click()
+  await expect(hole).toHaveCount(0)
+  await expect(status(page)).toContainText('23692.12')
+  await page.getByRole('button', { name: 'Edit Hole' }).click()
+  await expect(ratings).toContainText('in the middle of the face')
+  await expect(errors(page)).toHaveCount(0)
+})
+
+/** A top-face hole of `size` through the starter box's middle, at `u`, `v` from it. */
+async function drillTop(page: Page, size: string, u?: string, v?: string) {
+  const faces = page.getByLabel('Planar face')
+  await faces.focus()
+  await faces.selectOption({ label: (await faces.locator('option', { hasText: 'Top' }).first().innerText()).trim() })
+  await faces.blur()
+  await command(page, 'Hole')
+  const hole = page.getByRole('form', { name: 'Hole' })
+  await hole.getByLabel('Diameter').fill(size)
+  if (u !== undefined) {
+    const positions = hole.getByRole('group', { name: 'Hole positions' })
+    await positions.getByText('Positions', { exact: true }).click()
+    await positions.getByLabel('Hole 1 U (mm)').fill(u)
+    await positions.getByLabel('Hole 1 U (mm)').press('Enter')
+    await positions.getByLabel('Hole 1 V (mm)').fill(v ?? '0')
+    await positions.getByLabel('Hole 1 V (mm)').press('Enter')
+  }
+  await hole.getByRole('button', { name: 'Apply' }).click()
+  await expect(hole).toHaveCount(0)
+}
+
+test('clicking the wall of a hole offers to edit the Hole step that made it', { tag: '@viewport' }, async () => {
+  const { page } = await launch()
+  await expect(status(page)).toContainText('24000 mm³')
+  await drillTop(page, '14 mm', '-10')
+  await drillTop(page, '8 mm', '10')
+  await page.getByRole('button', { name: 'Fit view' }).click()
+  await page.waitForTimeout(500)
+  const bar = page.getByRole('toolbar', { name: 'Selection tools' })
+  const edit = bar.getByRole('button', { name: 'Edit hole', exact: true })
+  const hole = page.getByRole('form', { name: 'Hole' })
+  for (const [step, size] of [['Edit Hole', '14 mm'], ['Edit Hole2', '8 mm']]) {
+    // Where its dot is on the face: the far wall shows just above it.
+    await page.getByRole('button', { name: step, exact: true }).click()
+    const dot = page.locator('[data-model-handle="hole-0"]')
+    await expect(dot).toBeVisible()
+    await page.waitForTimeout(400)
+    const box = (await dot.boundingBox())!
+    await hole.getByRole('button', { name: 'Cancel' }).click()
+    await expect(hole).toHaveCount(0)
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+    const canvas = page.locator('canvas')
+    let found = false
+    // The wall shows inside the opening, which is a little ellipse about the dot: look across it.
+    scan: for (let across = 60; across >= -60; across -= 6) {
+      for (let up = 35; up >= -10; up -= 4) {
+        // With nothing chosen, so the arrows and rings that come with a chosen part aren't in the way.
+        await canvas.click({ position: { x: 6, y: 6 } })
+        await page.mouse.click(x + across, y - up)
+        if (await bar.getByRole('button', { name: 'Thread', exact: true }).isVisible()) {
+          // It asks the engine which Hole step made the wall: that takes a moment.
+          found = await expect(edit).toBeVisible({ timeout: 5000 }).then(() => true, () => false)
+          if (found) break scan
+        }
+      }
+    }
+    expect(found, `a wall of the ${size} hole`).toBe(true)
+    await edit.click()
+    await expect(hole.getByLabel('Diameter')).toHaveValue(size)
+    // Its own dot is ticked.
+    await hole.getByRole('group', { name: 'Hole positions' }).getByText('Positions', { exact: true }).click()
+    await expect(hole.getByLabel('Select hole 1')).toBeChecked()
+    await hole.getByRole('button', { name: 'Cancel' }).click()
+    await expect(hole).toHaveCount(0)
+    await page.keyboard.press('Escape')
+  }
+  await expect(errors(page)).toHaveCount(0)
+})

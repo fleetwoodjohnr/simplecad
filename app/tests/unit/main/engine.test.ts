@@ -10,6 +10,8 @@ class FakeShape implements Shape {
   bounds() { return [0, 0, 0, 1, 1, 1] }
   extents() { return this.bounds() }
   isHole() { return null }
+  bore() { return null }
+  hasBore() { return false }
   snapPoints() { return [] }
   closestPoint(_face?: number, _edge?: number, point: number[] = []) { return point }
   partner() { return this.key }

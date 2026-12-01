@@ -109,6 +109,28 @@ pub(crate) fn rate(
     ratings
 }
 
+/// What a preview reports of the places: the face's frame, each place's rating, and where it is in the model.
+pub(crate) fn spots_note(
+    frame: &FaceFrame,
+    radius: f64,
+    places: &[[f64; 2]],
+    ratings: &[Rating],
+) -> serde_json::Value {
+    let spots: Vec<serde_json::Value> = places
+        .iter()
+        .zip(ratings)
+        .map(|(&[u, v], rated)| {
+            let status = ["ok", "thin", "invalid"][usize::from(rated.rating)];
+            serde_json::json!({ "uv": [u, v], "at": frame.point(u, v), "along": frame.u,
+                "status": status, "why": rated.why })
+        })
+        .collect();
+    serde_json::json!({ "joints": { "origin": frame.center, "u": frame.u, "v": frame.v,
+        "normal": frame.normal, "extent": frame.extent, "middle": [0.0, 0.0],
+        "footprint": [2.0 * radius, 2.0 * radius],
+        "byHand": places != [[0.0, 0.0]], "spots": spots } })
+}
+
 /// A cylinder's side, for holes aimed at its axis: places are an angle about the axis, from the surface's own zero
 /// (so it turns with the part), and a distance along it from one end. A new hole counts from the end that is then the
 /// lower one (for a level axis, the one toward -X, or -Y); the step keeps which end that was (`far_end`).

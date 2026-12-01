@@ -96,7 +96,7 @@ interface FacePanelProps {
 /** A round side's hole place, as typed or dragged; the clicked (or saved) one where absent. */
 export type RoundPlace = Partial<Pick<HoleSettings, 'around' | 'along'>>
 
-export function HolePanel({ bodies, body, preset, initial, selected, at, busy, spots, note, targets, onSpots, curved, round, place, onPlace, onChange, onCancel, onPreview, onApply }: FacePanelProps & {
+export function HolePanel({ bodies, body, preset, initial, selected, at, busy, spots, note, targets, onSpots, ticked, onTicked, curved, round, place, onPlace, onChange, onCancel, onPreview, onApply }: FacePanelProps & {
   bodies: BodyInfo[]; body?: number
   /** The hole is in a round side: it has an angle and a distance along instead of places on a face. */
   curved: boolean
@@ -109,6 +109,9 @@ export function HolePanel({ bodies, body, preset, initial, selected, at, busy, s
   note?: JointNote
   /** The parts' named points on the face, to measure from. */
   targets?: FaceTarget[]
+  /** The holes ticked to be worked on together. */
+  ticked: number[]
+  onTicked: (ticked: number[]) => void
   onSpots: (spots: Spots | undefined) => void
   /** Settings to start from (a threaded hole that matches a thread), under any saved ones. */
   initial?: Partial<HoleSettings>
@@ -151,10 +154,9 @@ export function HolePanel({ bodies, body, preset, initial, selected, at, busy, s
         </div>
         <p className="text-text-2">Distance is from the end that was lower when the hole was made. Both turn with the part.</p>
       </>}
-      {selected && !curved && note && <JointPositions noun="hole" targets={targets} note={note} spots={placed ?? note.spots.map((spot) => spot.uv)}
+      {selected && !curved && note && <JointPositions noun="hole" targets={targets} ticked={ticked} onTicked={onTicked} note={note} spots={placed ?? note.spots.map((spot) => spot.uv)}
         byHand={placed ? placed.length > 1 || placed[0].some((value) => value !== 0) : !spots && note.byHand} busy={busy}
-        // Back to the middle: a new hole goes where it first would; a saved one is set there.
-        onChange={(next) => { onSpots(next ?? (preset ? [] : undefined)); onChange() }} />}
+        onChange={(next) => { onSpots(next); onChange() }} />}
       <label className="grid gap-1">Depth mode
         <select className={inputCls} value={settings.depth_mode}
           onChange={(event) => values({ depth_mode: event.target.value as HoleSettings['depth_mode'] })}>

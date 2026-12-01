@@ -3,7 +3,7 @@ import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type RoundNote, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
 import { lineUpOffsets } from './lineUp'
 
 /** How many session states either side of the shown one are kept whole, so Undo and Redo near it are immediate.
@@ -50,6 +50,10 @@ export interface Shape {
   extents(): number[]
   /** Whether a face is a hole (true) or a shaft (false); null for a face that is not cylindrical. */
   isHole(face: number): boolean | null
+  /** Face `face` as a round hole's wall: its radius and axis. */
+  bore(face: number): { radius: number; point: number[]; direction: number[] } | null
+  /** Whether some round hole of this radius has its axis along `direction` through `point`. */
+  hasBore(radius: number, point: number[], direction: number[]): boolean
   /** The points it offers for snapping, from the exact geometry. */
   snapPoints(): SnapCandidate[]
   /** The point of one of its faces or edges nearest `point`, on the exact geometry. */
@@ -487,6 +491,26 @@ export class EngineDocument {
   }
 
   /** Which faces are holes (true), shafts (false) or not round (null): the bar offers a threaded pair from it. */
+  /** The Hole steps that made the round hole whose wall is `face`: each is tried a little wider, and is the one when the
+   * wall is replaced by a wider one on the same axis. Nothing if it isn't a hole's wall, or no Hole step made it. */
+  holeSteps(revision: number, face: number): HoleWall {
+    this.checkRevision(revision)
+    const pick = this.pick(face)
+    const wall = this.current.bodies[pick.body]?.shape?.bore(pick.face)
+    if (!wall) return { steps: [], point: [0, 0, 0], direction: [0, 0, 1] }
+    const wider = `${Math.round((2 * wall.radius + 0.004) * 1e6) / 1e6} mm`
+    const steps = this.steps().filter((step) => !step.undone && step.kind === 'hole' && step.faceSettings).filter((step) => {
+      try {
+        const tried = this.current.project.editStepSettings(step.id, { diameter: wider }, this.shapes(this.current.bodies))
+        return tried.bodies.some((body) => body.shape?.hasBore(wall.radius + 0.002, wall.point, wall.direction))
+      } catch {
+        // A step that can't be tried at that size isn't offered; the others still are.
+        return false
+      }
+    }).map((step) => step.id)
+    return { steps, point: wall.point, direction: wall.direction }
+  }
+
   roundFaces(revision: number, faces: number[]) {
     this.checkRevision(revision)
     return faces.map((face) => {

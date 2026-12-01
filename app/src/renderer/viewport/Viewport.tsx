@@ -30,6 +30,9 @@ export interface ModelHandle {
   onAcross?: (first: number, second: number, commit: boolean, reach: [number, number]) => void
   /** How a placed joint rates: its dot's colour. */
   tone?: 'ok' | 'thin' | 'invalid'
+  /** Ticked, to be worked on with others (drawn ringed), and what Ctrl or Cmd with a click does to that. */
+  ticked?: boolean
+  onTick?: () => void
   onCancel: () => void
 }
 
@@ -1115,6 +1118,12 @@ export function Viewport(props: Props) {
     const handle = props.handles?.find((h) => h.key === key)
     const at = handle?.at[index]
     if (e.button !== 0 || !handle || !at || !view.current) return
+    // Ctrl or Cmd with a click ticks the dot (or unticks it) instead of dragging it.
+    if ((e.ctrlKey || e.metaKey) && handle.onTick) {
+      e.preventDefault()
+      handle.onTick()
+      return
+    }
     const perMmAlong = (axis: Vec3) => view.current!.screen(at.map((v, i) => v + axis[i]) as Vec3).sub(view.current!.screen(at))
     const perMm = handle.axis ? perMmAlong(handle.axis) : undefined
     if (perMm && perMm.lengthSq() < 0.01) return
@@ -1168,7 +1177,7 @@ export function Viewport(props: Props) {
         // Hidden until the view places it on its next frame: until then it would sit in the view's corner.
         <button key={`${h.key}:${index}`} type="button" data-model-handle={h.key} data-index={index} hidden
           aria-label={index ? undefined : h.label} aria-hidden={index ? true : undefined} tabIndex={index ? -1 : undefined} title={h.label}
-          data-tone={h.tone} className={`absolute z-10 grid size-6 -translate-x-1/2 -translate-y-1/2 touch-none place-items-center rounded-full border-2 border-white ${h.tone ? tones[h.tone] : 'bg-accent'} shadow-md [cursor:grab] active:[cursor:grabbing] [&[hidden]]:hidden`}
+          data-tone={h.tone} data-ticked={h.ticked ? 'true' : undefined} className={`absolute z-10 grid size-6 data-[ticked=true]:outline data-[ticked=true]:outline-[3px] data-[ticked=true]:outline-offset-2 data-[ticked=true]:outline-accent -translate-x-1/2 -translate-y-1/2 touch-none place-items-center rounded-full border-2 border-white ${h.tone ? tones[h.tone] : 'bg-accent'} shadow-md [cursor:grab] active:[cursor:grabbing] [&[hidden]]:hidden`}
           // A handle takes no focus: Enter after a drag still applies the tool.
           onMouseDown={(e) => e.preventDefault()}
           onPointerDown={(e) => startHandle(e, h.key, index)}

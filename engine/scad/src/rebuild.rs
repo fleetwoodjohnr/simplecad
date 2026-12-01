@@ -1640,6 +1640,20 @@ fn drill(ctx: &Context) -> Result<Shape, StepError> {
         } else {
             plane.center
         };
+        // History asks where it is on its face, so it can be moved there. It is drilled as it always was, so one the
+        // face wouldn't take now (a point since left behind by the face) is only a warning.
+        if survey && let Ok(frame) = crate::align::face_frame(&source, index) {
+            let place = frame.place(position);
+            let mut ratings =
+                crate::hole_places::rate(&face, &frame, &[place], diameter.max(cap) / 2.0, true);
+            ratings[0].rating = ratings[0].rating.min(1);
+            ctx.set_note(crate::hole_places::spots_note(
+                &frame,
+                diameter.max(cap) / 2.0,
+                &[place],
+                &ratings,
+            ));
+        }
         return hole(&shape, position, inward, 0.0);
     };
     let places: Vec<[f64; 2]> = places
@@ -1663,21 +1677,9 @@ fn drill(ctx: &Context) -> Result<Shape, StepError> {
         return Err(failed(refused.why.clone()));
     }
     if survey {
-        let spots: Vec<Value> = places
-            .iter()
-            .zip(&ratings)
-            .map(|(&[u, v], rated)| {
-                let status = ["ok", "thin", "invalid"][usize::from(rated.rating)];
-                json!({ "uv": [u, v], "at": frame.point(u, v), "along": frame.u,
-                    "status": status, "why": rated.why })
-            })
-            .collect();
-        ctx.set_note(
-            json!({ "joints": { "origin": frame.center, "u": frame.u, "v": frame.v,
-            "normal": frame.normal, "extent": frame.extent, "middle": [0.0, 0.0],
-            "footprint": [2.0 * radius, 2.0 * radius],
-            "byHand": places != [[0.0, 0.0]], "spots": spots } }),
-        );
+        ctx.set_note(crate::hole_places::spots_note(
+            &frame, radius, &places, &ratings,
+        ));
     }
     let mut drilled = shape.clone();
     for (&[u, v], rated) in places.iter().zip(&ratings) {

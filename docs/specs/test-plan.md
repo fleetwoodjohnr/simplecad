@@ -752,6 +752,10 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   it. The test opened the second menu 40 ms after choosing an item in the first; a busy machine can be later than that.
   Focus that is on anything real now stays put (`ux.spec.ts`, "a menu that finishes closing late leaves the next menu
   open", plus the original test 5 times over).
+- **46726499853** (`29692b7`: holes in round sides, the menu fix): Ubuntu, Windows and the Linux window tests passed
+  (195). Each Mac passed all but one test on its first try and the retry: Apple silicon, the Stack & Place test (Command
+  search stayed open after choosing a command; not reproduced); Intel, Matching Part's threaded M20 hole (its preview
+  and step together passed the test's five seconds). Both are dealt with under item 12 below.
 
 ### Phase 4, Stack, 2026-12-01
 
@@ -1080,5 +1084,45 @@ time (after the first rated preview, then kept until the model changes).
 
 Local gate (with the fixes above and the menu fix below): 217 engine tests, typecheck, 100 unit tests, 195/195
 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` 15/15 PASS, originals unchanged.
+
+### Item 12: editing holes that already exist, 2026-12-01
+
+**Holes saved the old way.** 0.6.0 saved a hole as a point in the model, with no places to move. History's Edit now
+shows where that point lies on its face: one dot, which can be dragged or typed like any other, and a warning, never a
+block, if the face has since left the point behind. Moved, it is saved as a place on the face; a size changed alone
+leaves the step as it was saved (`holes.rs`). On your 15 projects (read-only, in memory) the 3 saved holes (one in Addi
+Keychain, two in Spondge Holder) all report place (0, 0), and converting each leaves every body's volume as it was.
+Their histories have other steps blocked, as before.
+
+**Several holes at once.** Holes can be ticked in the list, or with Ctrl or Cmd and a click on a dot. Dragging a ticked
+dot moves all the ticked ones by the same step; Centre moves the group so its box is about the face's middle (it used
+to replace all the holes with one, and a new hole had no Undo inside the panel to get them back); Line up U and Line up
+V give them their average U or V; Space evenly, Copy selected and Remove selected act on them. With none ticked they act
+on all. A dropped group is put back, with the reason, if any of it won't fit.
+
+**Choosing a hole in the model.** Clicking a hole's wall offers "Edit hole" in the selection bar, which opens that
+Hole step in History with the hole's own dot ticked. The window finds the step by trying each Hole step a little wider
+and seeing whose hole changes on that axis, so it holds when the part has moved or holes are alike; the button is shown
+only when a step was found. Limits: it finds a hole by its main wall (the diameter), not a counterbore's or
+countersink's recess or a thread's wall; two Hole steps on one axis both match and the first opens; holes cut by other
+steps (a sketch, Subtract) aren't Hole steps. It costs about one rebuild per Hole step; no large project of yours has
+one to time.
+
+**When it breaks something after it.** A fillet on a hole's rim, with the hole moved off that rim, reports "The edge
+this feature was built on can no longer be found" on the fillet, with Keep this shape and Repair input (`holes.rs`).
+
+Tests: `holes.rs` (the old-way hole shown and converted unchanged; its off-face warning; a later step naming itself),
+`jointSpots.test.ts` (centre, line up, space, copy, remove and move as a group), `holes.spec.ts` (the group, and Undo
+through Apply; `fixtures/old-hole.scad3`, a hole saved as 0.6.0 saves it, edited and moved; the walls of two holes each
+opening their own step, with its dot ticked), at 1024×728 and 800×600 too. Screenshots in both themes.
+
+Found on the way, from the Apple silicon and Intel Macs in dry run 46726499853: a threaded M20 hole takes the engine
+1.3 s, so on the slowest runner its preview and then the step could pass the five seconds `matching-part.spec.ts` gave
+it (the test now lets the preview finish and gives the step 30 s). A Stack & Place test on Apple silicon found Command
+search still open after choosing a command; not reproduced, and the traces hold nothing of the page, so the helper now
+records the dialog's contents if it happens again.
+
+Local gate: 220 engine tests, typecheck, 104 unit tests, 198/198 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged.
 

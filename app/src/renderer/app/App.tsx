@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Redo2, Search, Trash2, Undo2, Ungroup } from 'lucide-react'
-import type { SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
+import type { HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { displayLength } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
-import { deletePlan, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
+import { deletePlan, holeSteps, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
 import { Ribbon } from './Ribbon'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
@@ -25,7 +25,7 @@ import { FitPanel } from './FitPanel'
 import { HingePanel } from './HingePanel'
 import { ClipJointPanel } from './ClipJointPanel'
 import { anyUnfit, JointPositions } from './JointPositions'
-import { faceTargets, sameSpot, snapSpot, type Spots } from './jointSpots'
+import { faceTargets, moveTogether, sameSpot, snapSpot, type Spots } from './jointSpots'
 import { DraftPanel, type DraftInputs } from './DraftPanel'
 import { ThreadedConnectionPanel } from './ThreadedConnectionPanel'
 import { healthChecks, printChecks } from './printability'
@@ -123,10 +123,13 @@ export function App() {
   /** The Hole tool's places, once moved. */
   const [holeSpots, setHoleSpots] = useState<Spots>()
   const [holePlace, setHolePlace] = useState<RoundPlace>()
+  /** The holes ticked to be worked on together. */
+  const [holeTicked, setHoleTicked] = useState<number[]>([])
   /** A round side's hole being slid along it: where it started, to go back to if the drag is cancelled. */
   const holeSlide = useRef<{ from: number; before?: RoundPlace }>(undefined)
   const spotDrag = useRef<{ before?: Spots; from: Spots } | undefined>(undefined)
-  const spotDrop = useRef<{ index: number; spots: Spots; before?: Spots } | undefined>(undefined)
+  /** Dropped: the places that moved, where they went, and where they were. */
+  const spotDrop = useRef<{ indices: number[]; spots: Spots; before?: Spots } | undefined>(undefined)
   const [clipFits, setClipFits] = useState<Record<string, number>>()
   const [fitsMeasured, setFitsMeasured] = useState<boolean>()
   /** The Threaded connection's two picked round faces. */
@@ -719,6 +722,17 @@ export function App() {
     return () => { active = false }
   }, [curvedPick])
   const onCylinder = !!curvedPick && cylinderFace === curvedPick
+  // The Hole steps behind the chosen round face, when it is a hole's wall: asked once per face.
+  const [wallOf, setWallOf] = useState<{ key: string } & HoleWall>()
+  useEffect(() => {
+    if (!onCylinder || !curvedPick || revision === undefined || selected === undefined) return
+    let active = true
+    void holeSteps(revision, selected).then((wall) => { if (active) setWallOf({ key: curvedPick, ...wall }) }, () => {})
+    return () => { active = false }
+  }, [curvedPick, onCylinder])
+  const holeOfWall = onCylinder && wallOf?.key === curvedPick ? wallOf.steps : []
+  /** The axis of the wall clicked to edit its hole: its dot is ticked once the editor shows them. */
+  const holeFocus = useRef<{ step: string; point: number[]; direction: number[] }>(undefined)
   /** A threaded hole's settings from the thread it matches, for the Hole tool opened by Matching Part on a flat face. */
   const [holeInitial, setHoleInitial] = useState<Partial<HoleSettings>>()
   const closeMatching = () => { closeTool('matchingPart'); clearPreview() }
@@ -1200,6 +1214,7 @@ export function App() {
     ...(selectedEdge ? ['edge' as const] : []),
     ...(selectedFace && chosenBodies.length <= 1 ? [selectedFace.planar ? 'face' as const : 'curvedFace' as const] : []),
     ...(onCylinder && chosenBodies.length <= 1 ? ['roundSide' as const] : []),
+    ...(holeOfWall.length && chosenBodies.length <= 1 ? ['holeWall' as const] : []),
     ...(matchable.length && selectedFace && chosenBodies.length <= 1 ? ['matchable' as const] : []),
     ...(chosenGroup ? ['group' as const] : chosenBodies.length === 1 ? ['part' as const]
       : chosenBodies.length === 2 ? ['parts' as const] : chosenBodies.length > 2 ? ['manyParts' as const] : [])
@@ -1225,6 +1240,13 @@ export function App() {
         })
       } },
     arrange: { ...actions.arrange, run: () => openArrange(true) },
+    // The wall of a hole: the Hole step that made it opens in History's editor, with that hole ticked.
+    editHole: { enabled: ready && idle && !blocked && holeOfWall.length > 0, run: () => {
+      const step = model?.steps.find((entry) => entry.id === holeOfWall[0])
+      if (!step || !wallOf) return
+      holeFocus.current = { step: step.id, point: wallOf.point, direction: wallOf.direction }
+      editHistoryStep(step)
+    } },
     // The clicked shaft and hole are the pair's two faces.
     threadTogether: { enabled: ready && idle && !blocked, run: () => {
       const faces = [...pickedFaces]
@@ -1280,17 +1302,33 @@ export function App() {
   /** A dropped dot whose rating says it won't fit goes back where it was, and says why. */
   const settleDrop = () => {
     const drop = spotDrop.current
-    const rated = drop && joints?.spots[drop.index]
-    if (!drop || !rated || !sameSpot(rated.uv, drop.spots[drop.index])) return
+    const rated = drop?.indices.map((index) => joints?.spots[index])
+    if (!drop || !rated || rated.some((spot, k) => !spot || !sameSpot(spot.uv, drop.spots[drop.indices[k]]))) return
     spotDrop.current = undefined
-    if (rated.status !== 'invalid') return
+    const refused = rated.find((spot) => spot?.status === 'invalid')
+    if (!refused) return
     spotting?.set(drop.before)
-    setNotice(`${rated.why} It was put back.`)
+    setNotice(`${refused.why} ${drop.indices.length > 1 ? 'They were' : 'It was'} put back.`)
   }
   useEffect(() => settleDrop(), [joints])
   useEffect(() => { setClipSpots(undefined); spotDrop.current = undefined }, [clipPicks])
   useEffect(() => { setStepSpots(undefined); spotDrop.current = undefined }, [editingMove])
-  useEffect(() => { setHoleSpots(undefined); setHolePlace(undefined); spotDrop.current = undefined }, [selected, faceTool, editingFace])
+  useEffect(() => { setHoleSpots(undefined); setHolePlace(undefined); setHoleTicked([]); spotDrop.current = undefined }, [selected, faceTool, editingFace])
+  // A hole opened from its wall in the model has its own dot ticked (those on the wall's axis).
+  useEffect(() => {
+    const focus = holeFocus.current
+    if (!focus || !joints || spotting?.noun !== 'hole' || editingFace !== focus.step) return
+    holeFocus.current = undefined
+    const length = Math.hypot(...focus.direction)
+    const axis = focus.direction.map((value) => value / length)
+    const off = (at: number[]) => {
+      const from = at.map((value, i) => value - focus.point[i])
+      const along = from.reduce((sum, value, i) => sum + value * axis[i], 0)
+      return Math.hypot(...from.map((value, i) => value - along * axis[i]))
+    }
+    const near = joints.spots.flatMap((spot, i) => off(spot.at) < 0.05 ? [i] : [])
+    if (near.length) setHoleTicked(near)
+  }, [joints])
   const roundHole = spotting?.noun === 'hole' ? preview?.round : undefined
 
   // 0.2.0's handles on the model: a clicked edge's round (letting go applies), and Split's plane (it sets the position).
@@ -1370,19 +1408,24 @@ export function App() {
         at: [joints.origin.map((c, k) => c + uv[0] * joints.u[k] + uv[1] * joints.v[k]) as Vec3],
         across: [joints.u, joints.v],
         tone: rated && sameSpot(rated.uv, uv) ? rated.status : undefined,
+        ticked: spotting.noun === 'hole' && holeTicked.includes(i),
+        onTick: spotting.noun === 'hole' ? () => setHoleTicked((now) => now.includes(i) ? now.filter((k) => k !== i) : [...now, i].sort((a, b) => a - b)) : undefined,
         reading: (moved) => `${spotting.noun === 'hole' ? 'Hole' : 'Joint'} ${i + 1} moved ${lengthText(moved)}`,
         onAcross: (du, dv, commit, reach) => {
           // The first move places every joint where the automatic layout had it, so only this one moves.
           spotDrag.current ??= { before: spotting.spots, from: shownSpots }
           const { before, from } = spotDrag.current
+          // A ticked hole takes the other ticked ones with it, keeping their spacing; they don't snap to each other.
+          const group = spotting.noun === 'hole' && holeTicked.includes(i) && holeTicked.length > 1 ? holeTicked : [i]
           const moved: [number, number] = [snapped(from[i][0] + du, 0.01), snapped(from[i][1] + dv, 0.01)]
-          const next = from.map((spot, k) => k === i
-            ? snapSpot(moved, from.filter((_, other) => other !== i), reach, joints, spotTargets.map((target) => target.uv)) : spot)
+          const there = snapSpot(moved, from.filter((_, other) => !group.includes(other)), reach, joints, spotTargets.map((target) => target.uv))
+          const next = group.length > 1 ? moveTogether(from, group, [there[0] - from[i][0], there[1] - from[i][1]])
+            : from.map((spot, k) => k === i ? there : spot)
           spotting.set(next)
           setNotice('')
           if (commit) {
             spotDrag.current = undefined
-            spotDrop.current = { index: i, spots: next, before }
+            spotDrop.current = { indices: group, spots: next, before }
             settleDrop()
           }
         },
@@ -1841,6 +1884,7 @@ export function App() {
               holePosition={holePosition} body={movingBody} preset={faceStep?.faceSettings} saved={!!faceStep} holeInitial={holeInitial}
               holeSpots={holeSpots} holeNote={spotting?.noun === 'hole' ? joints : undefined} holeTargets={spotTargets} onHoleSpots={setHoleSpots}
               holeRound={roundHole} holePlace={holePlace} onHolePlace={setHolePlace} onCylinder={onCylinder}
+              holeTicked={holeTicked} onHoleTicked={setHoleTicked}
               onChange={keepPreview} onCancel={cancelFaceTool} onPreview={showFacePreview} onApply={commitFace} />}
             {model && repairStep && missingInput && <RepairForm bodies={model.bodies} faces={model.shape.faces} step={repairStep.name}
               missing={missingInput} more={moreMissing} busy={busy} selected={selected} body={repairBody} onBody={setRepairBody}

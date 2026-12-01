@@ -118,6 +118,14 @@ fn anchor(mesh: &ffi::MeshBuffers, face: usize) -> Option<Vec<f64>> {
         .map(|(_, centre)| centre.to_vec())
 }
 
+/// A round hole's wall: its radius, and a point and direction of its axis.
+#[napi(object)]
+pub struct Bore {
+    pub radius: f64,
+    pub point: Vec<f64>,
+    pub direction: Vec<f64>,
+}
+
 /// A point to snap to; an axis or straight edge runs from `point` to `end`.
 #[napi(object)]
 pub struct SnapCandidate {
@@ -154,6 +162,57 @@ impl Shape {
         let data = ffi::cylinder_data(&*ffi::sub_face(&self.inner, face).map_err(reason)?)
             .map_err(reason)?;
         Ok(data.cylindrical.then_some(data.internal))
+    }
+
+    /// Face `face` as a round hole's wall: its radius and axis; none for any other face.
+    #[napi]
+    pub fn bore(&self, face: u32) -> Result<Option<Bore>> {
+        let data = ffi::cylinder_data(&*ffi::sub_face(&self.inner, face).map_err(reason)?)
+            .map_err(reason)?;
+        Ok((data.cylindrical && data.internal).then(|| Bore {
+            radius: data.radius,
+            point: data.origin.to_vec(),
+            direction: data.direction.to_vec(),
+        }))
+    }
+
+    /// Whether some round hole of this radius has its axis along `direction` through `point`, to 0.001 mm.
+    #[napi]
+    pub fn has_bore(&self, radius: f64, point: Vec<f64>, direction: Vec<f64>) -> Result<bool> {
+        let invalid = || Error::from_reason("A point and a direction have three coordinates.");
+        let [px, py, pz] = point[..] else {
+            return Err(invalid());
+        };
+        let [dx, dy, dz] = direction[..] else {
+            return Err(invalid());
+        };
+        let [dx, dy, dz] = {
+            let length = (dx * dx + dy * dy + dz * dz).sqrt();
+            [dx / length, dy / length, dz / length]
+        };
+        for face in 0..ffi::faces(&self.inner).map_err(reason)?.len() as u32 {
+            let data = ffi::cylinder_data(&*ffi::sub_face(&self.inner, face).map_err(reason)?)
+                .map_err(reason)?;
+            if !data.cylindrical || !data.internal || (data.radius - radius).abs() > 1e-4 {
+                continue;
+            }
+            let [ax, ay, az] = data.direction;
+            let along = ax * dx + ay * dy + az * dz;
+            // The same line: parallel, and the other's point off it by almost nothing.
+            let off = [
+                data.origin[0] - px,
+                data.origin[1] - py,
+                data.origin[2] - pz,
+            ];
+            let reach = off[0] * dx + off[1] * dy + off[2] * dz;
+            let miss = (0..3)
+                .map(|i| (off[i] - reach * [dx, dy, dz][i]).powi(2))
+                .sum::<f64>();
+            if along.abs() > 1.0 - 1e-6 && miss < 1e-6 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The optimal bounding box: min x, y, z then max x, y, z.
