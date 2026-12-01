@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Redo2, Search, Trash2, Undo2, Ungroup } from 'lucide-react'
 import type { HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
-import { displayLength } from '@/shared/preferences'
+import { cleanColour, displayLength, MOST_RECENT_COLOURS } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
-import { deletePlan, holeSteps, isTextureOf, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
+import { deletePlan, holeSteps, isTextureOf, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
 import { Ribbon } from './Ribbon'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
@@ -26,6 +26,7 @@ import { HingePanel } from './HingePanel'
 import { ClipJointPanel } from './ClipJointPanel'
 import { anyUnfit, JointPositions } from './JointPositions'
 import { faceTargets, moveTogether, sameSpot, snapSpot, type Spots } from './jointSpots'
+import { ColourPanel, type LookDraft } from './ColourPanel'
 import { DraftPanel, type DraftInputs } from './DraftPanel'
 import { ThreadedConnectionPanel } from './ThreadedConnectionPanel'
 import { healthChecks, printChecks } from './printability'
@@ -461,6 +462,11 @@ export function App() {
   const closeHinge = () => { closeTool('hinge'); setHingeEdge(undefined); setHingeSwing(undefined); clearPreview() }
   const closeClip = () => { closeTool('clip'); setClipPicks([]); clearPreview() }
   const closeDraft = () => { closeTool('draft'); clearPreview() }
+  // The Colour panel's parts, and what it would give them (shown in the view before it is applied).
+  const colourTool = toolOf(tool, 'appearance')
+  const [lookDraft, setLookDraft] = useState<LookDraft>({})
+  const closeColour = () => { closeTool('appearance'); setLookDraft({}) }
+  useEffect(() => { if (!colourTool) setLookDraft({}) }, [!colourTool])
   /** Toggle a face to taper; a face of another body starts a new pick, since one draft tapers one body. */
   const pickDraftFace = (face: number) => {
     const body = model?.shape.faces[face]?.body
@@ -800,6 +806,9 @@ export function App() {
    * working on what would go. */
   const canDelete = ready && !tool && !missingInput && !sketchEditor
   const selectedFace = selected === undefined ? undefined : model?.shape.faces[selected]
+  /** What the Colour tool would colour: the parts chosen, else the chosen face's part, else the only part there is. */
+  const colourTargets = chosenBodies.length ? chosenBodies : selectedFace ? [selectedFace.body]
+    : model && model.bodies.filter((body) => body.visible && !body.empty).length === 1 ? [model.bodies.findIndex((body) => body.visible && !body.empty)] : []
   // A chosen part whose step lost an input keeps its last good shape and refuses changes (as 0.4.4 keeps it in
   // place): what blocks it, said beside it, with the fix.
   const blocked = (() => {
@@ -1156,6 +1165,12 @@ export function App() {
     loft: { enabled: canUseFaceTool && sketches.length >= 2, hint: 'Draw two profiles', run: () => openSketchTool('loft') },
     path_pattern: { enabled: canUseFaceTool && sketches.length > 0 && patternBodies.length > 0, run: () => openSketchTool('path_pattern') },
     hole: { enabled: canUseFaceTool, run: () => { setHoleInitial(undefined); openFaceTool('hole') } },
+    // The chosen parts, or the part of the chosen face, or the only part there is.
+    colour: { enabled: ready && idle && colourTargets.length > 0, run: () => {
+      clearPreview()
+      setLookDraft({})
+      setTool({ type: 'appearance', bodies: colourTargets })
+    } },
     thread: { enabled: canUseFaceTool, run: () => openFaceTool('thread') },
     // Keeps the selection: a round face picked first is the one a matching thread is cut into.
     matchingPart: { enabled: canUseFaceTool && matchable.length > 0, hint: 'Model a thread first', run: () => {
@@ -1562,6 +1577,7 @@ export function App() {
     closeHinge()
     closeClip()
     closeDraft()
+    closeColour()
     closeThreadPair()
     closeConstruction()
     closeArrange()
@@ -1714,6 +1730,20 @@ export function App() {
   }
 
   const toolPanels = <>
+            {model && colourTool && revision !== undefined && (() => {
+              const first = model.bodies[colourTool.bodies[0]]
+              return <ColourPanel key={colourTool.bodies.join(',')} busy={busy}
+                title={colourTool.bodies.length === 1 ? `Colour of ${first?.name}` : `Colour of ${colourTool.bodies.length} parts`}
+                current={{ color: first?.color, opacity: first?.opacity }} recent={preferences.recentColors}
+                onPreview={setLookDraft} onCancel={closeColour}
+                onApply={(draft) => mutate(async () => {
+                  const next = await setAppearance(revision, { appearance: colourTool.bodies, ...draft })
+                  closeColour()
+                  const chosen = typeof draft.color === 'string' ? cleanColour(draft.color) : undefined
+                  if (chosen) applyPreferences({ ...preferences, recentColors: [chosen, ...preferences.recentColors.filter((each) => each !== chosen)].slice(0, MOST_RECENT_COLOURS) })
+                  return next
+                })} />
+            })()}
             {measureKind && model && <MeasurePanel kind={measureKind} displayUnit={unit}
               readings={measureKind === 'point' ? pointReadings(measurePoints) : measurements} loading={measureKind !== 'point' && measuring}
               selections={measureKind === 'point' ? measurePoints.map((point, i) => ({
@@ -1939,6 +1969,15 @@ export function App() {
               onCancel={() => { setRepairing(undefined); setError('') }} />}
   </>
   const toolOpen = !!tool || !!missingInput || printCheck || fitPanel
+  // Each part's look, with what the open Colour panel would give its parts.
+  const looks = model?.bodies.map((body, index) => {
+    const own = { color: body.color, opacity: body.opacity }
+    if (!colourTool?.bodies.includes(index)) return own
+    return {
+      color: lookDraft.color === null ? undefined : lookDraft.color ?? own.color,
+      opacity: lookDraft.opacity === null ? undefined : lookDraft.opacity ?? own.opacity
+    }
+  })
 
   return (
     <TooltipProvider>
@@ -1989,7 +2028,7 @@ export function App() {
           <Viewport
             hint={model && !model.bodies.length && !preview ? 'Add a shape, draw a sketch or import a model to begin.' : undefined}
             shape={model?.shape} shown={preview} selected={stackTool ? preview?.contact ?? stackTool.contact : selected} frame={frame}
-            modes={modes} xrayOpacity={views.opacity}
+            modes={modes} looks={looks} xrayOpacity={views.opacity}
             corner={modes.includes('xray') || jointView ? <ViewCorner views={views} onChange={setViews} xray={modes.includes('xray')}
               joint={jointView && joint ? { mode: jointView.mode, onChange: (view) => updateTool(joint.type, () => ({ view })) } : undefined} /> : undefined}
             readViewFrame={readViewFrame}

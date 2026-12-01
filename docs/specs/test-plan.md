@@ -761,6 +761,14 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   Apple silicon run with the clipboard, joint placing, hole placing and hole editing tests in it, which closes groups B
   and C so far. The Linux packages built and were checksummed and signed; the draft-release step was skipped (nothing
   published, no tag, 0.6.0 still the latest release).
+- **46764334414** (`058f7bf`: textures, the shortcut fix): Ubuntu, the Intel Mac and the Linux window tests passed. The
+  Apple silicon job again never got a machine ("capacity constraints"). The dependency audit failed on a new
+  high-severity advisory in `tar` (GHSA-25mm-r35j-6hgm, in 7.5.22 and 7.5.23, which the packaging tools use); `npm
+  audit fix` puts it back to 7.5.21 and moves electron-builder and its packages by a patch release each (26.18.0 to
+  26.18.1): no `package.json` change, high findings now none. Windows failed `empty.spec.ts` (every command offered in an
+  empty project, which includes Paste): the clipboard there outlives the app, and the new last test of
+  `clipboard.spec.ts` left a copied part on it for the next test to paste (Linux's clipboard dies with its app, so the
+  local runs missed it). The test fixture now clears the clipboard as each app is closed.
 
 ### Phase 4, Stack, 2026-12-01
 
@@ -1176,4 +1184,45 @@ message appears (failed every time); the handler now reads the newest state from
 
 Local gate: 223 engine tests, typecheck, 104 unit tests, 202/202 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged.
+
+### Item 14: part colours and opacity, 2026-12-01
+
+**What it does.** A part can be given its own colour and opacity (the Colour tool: the palette button on the selection
+bar, or Colour in command search), for one or several chosen parts at once. The panel has preset colours, a picker, a
+hex field, red/green/blue fields, an opacity slider and field, "Reset to default", and the colours used lately. What it
+would give is shown in the view before Apply. A colour belongs to the whole part; the panel says a texture is geometry
+on a face, and X-ray and wireframe draw the part as they do whatever its colour (a part drawn as X-ray keeps its
+colour for when it is solid again).
+
+**Kept.** The colour is the part's own `color` in the file and the opacity its `metadata.opacity` (written
+`#rrggbb`; 1 isn't stored). None of the 68 parts in your 15 projects has either, so nothing saved changes. It is one
+step of the model's undo history (Undo and Redo, `appearance.rs`), kept when an earlier step is edited and the part
+rebuilds, saved and reopened, replayed after the engine restarts (`appearance.spec.ts`), and goes with a part when it
+is copied, pasted or duplicated (`clipboard.rs`). A split's two halves start with the look of the part it split; each
+can be changed after. Imported `.scad3` parts come in by the same path as a paste.
+
+**Seen.** Solid parts with a look are drawn apart, one mesh for each look; those below full opacity are drawn after the
+rest, see-through. A chosen part and a chosen face are marked in amber, unless the part is nearly that colour: then blue,
+and a third colour for amber and blue together, always standing at least 120 steps of red, green and blue apart where
+one can (`display.test.ts`; the window test colours two parts amber, chooses one and finds the mark blue).
+
+**Export.** A 3MF carries each part's colour and opacity (a `basematerials` table, a part pointing at its entry; parts
+with neither have none): checked in the file by `export.rs` and by `appearance.spec.ts` on the real export. STL, OBJ and
+STEP as SimpleCAD writes them have no colour to carry.
+
+**Recent colours** are kept in the settings (at most eight, newest first, sanitised on load: settings saved before it
+load with none).
+
+Limits: a part drawn while it is dragged (Move, Arrange) is the default colour until it is dropped; colours show on
+solid parts only (X-ray and wireframe stay neutral); several translucent parts are drawn in one pass, so ones that
+overlap aren't ordered by depth; the Bodies list doesn't show a colour swatch.
+
+Tests: `appearance.rs` (setting, validation, saved and reopened, kept through an edit, Undo and Redo), `clipboard.rs`
+(a pasted part keeps its look; a split's halves inherit it), `export.rs`, `display.test.ts`, `preferences.test.ts`,
+`appearance.spec.ts` (colour and opacity shown before Apply, Undo/Redo, restart, reset; hex, RGB and recent colours,
+X-ray; several parts and the mark on amber; the 3MF), at 1024×728 and 800×600 too. Screenshots in both themes.
+Found by the checks: two of the new tests' `&[x.clone()]` slices were flagged by clippy (`slice::from_ref`).
+
+Local gate: 228 engine tests, typecheck, 109 unit tests, 206/206 packaged window tests with
+`--fail-on-flaky-tests` (built with the updated packaging tools), `oracle.mjs check` 15/15 PASS, originals unchanged.
 

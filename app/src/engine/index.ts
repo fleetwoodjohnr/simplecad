@@ -170,6 +170,7 @@ async function onRenderer(channel: PortLike, data: unknown) {
       case 'threadGauges':
       case 'moveBodies':
       case 'ungroup':
+      case 'appearance':
       case 'deleteBodies':
       case 'deleteStep':
       case 'importModel':

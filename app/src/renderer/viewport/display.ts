@@ -51,3 +51,31 @@ export function pickThrough(bodies: number[], byBody: ViewMode[]) {
   const solid = bodies.findIndex((body) => !seeThrough(byBody[body]))
   return solid < 0 ? 0 : solid
 }
+
+/** How a part looks beyond how it is drawn: its own colour (`#rgb` or `#rrggbb`) and how solid it is, 0.05 to 1. */
+export interface PartLook { color?: string; opacity?: number }
+/** What a part with no colour of its own looks like. */
+export const DEFAULT_PART_COLOUR = '#9aa1ab'
+
+const channels = (colour: string | number): [number, number, number] => {
+  if (typeof colour === 'number') return [(colour >> 16) & 255, (colour >> 8) & 255, colour & 255]
+  const digits = colour.replace('#', '')
+  const full = digits.length === 3 ? digits.split('').map((digit) => digit + digit).join('') : digits
+  const value = parseInt(full, 16)
+  return Number.isNaN(value) ? [0, 0, 0] : [(value >> 16) & 255, (value >> 8) & 255, value & 255]
+}
+/** How far apart two colours are, in steps of red, green and blue (0 to 441). */
+export const colourDistance = (a: string | number, b: string | number) => {
+  const [x, y] = [channels(a), channels(b)]
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2])
+}
+
+/** What picks out a chosen part or face: amber, unless a part is nearly that, then blue, then magenta. The first that
+ * stands well apart from every colour chosen; failing that, the one that stands furthest. */
+export function selectionColour(colours: (string | undefined)[]): number {
+  const candidates = [0xe8a33a, 0x3b82f6, 0xd946ef]
+  const parts = (colours.length ? colours : [undefined]).map((colour) => colour ?? DEFAULT_PART_COLOUR)
+  const apart = (candidate: number) => Math.min(...parts.map((colour) => colourDistance(candidate, colour)))
+  return candidates.find((candidate) => apart(candidate) >= 120) ?? candidates.reduce((best, each) => apart(each) > apart(best) ? each : best)
+}
+

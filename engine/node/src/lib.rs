@@ -53,6 +53,8 @@ pub struct MeshPart {
     pub name: String,
     pub positions: Float32Array,
     pub indices: Uint32Array,
+    pub color: Option<String>,
+    pub opacity: Option<f64>,
 }
 
 #[napi]
@@ -63,6 +65,8 @@ pub fn export_mesh(format: String, parts: Vec<MeshPart>) -> Result<Buffer> {
             name: &part.name,
             positions: &part.positions,
             indices: &part.indices,
+            color: part.color.as_deref(),
+            opacity: part.opacity,
         })
         .collect();
     scad::export::encode(&format, &parts)
@@ -124,6 +128,24 @@ pub struct Bore {
     pub radius: f64,
     pub point: Vec<f64>,
     pub direction: Vec<f64>,
+}
+
+/// How a part looks: its colour as `#rrggbb`, and how solid it is (none kept: the default, fully).
+#[napi(object)]
+pub struct Look {
+    pub name: String,
+    pub color: Option<String>,
+    pub opacity: Option<f64>,
+}
+
+/// A change to how parts look. A colour or an opacity given is set; `reset` puts either back to the default.
+#[napi(object, object_to_js = false)]
+pub struct LookChange {
+    pub names: Vec<String>,
+    pub color: Option<String>,
+    pub reset_color: bool,
+    pub opacity: Option<f64>,
+    pub reset_opacity: bool,
 }
 
 /// A point to snap to; an axis or straight edge runs from `point` to `end`.
@@ -1229,6 +1251,44 @@ impl Project {
     pub fn group(&self, members: Vec<String>) -> Result<Project> {
         let mut model = self.model.clone();
         model.group(&members).map_err(Error::from_reason)?;
+        Ok(Project {
+            model,
+            original: self.original.clone(),
+            signatures: None,
+        })
+    }
+
+    /// How each part looks, where it was set.
+    #[napi]
+    pub fn appearances(&self) -> Vec<Look> {
+        self.model
+            .appearances()
+            .into_iter()
+            .map(|each| Look {
+                name: each.name,
+                color: each.color,
+                opacity: each.opacity,
+            })
+            .collect()
+    }
+
+    /// New colours or opacities for parts, as one step of the history.
+    #[napi]
+    pub fn set_appearance(&self, change: LookChange) -> Result<Project> {
+        let mut model = self.model.clone();
+        let color = if change.reset_color {
+            Some(None)
+        } else {
+            change.color.map(Some)
+        };
+        let opacity = if change.reset_opacity {
+            Some(None)
+        } else {
+            change.opacity.map(Some)
+        };
+        model
+            .set_appearance(&change.names, color, opacity)
+            .map_err(Error::from_reason)?;
         Ok(Project {
             model,
             original: self.original.clone(),

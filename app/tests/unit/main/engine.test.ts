@@ -50,6 +50,8 @@ class FakeProject implements Project {
   addThreadedConnection(): never { throw new Error('Threaded connections are covered in the packaged app.') }
   addEdgeFinish(): never { throw new Error('Edge finishes are covered in the packaged app.') }
   groups() { return [] }
+  appearances() { return [] }
+  setAppearance(): never { throw new Error('Appearance is covered in the packaged app.') }
   group(): never { throw new Error('Groups are covered in the packaged app.') }
   ungroup(): never { throw new Error('Groups are covered in the packaged app.') }
   deleteBodies(): never { throw new Error('Deleting is covered in the packaged app.') }

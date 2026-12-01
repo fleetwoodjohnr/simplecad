@@ -86,6 +86,7 @@ export const commands = {
   matchingPart: { label: 'Matching Part' },
   text: { label: 'Text' },
   faceTexture: { label: 'Face Texture' },
+  colour: { label: 'Colour' },
   settings: { label: 'Settings' },
   slicer: { label: 'Send to slicer' },
   updates: { label: 'Check for updates' }

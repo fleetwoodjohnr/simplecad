@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { effectiveModes, initialViews, pickThrough, rangesIn, seeThrough, withParts } from '@/renderer/viewport/display'
+import { colourDistance, effectiveModes, initialViews, pickThrough, rangesIn, seeThrough, selectionColour, withParts } from '@/renderer/viewport/display'
 
 const keys = ['a', 'b', 'c']
 
@@ -47,4 +47,33 @@ describe('view settings', () => {
     expect(pickThrough([0, 1], ['solid', 'edges'])).toBe(0)
     expect([seeThrough('xray'), seeThrough('wireframe'), seeThrough('solid'), seeThrough(undefined)]).toEqual([true, true, false, false])
   })
+
+  describe('how a part is picked out on any colour', () => {
+    const AMBER = 0xe8a33a
+    const BLUE = 0x3b82f6
+
+    it('is the usual amber on the default grey and on colours far from it', () => {
+      expect(selectionColour([])).toBe(AMBER)
+      expect(selectionColour([undefined])).toBe(AMBER)
+      expect(selectionColour(['#3b82f6'])).toBe(AMBER)
+      expect(selectionColour(['#101010', undefined])).toBe(AMBER)
+    })
+
+    it('turns to blue when the part is amber or nearly', () => {
+      expect(selectionColour(['#e8a33a'])).toBe(BLUE)
+      expect(selectionColour(['#f0b050'])).toBe(BLUE)
+    })
+
+    it('finds a third colour when the parts chosen are amber and blue between them', () => {
+      const third = selectionColour(['#e8a33a', '#3b82f6'])
+      expect([AMBER, BLUE]).not.toContain(third)
+    })
+
+    it('always stands well apart from every part chosen', () => {
+      for (const colour of ['#e8a33a', '#3b82f6', '#ffffff', '#000000', '#ff00ff', '#9aa1ab', '#80ff00']) {
+        expect(colourDistance(selectionColour([colour]), colour)).toBeGreaterThan(90)
+      }
+    })
+  })
 })
+

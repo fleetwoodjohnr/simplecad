@@ -101,6 +101,9 @@ export interface BodyInfo {
   empty: boolean
   /** The step that last wrote it. */
   producer?: string
+  /** Its own colour as `#rrggbb`, where one was set, and how solid it is (absent: fully). */
+  color?: string
+  opacity?: number
   /** The step to keep as it is or repair before it can change: the earliest one it waits on that lost an input. */
   blockedBy?: string
 }
@@ -256,6 +259,11 @@ export interface ThreadGaugeEdit { threadGauges: 'P30' }
 /** Move several bodies (display indices) by one offset, mm: a keyboard nudge, one Move each, one undo step. */
 export interface MoveBodiesEdit { moveBodies: number[]; offset: Vec3 }
 export interface UngroupEdit { ungroup: string }
+/** New colours or opacities for parts (display indices): a colour as `#rrggbb` and an opacity from 0.05 to 1; `null` puts
+ * one back to the default, absent leaves it. One step of the history. */
+export interface AppearanceEdit { appearance: number[]; color?: string | null; opacity?: number | null }
+/** The least opaque a part can be. */
+export const MOST_SEE_THROUGH = 0.05
 /** What to do with the steps that use something being deleted: delete them too, or keep what they built as it is. */
 export type DependentChoice = 'delete' | 'keep'
 /** Delete bodies (body indices) with the steps that make them; `deleteGroup`: a group deleted with its members, which
@@ -398,7 +406,7 @@ export const isExportFormat = (format: unknown): format is ExportFormat =>
 export type StackStep = { moving: FacePick; target: FacePick; settings: StackSettings; also?: number[] }
 /** `hidden`: the bodies hidden when the step was made, by index. Faces and edges picked by their number on screen
  * are numbered over the bodies shown then. */
-export type Step = { hidden?: number[]; made?: string[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | LineMovesStep | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
+export type Step = { hidden?: number[]; made?: string[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | AppearanceEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | LineMovesStep | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
 
 export interface Checkpoint {
   /** The opened document's own ID: a kept base is only used for the session that wrote it. */
@@ -494,6 +502,7 @@ export type RendererCommand =
   | ({ op: 'applyArrange' | 'previewArrange'; revision: number } & ArrangeEdit)
   | ({ op: 'applySectionReplace' | 'previewSectionReplace'; revision: number } & SectionReplaceEdit)
   | ({ op: 'ungroup'; revision: number } & UngroupEdit)
+  | ({ op: 'appearance'; revision: number } & AppearanceEdit)
   | ({ op: 'deleteBodies'; revision: number } & DeleteEdit)
   | ({ op: 'deleteStep'; revision: number } & DeleteStepEdit)
   | ({ op: 'deletePlan'; revision: number } & DeleteTarget)
@@ -733,6 +742,14 @@ const isHinge = (value: unknown): value is HingeEdit => {
 const isThreadGauges = (value: unknown): value is ThreadGaugeEdit => (value as Partial<ThreadGaugeEdit> | null)?.threadGauges === 'P30'
 const isPlate = (value: unknown): value is PlateEdit => ['drop', 'center', 'orient'].includes((value as Partial<PlateEdit> | null)?.plate!)
 const isUngroup = (value: unknown): value is UngroupEdit => isName((value as Partial<UngroupEdit> | null)?.ungroup)
+export const isColour = (value: unknown): value is string => typeof value === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value)
+const isAppearance = (value: unknown): value is AppearanceEdit => {
+  const edit = value as Partial<AppearanceEdit> | null
+  return !!edit && Array.isArray(edit.appearance) && edit.appearance.length > 0 && edit.appearance.length <= MAX_BODIES &&
+    edit.appearance.every(isIndex) && (edit.color === undefined || edit.color === null || isColour(edit.color)) &&
+    (edit.opacity === undefined || edit.opacity === null || (typeof edit.opacity === 'number' && edit.opacity >= MOST_SEE_THROUGH && edit.opacity <= 1)) &&
+    (edit.color !== undefined || edit.opacity !== undefined)
+}
 const isChoice = (value: unknown): value is DependentChoice => value === 'delete' || value === 'keep'
 const isDelete = (value: unknown): value is DeleteEdit => {
   const { deleteBodies, deleteGroup, dependents } = (value ?? {}) as Partial<DeleteEdit>
@@ -958,7 +975,7 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         ((m.op === 'applyHinge' || m.op === 'previewHinge') && isHinge(m)) ||
         ((m.op === 'applyClipJoint' || m.op === 'previewClipJoint') && isClipJoint(m)) ||
         ((m.op === 'applyThreadedConnection' || m.op === 'previewThreadedConnection') && isThreadedConnection(m)) ||
-        (m.op === 'group' && isGroup(m)) || (m.op === 'plate' && isPlate(m)) || (m.op === 'threadGauges' && isThreadGauges(m)) || (m.op === 'moveBodies' && isMoveBodies(m)) || (m.op === 'health' && isIndex(m.revision)) || (m.op === 'ungroup' && isUngroup(m)) || (m.op === 'deleteBodies' && isDelete(m)) || (m.op === 'deleteStep' && isDeleteStep(m)) ||
+        (m.op === 'group' && isGroup(m)) || (m.op === 'plate' && isPlate(m)) || (m.op === 'threadGauges' && isThreadGauges(m)) || (m.op === 'moveBodies' && isMoveBodies(m)) || (m.op === 'health' && isIndex(m.revision)) || (m.op === 'ungroup' && isUngroup(m)) || (m.op === 'appearance' && isAppearance(m)) || (m.op === 'deleteBodies' && isDelete(m)) || (m.op === 'deleteStep' && isDeleteStep(m)) ||
         (m.op === 'deletePlan' && (isDelete(m) || isName((m as { deleteStepId?: unknown }).deleteStepId))) ||
         (m.op === 'applyConstruction' && isConstruction(m)) ||
         ((m.op === 'applyArrange' || m.op === 'previewArrange') && isArrange(m)) ||

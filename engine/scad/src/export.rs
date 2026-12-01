@@ -7,10 +7,15 @@ pub struct Part<'a> {
     pub name: &'a str,
     pub positions: &'a [f32],
     pub indices: &'a [u32],
+    /// The part's own colour as `#rrggbb`, and how solid it is; only a 3MF carries them.
+    pub color: Option<&'a str>,
+    pub opacity: Option<f64>,
 }
 
 struct Mesh<'a> {
     name: &'a str,
+    /// Red, green, blue and how solid, where the part has a look of its own.
+    rgba: Option<[u8; 4]>,
     vertices: Vec<[f32; 3]>,
     triangles: Vec<[u32; 3]>,
 }
@@ -52,9 +57,31 @@ impl<'a> Mesh<'a> {
         }
         Ok(Self {
             name: part.name,
+            rgba: rgba(part),
             vertices,
             triangles,
         })
+    }
+}
+
+/// A part's colour as bytes (a colour written as `#rrggbb`, in either case) with its opacity as the last; none when it
+/// has neither, so a plain part is left to the program that opens the file.
+fn rgba(part: &Part<'_>) -> Option<[u8; 4]> {
+    let alpha = part.opacity.map_or(255, |opacity| {
+        (opacity.clamp(0.0, 1.0) * 255.0).round() as u8
+    });
+    let digits = part
+        .color
+        .and_then(|color| color.strip_prefix('#'))
+        .filter(|digits| digits.len() == 6);
+    match (digits, part.opacity) {
+        (None, None) => None,
+        (digits, _) => {
+            let value = digits
+                .and_then(|digits| u32::from_str_radix(digits, 16).ok())
+                .unwrap_or(0x9a_a1_ab);
+            Some([(value >> 16) as u8, (value >> 8) as u8, value as u8, alpha])
+        }
     }
 }
 
@@ -148,6 +175,25 @@ fn three_mf(meshes: &[Mesh<'_>]) -> io::Result<Vec<u8>> {
     archive.start_file("3D/3dmodel.model", options)?;
     archive.write_all(br#"<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>"#)?;
+    // Each distinct look once, as a material the objects name; its id is the next after the objects'.
+    let mut looks: Vec<[u8; 4]> = Vec::new();
+    for look in meshes.iter().filter_map(|mesh| mesh.rgba) {
+        if !looks.contains(&look) {
+            looks.push(look);
+        }
+    }
+    let material = meshes.len() + 1;
+    if !looks.is_empty() {
+        write!(archive, r#"<basematerials id="{material}">"#)?;
+        for (index, [red, green, blue, alpha]) in looks.iter().enumerate() {
+            write!(
+                archive,
+                r##"<base name="Colour {}" displaycolor="#{red:02X}{green:02X}{blue:02X}{alpha:02X}"/>"##,
+                index + 1
+            )?;
+        }
+        archive.write_all(b"</basematerials>")?;
+    }
     for (index, mesh) in meshes.iter().enumerate() {
         let name = mesh
             .name
@@ -157,11 +203,21 @@ fn three_mf(meshes: &[Mesh<'_>]) -> io::Result<Vec<u8>> {
             .replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('"', "&quot;");
-        write!(
-            archive,
-            r#"<object id="{}" type="model" name="{name}"><mesh><vertices>"#,
-            index + 1
-        )?;
+        let paint = mesh
+            .rgba
+            .and_then(|look| looks.iter().position(|each| *each == look));
+        match paint {
+            Some(at) => write!(
+                archive,
+                r#"<object id="{}" type="model" name="{name}" pid="{material}" pindex="{at}"><mesh><vertices>"#,
+                index + 1
+            )?,
+            None => write!(
+                archive,
+                r#"<object id="{}" type="model" name="{name}"><mesh><vertices>"#,
+                index + 1
+            )?,
+        }
         for [x, y, z] in &mesh.vertices {
             write!(archive, r#"<vertex x="{x:.6}" y="{y:.6}" z="{z:.6}"/>"#)?;
         }
@@ -191,6 +247,8 @@ mod tests {
             name,
             positions: &positions,
             indices: &[3, 1, 2],
+            color: None,
+            opacity: None,
         });
         let stl = encode("stl", &parts).unwrap();
         assert_eq!(stl.len(), 84 + 2 * 50);
@@ -211,5 +269,75 @@ mod tests {
         assert_eq!(model.matches("<vertex ").count(), 6);
         assert!(model.contains("name=\"A &amp; B\""));
         assert!(model.contains("<item objectid=\"2\"/>"));
+    }
+
+    #[test]
+    fn a_3mf_carries_each_parts_colour_and_opacity_where_it_has_one() {
+        let positions = [0., 0., 0., 1., 0., 0., 0., 1., 0.];
+        let look = |name, color, opacity| Part {
+            name,
+            positions: &positions,
+            indices: &[0, 1, 2],
+            color,
+            opacity,
+        };
+        let parts = [
+            look("Amber", Some("#e8a33a"), Some(0.5)),
+            look("Plain", None, None),
+            look("Same amber", Some("#E8A33A"), None),
+            look("Blue", Some("#336699"), None),
+        ];
+        let mut archive =
+            zip::ZipArchive::new(Cursor::new(encode("3mf", &parts).unwrap())).unwrap();
+        let mut model = String::new();
+        archive
+            .by_name("3D/3dmodel.model")
+            .unwrap()
+            .read_to_string(&mut model)
+            .unwrap();
+        // One material for each look, written before the objects that name it; its id isn't any object's.
+        assert_eq!(model.matches("<basematerials ").count(), 1, "{model}");
+        assert!(model.find("<basematerials ").unwrap() < model.find("<object ").unwrap());
+        assert!(model.contains(r##"displaycolor="#E8A33A80""##), "{model}");
+        assert!(model.contains(r##"displaycolor="#E8A33AFF""##), "{model}");
+        assert!(model.contains(r##"displaycolor="#336699FF""##), "{model}");
+        assert_eq!(model.matches("<base ").count(), 3);
+        let objects: Vec<&str> = model.split("<object ").skip(1).collect();
+        let has = |object: &&str| object.split('>').next().unwrap().contains("pid=");
+        assert_eq!(
+            objects.iter().map(has).collect::<Vec<_>>(),
+            [true, false, true, true]
+        );
+        let pid = |object: &str| {
+            object
+                .split("pid=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .map(String::from)
+        };
+        let material_id = model
+            .split("<basematerials id=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_string();
+        assert_eq!(pid(objects[0]).as_deref(), Some(material_id.as_str()));
+        assert!(
+            !(1..=4).any(|id| id.to_string() == material_id),
+            "the material shares an id with an object: {material_id}"
+        );
+        // Plain parts only: no materials at all.
+        let plain = [look("A", None, None), look("B", None, None)];
+        let mut archive =
+            zip::ZipArchive::new(Cursor::new(encode("3mf", &plain).unwrap())).unwrap();
+        let mut bare = String::new();
+        archive
+            .by_name("3D/3dmodel.model")
+            .unwrap()
+            .read_to_string(&mut bare)
+            .unwrap();
+        assert!(!bare.contains("basematerials") && !bare.contains("pid="));
     }
 }

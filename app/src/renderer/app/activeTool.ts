@@ -59,6 +59,8 @@ export type ActiveTool =
   | { type: 'measure'; kind: MeasureKind }
   | { type: 'sketchSolid'; kind: ProfileTool }
   | { type: 'matchingPart' }
+  /** The Colour panel: the parts being given a colour or an opacity. */
+  | { type: 'appearance'; bodies: number[] }
   /** A saved Move, Rotate, Pull or placement whose settings History is editing. */
   | { type: 'stepSettings'; step: string }
 

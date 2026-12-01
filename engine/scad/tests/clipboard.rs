@@ -672,3 +672,92 @@ fn a_kept_shape_pastes_with_its_file_under_the_new_name() {
     third.reopened().rebuilt_from_scratch();
     assert!(close(third.state("Box2").0, cut));
 }
+
+/// Brief §16: a part's appearance goes with it. The paste is a project import, which renames the part and keeps what
+/// the copy said of its look.
+#[test]
+fn a_pasted_part_keeps_the_colour_and_opacity_it_was_copied_with() {
+    let mut doc = Doc::new();
+    let part = doc.add(
+        "box",
+        json!({ "width": "20 mm", "depth": "20 mm", "height": "10 mm" }),
+    );
+    doc.model
+        .set_appearance(
+            std::slice::from_ref(&part),
+            Some(Some("#aa3311".into())),
+            Some(Some(0.6)),
+        )
+        .unwrap();
+    let copied = doc.copy(&[&part]);
+    let pasted = doc.paste(&copied, [50.0, 0.0, 0.0]).unwrap();
+    assert_eq!(pasted.len(), 1);
+    assert_ne!(pasted[0], part);
+    let look = |name: &str| {
+        let each = doc
+            .model
+            .appearances()
+            .into_iter()
+            .find(|each| each.name == name)
+            .unwrap();
+        (each.color, each.opacity)
+    };
+    assert_eq!(look(&pasted[0]), (Some("#aa3311".into()), Some(0.6)));
+    assert_eq!(look(&part), (Some("#aa3311".into()), Some(0.6)));
+}
+
+/// A split's halves are new parts, and start with the look of the part they came from; one coloured afterwards is its own.
+#[test]
+fn a_split_gives_its_halves_the_look_of_the_part_it_split() {
+    let mut doc = Doc::new();
+    let part = doc.add("cylinder", json!({ "radius": "10 mm", "height": "30 mm" }));
+    doc.model
+        .set_appearance(
+            std::slice::from_ref(&part),
+            Some(Some("#336699".into())),
+            Some(Some(0.5)),
+        )
+        .unwrap();
+    doc.operation(
+        "split",
+        &part,
+        json!({ "normal": [1.0, 0.0, 0.0], "origin": [0.0, 0.0, 0.0], "position": "0 mm" }),
+    );
+    let looks = |doc: &Doc| -> Vec<(String, Option<String>, Option<f64>)> {
+        doc.model
+            .appearances()
+            .into_iter()
+            .map(|each| (each.name, each.color, each.opacity))
+            .collect()
+    };
+    let both = [
+        (
+            "Cylinder A".to_string(),
+            Some("#336699".to_string()),
+            Some(0.5),
+        ),
+        (
+            "Cylinder B".to_string(),
+            Some("#336699".to_string()),
+            Some(0.5),
+        ),
+    ];
+    assert_eq!(looks(&doc), both);
+    // One half coloured again is its own; and a rebuild keeps what each has.
+    doc.model
+        .set_appearance(&["Cylinder B".into()], Some(Some("#112233".into())), None)
+        .unwrap();
+    let step = doc.step("split", "Cylinder A");
+    let report = doc
+        .model
+        .edit_step_settings(
+            &step,
+            [("position".to_string(), "2 mm".to_string())].into(),
+            &doc.original,
+            &doc.shown,
+        )
+        .unwrap();
+    doc.took(&report);
+    assert_eq!(looks(&doc)[0].1.as_deref(), Some("#336699"));
+    assert_eq!(looks(&doc)[1].1.as_deref(), Some("#112233"));
+}

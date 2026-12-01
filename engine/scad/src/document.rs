@@ -171,6 +171,37 @@ pub struct Model {
     history: History,
 }
 
+/// The least opaque a part can be: below this it can't be seen to pick.
+pub const MOST_SEE_THROUGH: f64 = 0.05;
+
+/// One part's look, as the file keeps it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Appearance {
+    pub name: String,
+    pub color: Option<String>,
+    pub opacity: Option<f64>,
+}
+
+/// A colour as `#rrggbb` in lower case, from `#rgb` or `#rrggbb` in either case; none for anything else.
+pub fn clean_colour(text: &str) -> Option<String> {
+    let digits = text.trim().strip_prefix('#')?;
+    if !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    match digits.len() {
+        3 => Some(format!(
+            "#{}",
+            digits
+                .chars()
+                .flat_map(|c| [c, c])
+                .collect::<String>()
+                .to_lowercase()
+        )),
+        6 => Some(format!("#{}", digits.to_lowercase())),
+        _ => None,
+    }
+}
+
 impl Model {
     pub fn new(mut payload: Value) -> Self {
         let history = History::read(
@@ -1138,6 +1169,91 @@ impl Model {
         }));
         self.push_undo("Group", before)?;
         Ok(name)
+    }
+
+    /// How each part looks: its colour as `#rrggbb` and how solid it is, where either was set.
+    pub fn appearances(&self) -> Vec<Appearance> {
+        self.list("bodies")
+            .iter()
+            .filter_map(|body| {
+                Some(Appearance {
+                    name: body["name"].as_str()?.to_owned(),
+                    color: body["color"].as_str().and_then(clean_colour),
+                    opacity: body["metadata"]["opacity"]
+                        .as_f64()
+                        .filter(|opacity| (MOST_SEE_THROUGH..1.0).contains(opacity)),
+                })
+            })
+            .collect()
+    }
+
+    /// Sets how the named parts look, as one undoable step: a colour (`Some(Some("#rrggbb"))`, or `Some(None)` for the
+    /// default one) and an opacity (the same way; 1 is the default and is not kept). `None` leaves it as it is. The
+    /// colour is kept as the part's own `color`, the opacity in its `metadata`: both survive a rebuild.
+    pub fn set_appearance(
+        &mut self,
+        names: &[String],
+        color: Option<Option<String>>,
+        opacity: Option<Option<f64>>,
+    ) -> Result<(), String> {
+        if names.is_empty() {
+            return Err("Select a part to colour.".into());
+        }
+        let color = color
+            .map(|color| {
+                color
+                    .map(|text| clean_colour(&text).ok_or("A colour is written as #rrggbb."))
+                    .transpose()
+            })
+            .transpose()?;
+        let opacity = opacity
+            .map(|opacity| {
+                opacity
+                    .map(|value| {
+                        (value.is_finite() && (MOST_SEE_THROUGH..=1.0).contains(&value))
+                            .then_some(value)
+                            .ok_or("Opacity goes from 5% to 100%.")
+                    })
+                    .transpose()
+            })
+            .transpose()?;
+        let known: HashSet<String> = self
+            .list("bodies")
+            .iter()
+            .filter_map(|body| body["name"].as_str().map(String::from))
+            .collect();
+        if let Some(missing) = names.iter().find(|name| !known.contains(*name)) {
+            return Err(format!("There is no part called \"{missing}\"."));
+        }
+        let before = self.document();
+        if !self.payload["bodies"].is_array() {
+            self.payload["bodies"] = json!([]);
+        }
+        for body in self.payload["bodies"].as_array_mut().into_iter().flatten() {
+            if !body["name"]
+                .as_str()
+                .is_some_and(|name| names.iter().any(|each| each == name))
+            {
+                continue;
+            }
+            if let Some(color) = &color {
+                body["color"] = color.clone().map_or(Value::Null, Value::String);
+            }
+            if let Some(opacity) = opacity {
+                if !body["metadata"].is_object() {
+                    body["metadata"] = json!({});
+                }
+                match opacity {
+                    Some(value) if value < 1.0 => body["metadata"]["opacity"] = json!(value),
+                    _ => {
+                        body["metadata"]
+                            .as_object_mut()
+                            .map(|metadata| metadata.remove("opacity"));
+                    }
+                }
+            }
+        }
+        self.push_undo("Colour", before)
     }
 
     /// `Document.ungroup`: dissolve a group. Its members return to where it sat, so a nested group's

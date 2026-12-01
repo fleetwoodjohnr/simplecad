@@ -7,7 +7,7 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { ArrowUpDown } from 'lucide-react'
 import type { DisplayShape, SnapCandidate, Vec3, ViewFrame } from '@/shared/engine-protocol'
-import { defaultMode, pickThrough, rangesIn, seeThrough, type ViewMode } from './display'
+import { DEFAULT_PART_COLOUR, defaultMode, pickThrough, rangesIn, seeThrough, selectionColour, type PartLook, type ViewMode } from './display'
 import { bodiesInRect, edgeGeometry, faceAtTriangle, facePrism, indexedGeometry, indicesOf, surfaceGeometry } from './geometry'
 import { crossings, kindLabel, nearRay, nearestSnap, onAxis, onGrid, partSnaps, type PartSnaps, type Segment, type SnapKind, type SnapPoint } from './snapping'
 import { viewportTransform, type TransformView } from './transform'
@@ -56,6 +56,9 @@ interface Props {
   transform?: TransformView
   /** How each body is drawn, by index (`display.ts`); bodies it does not list are drawn the default way. */
   modes: ViewMode[]
+  /** Each body's own colour and opacity, by index; a part without any looks as parts do by default. Parts drawn
+   * see-through or as wireframe keep their own look: opacity and X-ray are two settings. */
+  looks?: (PartLook | undefined)[]
   xrayOpacity: number
   /** The view's own controls while it needs them, in its bottom left corner. */
   corner?: ReactNode
@@ -181,6 +184,9 @@ export function Viewport(props: Props) {
     }))
     const committed = new Mesh(new BufferGeometry(), body.material)
     let committedShape: DisplayShape | undefined
+    /** The meshes of the solid parts that have a look of their own, one for each look. */
+    let lookMeshes: Mesh[] = []
+    const lookKey = (look?: PartLook) => look ? `${look.color ?? ''}|${look.opacity ?? 1}` : ''
     const highlight = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ color: 0xe8a33a, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))
     const hover = new Mesh(new BufferGeometry(), new MeshBasicMaterial({
       color: 0xe8a33a, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
@@ -789,12 +795,13 @@ export function Viewport(props: Props) {
       const picking = !!current.current.onPickEdge
       // While parts are dragged the drag draws them; the others stay as they are.
       const skip = transforming ? dragged : []
-      const nextModeKey = `${body.geometry.id}:${modes.join(',')}:${skip.join(',')}:${picking}`
+      const looks = current.current.looks ?? []
+      const nextModeKey = `${body.geometry.id}:${modes.join(',')}:${skip.join(',')}:${picking}:${looks.map(lookKey).join(';')}`
       if (nextModeKey !== modeKey) {
         modeKey = nextModeKey
         const wanted = (kinds: ViewMode[]) => next ? rangesIn(next, modes, kinds, skip) : []
-        const surface = (mesh: Mesh, kinds: ViewMode[]) => {
-          const ranges = wanted(kinds)
+        const surface = (mesh: Mesh, kinds: ViewMode[], only: (range: { body: number }) => boolean = () => true) => {
+          const ranges = wanted(kinds).filter(only)
           mesh.geometry.dispose()
           mesh.geometry = ranges.length ? indexedGeometry(body.geometry, indicesOf(next!, ranges)) : new BufferGeometry()
         }
@@ -802,7 +809,32 @@ export function Viewport(props: Props) {
           mesh.geometry.dispose()
           mesh.geometry = next ? edgeGeometry(next, wanted(kinds).map((range) => range.edges)) : new BufferGeometry()
         }
-        surface(solidParts, ['solid', 'edges'])
+        // Solid parts with a colour or an opacity of their own are drawn apart, one mesh for each look.
+        const own = (index: number) => looks[index]?.color || (looks[index]?.opacity ?? 1) < 1 ? lookKey(looks[index]) : ''
+        surface(solidParts, ['solid', 'edges'], (range) => !own(range.body))
+        for (const mesh of lookMeshes) {
+          scene.remove(mesh)
+          mesh.geometry.dispose()
+          ;(mesh.material as MeshStandardMaterial).dispose()
+        }
+        lookMeshes = []
+        const byLook = new Map<string, DisplayShape["ranges"]>()
+        for (const range of wanted(['solid', 'edges'])) {
+          const key = own(range.body)
+          if (key) byLook.set(key, [...(byLook.get(key) ?? []), range])
+        }
+        for (const [key, ranges] of byLook) {
+          const [colour, opacity] = key.split('|')
+          const see = Number(opacity) < 1
+          const mesh = new Mesh(indexedGeometry(body.geometry, indicesOf(next!, ranges)), new MeshStandardMaterial({
+            color: colour || DEFAULT_PART_COLOUR, roughness: 0.7, metalness: 0.05, transparent: see, opacity: Number(opacity), depthWrite: !see,
+            polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+          }))
+          mesh.renderOrder = see ? 1 : 0
+          scene.add(mesh)
+          lookMeshes.push(mesh)
+        }
+        canvas.dataset.looks = JSON.stringify([...byLook].map(([key, ranges]) => [key, ranges.map((range) => range.body)]))
         surface(xrayParts, ['xray'])
         // While edges are being picked, every part shows its own.
         lines(partEdges, picking ? ['solid', 'edges'] : ['edges'])
@@ -823,6 +855,12 @@ export function Viewport(props: Props) {
         chosenKey = pickedKey
       }
       canvas.dataset.pickedEdges = String(picked.length)
+      // What marks the chosen parts and the chosen face is amber, unless the part is nearly that colour.
+      const looksNow = current.current.looks ?? []
+      parts.material.color.setHex(selectionColour((current.current.chosen ?? []).map((index) => looksNow[index]?.color)))
+      highlight.material.color.setHex(selectionColour([shape && selected !== undefined && shape.faces[selected] ? looksNow[shape.faces[selected].body]?.color : undefined]))
+      // For scripted checks: what marks the chosen parts, and the chosen face.
+      canvas.dataset.selection = JSON.stringify([parts.material.color.getHexString(), highlight.material.color.getHexString()])
       highlight.visible = !!shape && selected !== undefined && displayed === shape
       highlight.geometry.dispose()
       highlight.geometry = new BufferGeometry()
@@ -1078,7 +1116,7 @@ export function Viewport(props: Props) {
     }
   }, [])
 
-  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, String(props.placingBodies), props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, props.toolOverlay, props.keepClear])
+  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, String(props.placingBodies), props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, props.toolOverlay, props.keepClear, JSON.stringify(props.looks ?? null)])
 
   /** The handle rides along the face normal with the drag, carrying the distance beside it. */
   const follow = (distance?: number) => {

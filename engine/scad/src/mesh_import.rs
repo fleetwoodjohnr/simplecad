@@ -366,6 +366,8 @@ mod tests {
                 name: "Box",
                 positions: &mesh.positions,
                 indices: &mesh.indices,
+                color: None,
+                opacity: None,
             }],
         )
         .unwrap();

@@ -15,10 +15,23 @@ export interface Preferences {
   snapRadius: number
   /** Look for a new release by itself, as the rest of the Simple suite does. */
   updateCheck: boolean
+  /** The colours last given to parts, as `#rrggbb`, newest first. */
+  recentColors: string[]
+}
+
+/** The most recent colours kept. */
+export const MOST_RECENT_COLOURS = 8
+/** A colour as `#rrggbb` in lower case, from `#rgb` or `#rrggbb`; none for anything else. */
+export function cleanColour(value: unknown): string | undefined {
+  if (typeof value !== 'string') return
+  const digits = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(value.trim())?.[1]
+  if (!digits) return
+  const full = digits.length === 3 ? digits.split('').map((digit) => digit + digit).join('') : digits
+  return `#${full.toLowerCase()}`
 }
 
 export const defaults: Preferences = {
-  theme: 'system', displayUnit: 'mm', snap: false, moveStep: 1, rotationSnap: 15, snapOff: [], snapRadius: 22, updateCheck: true
+  theme: 'system', displayUnit: 'mm', snap: false, moveStep: 1, rotationSnap: 15, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: []
 }
 
 export function sanitisePreferences(data: Partial<Preferences>): Preferences {
@@ -32,7 +45,9 @@ export function sanitisePreferences(data: Partial<Preferences>): Preferences {
     rotationSnap: numeric(data.rotationSnap, 1, 180, defaults.rotationSnap),
     snapOff: Array.isArray(data.snapOff) ? SNAP_KINDS.filter((kind) => data.snapOff!.includes(kind)) : [],
     snapRadius: numeric(data.snapRadius, 6, 60, defaults.snapRadius),
-    updateCheck: typeof data.updateCheck === 'boolean' ? data.updateCheck : defaults.updateCheck
+    updateCheck: typeof data.updateCheck === 'boolean' ? data.updateCheck : defaults.updateCheck,
+    recentColors: Array.isArray(data.recentColors)
+      ? [...new Set(data.recentColors.flatMap((colour) => cleanColour(colour) ?? []))].slice(0, MOST_RECENT_COLOURS) : []
   }
 }
 

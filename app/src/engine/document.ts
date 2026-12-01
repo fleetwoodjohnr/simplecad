@@ -3,7 +3,7 @@ import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, type AppearanceEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
 import { lineUpOffsets } from './lineUp'
 
 /** How many session states either side of the shown one are kept whole, so Undo and Redo near it are immediate.
@@ -87,6 +87,9 @@ export interface Project {
     inputs: string, shown: { id?: string; name: string; shape: Shape }[]): State
   group(members: string[]): Project
   ungroup(name: string): Project
+  /** How each part looks, where it was set. */
+  appearances(): { name: string; color?: string | null; opacity?: number | null }[]
+  setAppearance(change: { names: string[]; color?: string; resetColor: boolean; opacity?: number; resetOpacity: boolean }): Project
   deleteBodies(bodies: string[], group: string | undefined, shown: { id?: string; name: string; shape: Shape }[]): State
   /** What deleting these bodies, or History step `step`, would do to the steps that use them, with each choice carried
    * out (`deleted`, `kept`); null when no step does. */
@@ -202,13 +205,18 @@ export class EngineDocument {
   model(): ModelResult {
     const { bodies } = this.current
     const started = performance.now()
+    const looks = new Map(this.current.project.appearances().map((look) => [look.name, look]))
     const parts = this.parts(bodies)
     this.lastParts = parts
     const shape = combine(parts)
     if (process.env.SIMPLECAD_TIMING) console.error(`[timing] engine shown in ${Math.round(performance.now() - started)} ms`)
     return {
       shape,
-      bodies: bodies.map((b): BodyInfo => ({ name: b.name, key: this.visibilityKey(b), visible: this.isVisible(b), empty: !b.shape, ...this.bodySteps().get(b.name) })),
+      bodies: bodies.map((b): BodyInfo => {
+        const look = looks.get(b.name)
+        return { name: b.name, key: this.visibilityKey(b), visible: this.isVisible(b), empty: !b.shape, ...this.bodySteps().get(b.name),
+          ...(look?.color ? { color: look.color } : {}), ...(look?.opacity ? { opacity: look.opacity } : {}) }
+      }),
       unsaved: this.unsaved,
       canUndo: this.canStep(-1),
       canRedo: this.canStep(1),
@@ -556,9 +564,11 @@ export class EngineDocument {
   }
 
   meshParts(revision: number) {
+    // A 3MF carries each part's colour and opacity; the other formats leave them out.
+    const looks = new Map(this.current.project.appearances().map((look) => [look.name, look]))
     return this.exportShapes(revision).map(({ name, shape }) => {
       const { positions, indices } = this.display(shape)
-      return { name, positions, indices }
+      return { name, positions, indices, color: looks.get(name)?.color ?? undefined, opacity: looks.get(name)?.opacity ?? undefined }
     })
   }
 
@@ -599,7 +609,7 @@ export class EngineDocument {
     return this.model()
   }
 
-  apply(edit: PullEdit | StackEdit | FaceEdit | ShapeEdit | ImportRequest | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | UngroupEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit, revision: number): ModelResult {
+  apply(edit: PullEdit | StackEdit | FaceEdit | ShapeEdit | ImportRequest | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | UngroupEdit | AppearanceEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit, revision: number): ModelResult {
     this.checkRevision(revision)
     if (('distance' in edit && edit.distance === 0) || ('editStepId' in edit && !Object.keys(edit.changes).length)) return this.model()
     const fork = this.inherited !== undefined
@@ -664,6 +674,8 @@ export class EngineDocument {
       step = { construction: edit.construction, faces: edit.faces, edges: edit.edges, inputs: edit.inputs }
     } else if ('ungroup' in edit) {
       step = { ungroup: edit.ungroup }
+    } else if ('appearance' in edit) {
+      step = { appearance: edit.appearance, color: edit.color, opacity: edit.opacity }
     } else if ('deleteBodies' in edit || 'deleteStepId' in edit) {
       step = deletion(edit, edit.dependents)
     } else {
@@ -1087,6 +1099,11 @@ export class EngineDocument {
       return { bodies, project: project.group(names) }
     }
     if ('ungroup' in step) return { bodies, project: project.ungroup(step.ungroup) }
+    if ('appearance' in step) {
+      const names = this.bodyNames(bodies, step.appearance)
+      return { bodies, project: project.setAppearance({ names, color: step.color ?? undefined, resetColor: step.color === null,
+        opacity: step.opacity ?? undefined, resetOpacity: step.opacity === null }) }
+    }
     if ('deleteBodies' in step) {
       const names = this.bodyNames(bodies, step.deleteBodies)
       return this.rebuiltState(step.dependents

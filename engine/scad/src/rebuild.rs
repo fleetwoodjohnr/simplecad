@@ -3019,10 +3019,30 @@ pub fn rebuild_with(
         .flatten()
         .filter_map(|b| Some((b["id"].as_str()?.to_string(), b.clone())))
         .collect();
+    // A split's halves are new parts: they start with the look of the part it split, which is still listed here.
+    let features: &[Value] = model.payload["features"]
+        .as_array()
+        .map_or(&[], Vec::as_slice);
+    let split_from = |producer: &str| -> Option<&Value> {
+        let feature = features
+            .iter()
+            .find(|feature| feature["id"] == producer && feature["type"] == "split")?;
+        // Its one input is bound under the part's name.
+        old_bodies.get(feature["bindings"].as_object()?.values().next()?["object_id"].as_str()?)
+    };
     let bodies: Vec<Value> = last
         .iter()
         .map(|(oid, (name, _, producer))| {
-            let mut body = old_bodies.get(oid).cloned().unwrap_or_else(|| json!({ "id": oid, "visible": true, "color": null, "metadata": {} }));
+            let mut body = old_bodies.get(oid).cloned().unwrap_or_else(|| {
+                let mut fresh = json!({ "id": oid, "visible": true, "color": null, "metadata": {} });
+                if let Some(source) = split_from(producer) {
+                    fresh["color"] = source["color"].clone();
+                    if let Some(opacity) = source["metadata"].get("opacity") {
+                        fresh["metadata"]["opacity"] = opacity.clone();
+                    }
+                }
+                fresh
+            });
             body["name"] = json!(name);
             body["producer"] = json!(producer);
             json!({ "id": oid, "name": name, "visible": body["visible"], "color": body["color"], "producer": producer, "metadata": body["metadata"] })
