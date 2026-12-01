@@ -223,6 +223,53 @@ pub struct OpenedProject {
     pub project: Option<Project>,
 }
 
+/// What one choice about the steps using a deleted thing does besides the delete (`scad::document::Consequences`).
+#[napi(object)]
+pub struct DeleteConsequences {
+    pub steps: Vec<String>,
+    pub deleted: Vec<String>,
+    pub restored: Vec<String>,
+    pub changed: Vec<String>,
+    pub kept: Vec<String>,
+}
+
+impl From<scad::document::Consequences> for DeleteConsequences {
+    fn from(from: scad::document::Consequences) -> Self {
+        DeleteConsequences {
+            steps: from.steps,
+            deleted: from.deleted,
+            restored: from.restored,
+            changed: from.changed,
+            kept: from.kept,
+        }
+    }
+}
+
+/// The steps that use what is to be deleted, what deleting them too would do, and what keeping their shapes would
+/// (`keep`), or why that cannot be done (`keep_error`). `deleted` and `kept` are the project after each choice, so
+/// taking one rebuilds nothing again.
+#[napi(object, object_from_js = false)]
+pub struct DeletePlan {
+    pub users: Vec<String>,
+    pub delete: DeleteConsequences,
+    pub deleted: OpenedProject,
+    pub keep: Option<DeleteConsequences>,
+    pub kept: Option<OpenedProject>,
+    pub keep_error: Option<String>,
+}
+
+/// Bodies (with a group deleted with them), or one History step.
+fn removal<'a>(
+    bodies: &'a [String],
+    group: Option<&'a str>,
+    step: Option<&'a str>,
+) -> scad::document::Removal<'a> {
+    match step {
+        Some(step) => scad::document::Removal::Step(step),
+        None => scad::document::Removal::Bodies(bodies, group),
+    }
+}
+
 #[napi(object, object_to_js = false)]
 pub struct ShownBody<'a> {
     pub id: Option<String>,
@@ -846,6 +893,72 @@ impl Project {
             .delete_bodies(
                 &bodies,
                 group.as_deref(),
+                &self.original,
+                &self.shown_shapes(shown),
+            )
+            .map_err(Error::from_reason)?;
+        Ok(self.rebuilt_model(model, report))
+    }
+
+    /// What deleting these bodies, or History step `step`, would do to the steps that use them; none when no step
+    /// does. The project is not changed.
+    #[napi]
+    pub fn delete_plan(
+        &self,
+        bodies: Vec<String>,
+        group: Option<String>,
+        step: Option<String>,
+        shown: Vec<ShownBody>,
+    ) -> Result<Option<DeletePlan>> {
+        let plan = self
+            .model
+            .delete_plan(
+                removal(&bodies, group.as_deref(), step.as_deref()),
+                &self.original,
+                &self.shown_shapes(shown),
+            )
+            .map_err(Error::from_reason)?;
+        Ok(plan.map(|plan| {
+            let (keep, kept, keep_error) = match plan.keep {
+                Ok(choice) => (
+                    Some(choice.does.into()),
+                    Some(self.rebuilt_model(choice.model, choice.report)),
+                    None,
+                ),
+                Err(error) => (None, None, Some(error)),
+            };
+            DeletePlan {
+                users: plan.users,
+                delete: plan.delete.does.into(),
+                deleted: self.rebuilt_model(plan.delete.model, plan.delete.report),
+                keep,
+                kept,
+                keep_error,
+            }
+        }))
+    }
+
+    /// Deletes as `delete_plan` describes: the steps using what goes are deleted too, or with `keep` what they built
+    /// stays as it is (`Model::delete`).
+    #[napi]
+    pub fn delete_with(
+        &self,
+        bodies: Vec<String>,
+        group: Option<String>,
+        step: Option<String>,
+        keep: bool,
+        shown: Vec<ShownBody>,
+    ) -> Result<OpenedProject> {
+        let mut model = self.model.clone();
+        let dependents = if keep {
+            scad::document::Dependents::Keep
+        } else {
+            scad::document::Dependents::Delete
+        };
+        let report = model
+            .delete(
+                removal(&bodies, group.as_deref(), step.as_deref()),
+                dependents,
                 &self.original,
                 &self.shown_shapes(shown),
             )

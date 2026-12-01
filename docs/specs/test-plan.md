@@ -22,7 +22,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 15 | Snapping and measurement | partial | open |
 | 16 | Object colour | stored, never shown or edited | open |
 | 17 | X-ray and wireframe, per object and project | missing | open |
-| 18 | Reliable, atomic deletion | reported inconsistent | open |
+| 18 | Reliable, atomic deletion | reported inconsistent | done: `delete_dependents.rs`, `delete.spec.ts`. On large projects, the question takes up to 8–23 s to appear (below) |
 | 19 | Simpler workflows | | open |
 | 20 | Real parametric features, shared infrastructure | | open |
 | 21 | Performance, measured | | partial: history memory and save time (below) |
@@ -61,7 +61,7 @@ ARM64 for Linux and Windows is **not supported**: it is neither built nor valida
 | Object colours | independent, persist | | open |
 | X-ray one object | others unchanged | | open |
 | Global wireframe | individual settings kept | | open |
-| Delete complex objects | no input or state errors | | open |
+| Delete complex objects | no input or state errors | `delete_dependents.rs` (arranged, combined, stacked, joined, hinged, imported, grouped, holed, shelled, textured, threaded and plane-referenced parts; History steps; a delete that fails), `delete.spec.ts` (packaged app), and a one-off probe on copies of 15 real projects | done |
 | Undo / redo | geometry and state consistent | | open |
 | Older project | opens and works | `scripts/oracle.mjs` | open |
 | Packaged app | same behaviour as development | `SCAD_PACKAGED` Playwright run | open |
@@ -540,3 +540,40 @@ Release dry run 46499460383 (`1bdb323`): at first every job passed but Windows, 
 installer upgrade drill then hung until GitHub reported "The hosted runner lost communication with the server"; the
 drill runs only `--version` and `--self-test`, which open no window, and took 191 s on the two earlier runs. Rerunning
 the failed jobs: **every job passed**, the Windows installer drill among them. No tag or release was made.
+
+### Phase 3, deletion, 2026-11-30
+
+**Reproduced first.** Deleting a part that another step reads left it on screen with that step asking for repair:
+`delete_bodies` on `grid.scad3` still showed A (`delete_dependents.rs` failed on the old code), and in the packaged
+0.7.0 build a cylinder used by an Arrange step stayed in the parts list (`delete.spec.ts` failed). The cause is the
+rebuild's fallback to the last good model: a failed step brought back every part it had written. "Keep as it is" also
+refused any round part with fewer than three corners (a stacked cylinder), because it compared corner points only.
+
+**Now** (`Model::delete`, `scad/src/document/delete.rs`): when other steps use what goes, the window asks first and
+lists what each choice does: delete those steps too, keep what they built (as a `kept` step holding the shapes, or as a
+Move for a stacked part), or cancel. Nothing is left failing, so nothing can bring the part back. A History step can be
+deleted the same way; later steps move onto the step before it where they can. All of it is one Undo, and a delete that
+fails changes nothing. "Keep this shape" now also works for a step that makes several parts, so projects the old delete
+broke can be repaired. Delete is off while any tool, History edit, repair or sketch is open. Edits recorded before this
+(no choice in them) still replay as SimpleCAD 0.4 deleted. `delete.rs` and the saved rebuild are unchanged.
+
+**Real projects.** A probe (`build/probe/delete_real.rs`, not part of the suite) deleted up to 20 parts from copies of
+the 15 projects in the compatibility list, with each choice offered: every delete left the part gone with no new failed
+step, saved, and undid to the same steps. Keeping shapes was refused where a step was already broken before the delete,
+and once where a part would have changed.
+
+**Cost, measured on those copies (release build, engine only).** With nothing using the part, delete costs what it did.
+With dependents, both choices are carried out before the question appears, and taking one reuses its result. Time
+until the question: Atlas Box copies about 8 s (old delete, which left broken steps: 0.1–0.7 s), Spondge Holder
+4.4 s (1.8 s), Addi Keychain 23 s (1.2 s); most is rebuilding the steps after the removed ones. Before the last two
+fixes these were 17 s, 7 s and 31 s. **Open:** show the question sooner, for example by working out "keep" after it
+opens. Not timed in the window.
+
+**Test-only note.** The History-step window test starts from an empty project: the test suite's starter box gets a new
+id each time the engine starts, so a replayed delete of that one step could not find it. New projects in the app are
+empty, so no user step has that problem.
+
+
+Local gate: 130 engine tests, typecheck, 63 unit tests, 151/151 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` on all 15 projects, originals unchanged. The question and History were checked in screenshots at
+800×600 to 1600×1000, light and dark. Not yet run on GitHub: the next dry run is at the end of group A.

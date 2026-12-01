@@ -2,7 +2,7 @@
 // window message, and again after every engine restart; and requests
 // in flight when the engine dies are rejected rather than left waiting forever.
 
-import type { ArrangeEdit, BodyHealth, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, ModelImport } from '@/shared/engine-protocol'
+import type { ArrangeEdit, BodyHealth, DeletePlan, DeleteTarget, DependentChoice, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, ModelImport } from '@/shared/engine-protocol'
 
 import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '@/shared/sketch'
 import { combine, partsReceived, type PartDisplay } from '@/shared/display'
@@ -136,8 +136,12 @@ export const groupBodies = (revision: number, bodies: number[]) =>
   send<ModelResult>({ op: 'group', revision, group: bodies }).then(accept)
 export const ungroup = (revision: number, name: string) =>
   send<ModelResult>({ op: 'ungroup', revision, ungroup: name }).then(accept)
-export const deleteBodies = (revision: number, bodies: number[], group?: string) =>
-  send<ModelResult>({ op: 'deleteBodies', revision, deleteBodies: bodies, ...(group ? { deleteGroup: group } : {}) }).then(accept)
+export const deletePlan = (revision: number, target: DeleteTarget) =>
+  send<DeletePlan | null>({ op: 'deletePlan', revision, ...target })
+export const remove = (revision: number, target: DeleteTarget, dependents: DependentChoice) =>
+  send<ModelResult>('deleteStepId' in target
+    ? { op: 'deleteStep', revision, ...target, dependents }
+    : { op: 'deleteBodies', revision, ...target, dependents }).then(accept)
 export const previewThreadedConnection = (revision: number, edit: ThreadedConnectionEdit) =>
   send<DisplayShape>({ op: 'previewThreadedConnection', revision, ...edit })
 export const applyThreadedConnection = (revision: number, edit: ThreadedConnectionEdit) =>

@@ -603,6 +603,7 @@ pub const PORTED: &[&str] = &[
     "path_pattern",
     "embedded_import",
     "import",
+    "kept",
 ];
 
 /// The Shape panel creates the same recipe that the evaluator can rebuild.
@@ -920,6 +921,26 @@ pub fn create_transform(
 }
 
 /// The steps this build can run, by type; `None` for the others.
+/// The shape saved in the project as asset `asset`, which step `feature` builds from.
+fn embedded(store: Option<&mut Store<'_>>, asset: &str, feature: &str) -> Result<Shape, StepError> {
+    let blob = store
+        .and_then(|store| {
+            store
+                .model_blobs
+                .get(asset)
+                .cloned()
+                .or_else(|| store.archive_blob("assets", asset))
+        })
+        .ok_or_else(|| {
+            failed(format!(
+                "The embedded geometry for '{feature}' is missing. Restore the project from a complete .scad3 file."
+            ))
+        })?;
+    occt::read_brep(&blob)
+        .map(Rc::new)
+        .map_err(|_| failed(format!("The embedded geometry for '{feature}' is damaged.")))
+}
+
 fn execute(
     kind: &str,
     ctx: &Context,
@@ -977,17 +998,25 @@ fn execute(
                 }
                 let asset = ctx.input("asset").and_then(Value::as_str).unwrap_or("");
                 let feature = ctx.feature["name"].as_str().unwrap_or("");
-                let blob = store.and_then(|store| store.model_blobs.get(asset).cloned()
-                    .or_else(|| store.archive_blob("assets", asset))).ok_or_else(|| {
-                    failed(format!("The embedded geometry for '{feature}' is missing. Restore the project from a complete .scad3 file."))
-                })?;
-                let shape = occt::read_brep(&blob).map_err(|_| {
-                    failed(format!("The embedded geometry for '{feature}' is damaged."))
-                })?;
-                Ok(BTreeMap::from([(
-                    name()?,
-                    import_offset(ctx, &Rc::new(shape))?,
-                )]))
+                let shape = embedded(store, asset, feature)?;
+                Ok(BTreeMap::from([(name()?, import_offset(ctx, &shape)?)]))
+            }
+            // What a step built, kept after something it used was deleted (`Model::delete`): one saved shape per part.
+            "kept" => {
+                let feature = ctx.feature["name"].as_str().unwrap_or("");
+                let mut store = store;
+                let assets = ctx.input("assets").and_then(Value::as_object);
+                assets
+                    .into_iter()
+                    .flatten()
+                    .map(|(part, asset)| {
+                        let asset = asset.as_str().unwrap_or("");
+                        Ok((
+                            part.clone(),
+                            embedded(store.as_deref_mut(), asset, feature)?,
+                        ))
+                    })
+                    .collect()
             }
             "box" | "cylinder" | "sphere" | "cone" | "torus" | "tube" | "wedge" => {
                 // `_Primitive._positive`: the input, refused unless above zero.
@@ -2440,6 +2469,42 @@ pub(crate) fn dependents(order: &[Value], ids: &HashSet<String>) -> HashSet<Stri
         }
     }
     found
+}
+
+/// What step `id` builds as `model` is, by part name: its saved result, or the step run again.
+pub(crate) fn step_outputs(
+    model: &Model,
+    original: &[u8],
+    id: &str,
+) -> Result<BTreeMap<String, Shape>, String> {
+    let unreadable = || "This project's steps could not be read.".to_string();
+    let signatures_now = signatures(&model.payload).ok_or_else(unreadable)?;
+    let order = model.payload["features"]
+        .as_array()
+        .ok_or_else(unreadable)?;
+    let (parameters, _) = resolve(
+        model.payload["parameters"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[]),
+    );
+    let mut rebuilder = setup(
+        order,
+        &model.payload,
+        signatures_now,
+        parameters,
+        &model.blobs,
+        original,
+        &BTreeSet::new(),
+    );
+    if !rebuilder.features.contains_key(id) || !rebuilder.signatures.contains_key(id) {
+        return Err(unreadable());
+    }
+    let outputs = rebuilder.get(id).map_err(|error| error.message)?;
+    Ok(outputs
+        .into_iter()
+        .filter_map(|(name, part)| Some((name, part.shape()?.clone())))
+        .collect())
 }
 
 /// Rebuilds `model`: `shown` holds the bodies as they are now, by object id,

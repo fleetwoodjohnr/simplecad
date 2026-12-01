@@ -3,7 +3,7 @@ import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_PROJECT_BYTES, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
 
 /** How many session states either side of the shown one are kept whole, so Undo and Redo near it are immediate.
  * Each holds its own copy of the model (about 9 MB on a 560-step project), so keeping every one ran large sessions
@@ -25,6 +25,11 @@ export { combine, type PartDisplay } from '../shared/display'
  * `f` and 32 hex digits. */
 const renamed = (step: Step, ids: Map<string, string>): Step =>
   JSON.parse(JSON.stringify(step).replace(/f[0-9a-f]{32}/g, (id) => ids.get(id) ?? id)) as Step
+
+/** A delete as the session records it. */
+const deletion = (target: DeleteTarget, dependents?: DependentChoice): DeleteEdit | DeleteStepEdit => 'deleteStepId' in target
+  ? { deleteStepId: target.deleteStepId, dependents: dependents! }
+  : { deleteBodies: target.deleteBodies, deleteGroup: target.deleteGroup, dependents }
 
 const baseKey = (session: string, source: Source, historyOffset: number, edits: Step[]) =>
   createHash('sha256').update(JSON.stringify([session, source, historyOffset, edits])).digest('hex')
@@ -65,6 +70,13 @@ export interface Project {
   group(members: string[]): Project
   ungroup(name: string): Project
   deleteBodies(bodies: string[], group: string | undefined, shown: { id?: string; name: string; shape: Shape }[]): State
+  /** What deleting these bodies, or History step `step`, would do to the steps that use them, with each choice carried
+   * out (`deleted`, `kept`); null when no step does. */
+  deletePlan(bodies: string[], group: string | undefined, step: string | undefined,
+    shown: { id?: string; name: string; shape: Shape }[]): (DeletePlan & { deleted: State; kept?: State | null }) | null
+  /** Deletes, deleting the steps that use what goes too, or with `keep` keeping what they built. */
+  deleteWith(bodies: string[], group: string | undefined, step: string | undefined, keep: boolean,
+    shown: { id?: string; name: string; shape: Shape }[]): State
   addEdgeFinish(kind: string, body: string, edges: number[], value: string, shown: { id?: string; name: string; shape: Shape }[]): State
   addHinge(fixed: string, edge: number, swinging: string, inputs: string, shown: { id?: string; name: string; shape: Shape }[]): State
   addClipJoint(bodyA: string, faceA: number, bodyB: string, faceB: number, inputs: string, shown: { id?: string; name: string; shape: Shape }[]): State
@@ -148,6 +160,8 @@ export class EngineDocument {
   private replayHidden?: Set<number>
   private savedBodyIds = new Set<string>()
   private previewResult?: { step: Step; state: State }
+  /** The two ways of the delete being asked about, already carried out. */
+  private planned: { step: Step; state: State }[] = []
   // A shape never changes, so its mesh is made once: undo, redo, previews and showing a body re-mesh only what changed.
   // Kept by the engine's shape, not the wrapper, since every step returns new wrappers; an entry holds its shape, so
   // its key can't be reused while it is kept, and entries no state can show again are dropped as the history moves.
@@ -363,6 +377,28 @@ export class EngineDocument {
     return { ...shape, arrangement: { ...note, marked } }
   }
 
+  /** What deleting `target` would do to the steps that use it, or null when nothing does. Changes nothing. */
+  deletePlan(revision: number, target: DeleteTarget): DeletePlan | null {
+    this.checkRevision(revision)
+    const { bodies, project } = this.current
+    const found = 'deleteStepId' in target
+      ? project.deletePlan([], undefined, target.deleteStepId, this.shapes(bodies))
+      : project.deletePlan(this.bodyNames(bodies, target.deleteBodies), target.deleteGroup, undefined, this.shapes(bodies))
+    if (!found) return null
+    const { deleted, kept, ...plan } = found
+    // Taking either choice reuses its result: on a large project, working it out again takes seconds.
+    this.planned = ([['delete', deleted], ['keep', kept]] as const).flatMap(([dependents, state]) =>
+      state ? [{ step: deletion(target, dependents), state: this.rebuiltState(state) }] : [])
+    return plan
+  }
+
+  private bodyNames(bodies: Body[], indices: number[]) {
+    return indices.map((index) => {
+      if (!bodies[index]) throw new Error('Select a body to delete.')
+      return bodies[index].name
+    })
+  }
+
   readSketch(revision: number, id: string) {
     this.checkRevision(revision)
     return this.current.project.sketchDraft(id)
@@ -443,7 +479,7 @@ export class EngineDocument {
     return this.model()
   }
 
-  apply(edit: PullEdit | StackEdit | FaceEdit | ShapeEdit | ImportRequest | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | UngroupEdit | DeleteEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit, revision: number): ModelResult {
+  apply(edit: PullEdit | StackEdit | FaceEdit | ShapeEdit | ImportRequest | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | UngroupEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit, revision: number): ModelResult {
     this.checkRevision(revision)
     if (('distance' in edit && edit.distance === 0) || ('editStepId' in edit && !Object.keys(edit.changes).length)) return this.model()
     const fork = this.inherited !== undefined
@@ -502,8 +538,8 @@ export class EngineDocument {
       step = { construction: edit.construction, faces: edit.faces, edges: edit.edges, inputs: edit.inputs }
     } else if ('ungroup' in edit) {
       step = { ungroup: edit.ungroup }
-    } else if ('deleteBodies' in edit) {
-      step = { deleteBodies: edit.deleteBodies, deleteGroup: edit.deleteGroup }
+    } else if ('deleteBodies' in edit || 'deleteStepId' in edit) {
+      step = deletion(edit, edit.dependents)
     } else {
       step = 'shapeKind' in edit ? { shapeKind: edit.shapeKind, values: edit.values } : this.resolve(edit)
     }
@@ -857,11 +893,14 @@ export class EngineDocument {
     }
     if ('ungroup' in step) return { bodies, project: project.ungroup(step.ungroup) }
     if ('deleteBodies' in step) {
-      const names = step.deleteBodies.map((index) => {
-        if (!bodies[index]) throw new Error('Select a body to delete.')
-        return bodies[index].name
-      })
-      return this.rebuiltState(project.deleteBodies(names, step.deleteGroup, this.shapes(bodies)))
+      const names = this.bodyNames(bodies, step.deleteBodies)
+      return this.rebuiltState(step.dependents
+        ? project.deleteWith(names, step.deleteGroup, undefined, step.dependents === 'keep', this.shapes(bodies))
+        // As recorded before 0.7.0, which left the steps using a deleted part asking for repair.
+        : project.deleteBodies(names, step.deleteGroup, this.shapes(bodies)))
+    }
+    if ('deleteStepId' in step) {
+      return this.rebuiltState(project.deleteWith([], undefined, step.deleteStepId, step.dependents === 'keep', this.shapes(bodies)))
     }
     if ('plate' in step) return this.onPlate(project, bodies, step.plate)
     if ('moveBodies' in step) {
@@ -1053,6 +1092,7 @@ export class EngineDocument {
     this.trim()
     this.revision++
     this.previewResult = undefined
+    this.planned = []
     const live = new Set<number>()
     for (const state of [...this.states, this.inherited]) for (const body of state?.bodies ?? []) if (body.shape) live.add(body.shape.key)
     for (const key of this.displays.keys()) if (!live.has(key)) this.displays.delete(key)
@@ -1063,8 +1103,9 @@ export class EngineDocument {
   }
 
   private prepare(step: Exclude<Step, ImportRef>): State {
-    const cached = this.previewResult
-    if (cached && JSON.stringify(cached.step) === JSON.stringify(step)) return cached.state
+    const wanted = JSON.stringify(step)
+    const cached = [this.previewResult, ...this.planned].find((entry) => entry && JSON.stringify(entry.step) === wanted)
+    if (cached) return cached.state
     const state = this.execute(this.current, step)
     this.previewResult = { step, state }
     return state

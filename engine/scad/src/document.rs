@@ -4,8 +4,11 @@
 //! Python app reopens the file, finds its cached result current, rebuilds it if
 //! asked, and can undo it.
 
+mod delete;
 mod project_import;
 mod sketch_edit;
+
+pub use delete::{Choice, Consequences, DeletePlan, Dependents, Removal};
 
 use crate::project::CACHE_VERSION;
 use crate::signatures::signatures;
@@ -724,9 +727,7 @@ impl Model {
             .filter_map(Value::as_str)
             .collect();
         let [name] = written[..] else {
-            return Err(
-                "Only a step that makes one part can be kept. Repair its input instead.".into(),
-            );
+            return self.keep_several(step_id, original, shown);
         };
         let object = step["output_ids"][name]
             .as_str()
@@ -751,25 +752,11 @@ impl Model {
                     bound("feature_id")?,
                     bound("object_id")?,
                 )?;
-                rigid_fit(&from, last)
+                placement_move(&step, &label, name, object, &from, last)
             })
             .flatten();
         let updated = match placed {
-            Some(([dx, dy, dz], turn)) => {
-                let mut inputs = json!({ "body": input.clone(), "dx": dx, "dy": dy, "dz": dz, "pivot": [0.0, 0.0, 0.0] });
-                if let Some((axis, angle)) = turn {
-                    inputs["axis"] = json!(axis);
-                    inputs["angle"] = json!(angle);
-                }
-                let mut bindings = Map::new();
-                if let Some(binding) = step["bindings"].get(alias) {
-                    bindings.insert(alias.to_string(), binding.clone());
-                }
-                json!({
-                    "id": step_id, "type": "move", "name": label, "inputs": inputs, "outputs": [name],
-                    "output_ids": { name: object }, "bindings": bindings, "suppressed": false, "dropped": []
-                })
-            }
+            Some(moved) => moved,
             None => {
                 let brep = occt::write_brep(last).map_err(|error| error.what().to_string())?;
                 let asset = self.add_asset(&brep)?;
@@ -788,10 +775,7 @@ impl Model {
             .iter()
             .find(|body| body.id == object)
             .and_then(|body| body.shape.as_ref());
-        if !built.is_some_and(|built| {
-            rigid_fit(last, built)
-                .is_some_and(|(t, turn)| turn.is_none() && t.iter().all(|v| v.abs() < 1e-6))
-        }) {
+        if !built.is_some_and(|built| delete::same_shape(last, built)) {
             *self = before;
             return Err(format!(
                 "\"{name}\" could not be kept exactly as it is. Repair its input instead."
@@ -3312,6 +3296,35 @@ fn dependents_in(
             return found;
         }
     }
+}
+
+/// A placing step as a Move of its input to the same place: `step` took `from` and made `to`. None when that is
+/// more than a move.
+fn placement_move(
+    step: &Value,
+    label: &str,
+    name: &str,
+    object: &str,
+    from: &occt::Shape,
+    to: &occt::Shape,
+) -> Option<Value> {
+    let ([dx, dy, dz], turn) = rigid_fit(from, to)?;
+    let input = &step["inputs"]["body"];
+    let alias = input["__body__"].as_str().unwrap_or_default();
+    let mut inputs =
+        json!({ "body": input.clone(), "dx": dx, "dy": dy, "dz": dz, "pivot": [0.0, 0.0, 0.0] });
+    if let Some((axis, angle)) = turn {
+        inputs["axis"] = json!(axis);
+        inputs["angle"] = json!(angle);
+    }
+    let mut bindings = Map::new();
+    if let Some(binding) = step["bindings"].get(alias) {
+        bindings.insert(alias.to_string(), binding.clone());
+    }
+    Some(json!({
+        "id": step["id"], "type": "move", "name": label, "inputs": inputs, "outputs": [name],
+        "output_ids": { name: object }, "bindings": bindings, "suppressed": false, "dropped": []
+    }))
 }
 
 /// A translation, and a turn about the origin as a unit axis and degrees.

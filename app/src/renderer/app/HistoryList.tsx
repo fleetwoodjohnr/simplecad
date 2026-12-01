@@ -1,5 +1,5 @@
 import { forwardRef, memo } from 'react'
-import { Pencil } from 'lucide-react'
+import { Pencil, Trash2 } from 'lucide-react'
 import type { StepInfo } from '@/shared/engine-protocol'
 import { Btn, IconBtn } from '../ui'
 import { isMenuKey } from './SelectionMenu'
@@ -16,6 +16,7 @@ interface Props {
   onKeep: (step: StepInfo) => void
   /** A right click, or the menu key, on a step: what can be done to it. */
   onMenu: (step: StepInfo, at: { x: number; y: number }) => void
+  onDelete: (step: StepInfo) => void
 }
 
 /** Whether History can open the step's settings to change. */
@@ -26,11 +27,11 @@ export const keepLabel = (step: StepInfo) => step.kind === 'align' ? 'Keep where
 /** The model's steps. A large project has hundreds, so each row draws again only when its step changes. They are
  * not disabled while a step runs (what they do waits for it): turning hundreds of buttons off and on again cost
  * every step of a large project tens of milliseconds of style and layout. */
-export const HistoryList = forwardRef<HTMLOListElement, Props>(function HistoryList({ steps, editing, repairing, onEdit, onRepair, onKeep, onMenu }, ref) {
+export const HistoryList = forwardRef<HTMLOListElement, Props>(function HistoryList({ steps, editing, repairing, onEdit, onRepair, onKeep, onMenu, onDelete }, ref) {
   return (
     <ol ref={ref} aria-label="Model history" className="min-h-16 flex-1 overflow-auto text-xs">
       {steps.map((step) => <Row key={step.id} step={step} editing={editing.includes(step.id)}
-        repairing={repairing === step.id} onEdit={onEdit} onRepair={onRepair} onKeep={onKeep} onMenu={onMenu} />)}
+        repairing={repairing === step.id} onEdit={onEdit} onRepair={onRepair} onKeep={onKeep} onMenu={onMenu} onDelete={onDelete} />)}
     </ol>
   )
 })
@@ -43,13 +44,14 @@ interface RowProps {
   onRepair: (step: StepInfo) => void
   onKeep: (step: StepInfo) => void
   onMenu: (step: StepInfo, at: { x: number; y: number }) => void
+  onDelete: (step: StepInfo) => void
 }
 
 // Every result brings new step objects, so rows compare what they show.
-const Row = memo(function Row({ step, editing, repairing, onEdit, onRepair, onKeep, onMenu }: RowProps) {
+const Row = memo(function Row({ step, editing, repairing, onEdit, onRepair, onKeep, onMenu, onDelete }: RowProps) {
   return (
     // Rows scrolled out of view skip style, layout and paint: a large project has hundreds.
-    <li className={`px-2 py-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_28px] ${step.undone ? 'text-text-3' : ''}`}
+    <li className={`group px-2 py-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_40px] ${step.undone ? 'text-text-3' : ''}`}
       onContextMenu={(event) => {
         event.preventDefault()
         const box = event.currentTarget.getBoundingClientRect()
@@ -64,10 +66,19 @@ const Row = memo(function Row({ step, editing, repairing, onEdit, onRepair, onKe
       <div className="flex justify-between gap-2">
         <span className="truncate">{step.name}</span>
         {step.state !== 'ok' && <span className="shrink-0 text-danger">{STATES[step.state] ?? step.state}</span>}
-        {canEdit(step) &&
-          <IconBtn label={`Edit ${step.name}`} disabled={editing} onClick={() => onEdit(step)}>
-            <Pencil className="size-3.5" />
-          </IconBtn>}
+        <span className="ml-auto flex shrink-0">
+          {canEdit(step) &&
+            <IconBtn label={`Edit ${step.name}`} disabled={editing} onClick={() => onEdit(step)}>
+              <Pencil className="size-3.5" />
+            </IconBtn>}
+          {/* Shown on the row in use, so the list stays quiet. A plain title: hundreds of rows would each carry a
+              tooltip of their own. */}
+          {!step.undone &&
+            <IconBtn label={`Delete step ${step.name}`} tip={false} title={`Delete step ${step.name}`} onClick={() => onDelete(step)}
+              className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100">
+              <Trash2 className="size-3.5" />
+            </IconBtn>}
+        </span>
       </div>
       {!step.undone && (step.state === 'failed' || step.state === 'needs_attention' || step.kind === 'embedded_import' || step.constructionPlane) && step.message &&
         <p className="mt-1 break-words text-text-2">{step.message}</p>}
@@ -78,5 +89,5 @@ const Row = memo(function Row({ step, editing, repairing, onEdit, onRepair, onKe
       </div>}
     </li>
   )
-}, (a, b) => a.editing === b.editing && a.repairing === b.repairing && a.onEdit === b.onEdit && a.onRepair === b.onRepair && a.onKeep === b.onKeep && a.onMenu === b.onMenu &&
+}, (a, b) => a.editing === b.editing && a.repairing === b.repairing && a.onEdit === b.onEdit && a.onRepair === b.onRepair && a.onKeep === b.onKeep && a.onMenu === b.onMenu && a.onDelete === b.onDelete &&
   JSON.stringify(a.step) === JSON.stringify(b.step))

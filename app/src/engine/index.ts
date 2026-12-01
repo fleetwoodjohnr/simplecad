@@ -167,6 +167,7 @@ async function onRenderer(channel: PortLike, data: unknown) {
       case 'moveBodies':
       case 'ungroup':
       case 'deleteBodies':
+      case 'deleteStep':
       case 'importModel':
       case 'repairInput':
       case 'keepLastGood':
@@ -175,6 +176,7 @@ async function onRenderer(channel: PortLike, data: unknown) {
       case 'applySketchSolid':
       case 'createShape': result = document.apply(req, req.revision); break
       case 'readSketch': result = document.readSketch(req.revision, req.sketchId); break
+      case 'deletePlan': result = document.deletePlan(req.revision, req); break
       case 'solveSketch': result = document.solveSketch(req.revision, req.recipe); break
       case 'show': result = document.setVisible(req.body, req.visible, req.revision); break
       case 'save': result = new Uint8Array(document.save(req.revision)); break

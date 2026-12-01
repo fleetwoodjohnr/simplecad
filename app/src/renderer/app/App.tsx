@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Redo2, Search, Trash2, Undo2, Ungroup } from 'lucide-react'
-import type { ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
+import type { DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { displayLength } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
-import { deleteBodies, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
+import { deletePlan, remove, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
 import { Ribbon } from './Ribbon'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
+import { DeleteDialog } from './DeleteDialog'
 import { SelectionMenu, isMenuKey, type MenuEntry } from './SelectionMenu'
 import { ContextBar, barLabel, selectionTools, type BarActions, type BarTool, type SelectionKind } from './ContextBar'
 import { BodyOperationPanel, bodyOperationLabels, type BodyOperation } from './BodyOperationPanel'
@@ -58,6 +59,8 @@ export function App() {
   const unit = preferences.displayUnit
   const dark = useTheme(preferences.theme)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  /** A delete waiting for the user to choose what happens to the steps that use what goes. */
+  const [deleteAsk, setDeleteAsk] = useState<{ what: string; target: DeleteTarget; plan: DeletePlan; revision: number }>()
   const toggle = () => applyPreferences({ ...preferences, theme: dark ? 'light' : 'dark' })
   const [model, setModel] = useState<ModelResult>()
   const [preview, setPreview] = useState<DisplayShape>()
@@ -241,6 +244,7 @@ export function App() {
 
   const value = distance === '' ? NaN : Number(distance)
   const revision = model?.revision
+  const asking = deleteAsk && deleteAsk.revision === revision ? deleteAsk : undefined
   const placement = useMemo<StackEdit | undefined>(() =>
     stack && selected !== undefined && target !== undefined
       ? { moving: selected, target, settings: { ...stackSettings, view: targetView } }
@@ -700,6 +704,9 @@ export function App() {
     setTool({ type: 'face', op })
   }
   const idle = !toolEngaged && !missingInput
+  /** Nothing is deleted while any tool, a History step's settings, a repair or the sketch editor is open: each may be
+   * working on what would go. */
+  const canDelete = ready && !tool && !missingInput && !sketchEditor
   const selectedFace = selected === undefined ? undefined : model?.shape.faces[selected]
   // A chosen part whose step lost an input keeps its last good shape and refuses changes (as 0.4.4 keeps it in
   // place): what blocks it, said beside it, with the fix.
@@ -788,10 +795,34 @@ export function App() {
     const step = model?.steps.find((entry) => entry.id === model.bodies[body]?.producer && !entry.undone)
     if (step && canEdit(step)) editHistoryStep(step)
   }
-  /** Delete bodies with the steps that make them (or a group with its members); Undo brings them back. */
+  /** Delete parts, a group or a History step; Undo brings it all back. When other steps use what goes, ask first. */
+  const requestDelete = (what: string, target: DeleteTarget) => {
+    if (revision === undefined) return
+    mutate(async () => {
+      // On a large project this takes a few seconds: both choices are carried out to say what each does.
+      setNotice(`Checking what uses ${what}…`)
+      const plan = await deletePlan(revision, target)
+      if (!plan) return remove(revision, target, 'delete').then((next) => { setNotice(''); return next })
+      setNotice('')
+      setDeleteAsk({ what, target, plan, revision })
+      return undefined
+    })
+  }
+  const chooseDelete = (dependents: DependentChoice) => {
+    setDeleteAsk(undefined)
+    if (asking) mutate(() => remove(asking.revision, asking.target, dependents))
+  }
+  /** Delete bodies with the steps that make them (or a group with its members). */
   const removeBodies = (bodies: number[], group?: string) => {
-    if (revision === undefined || !bodies.length) return
-    mutate(() => deleteBodies(revision, bodies, group))
+    if (!model || !bodies.length) return
+    const what = group ?? (bodies.length === 1 ? model.bodies[bodies[0]]?.name : `${bodies.length} parts`)
+    requestDelete(what, { deleteBodies: bodies, ...(group ? { deleteGroup: group } : {}) })
+  }
+  const deleteStep = (step: StepInfo) => {
+    // History stays clickable while a step runs or a tool is open, so say why nothing happens.
+    if (busyRef.current) setNotice('Wait for the current change to finish, then delete the step.')
+    else if (!canDelete) setNotice('Finish or cancel the open tool, then delete the step.')
+    else requestDelete(`the ${step.name} step`, { deleteStepId: step.id })
   }
   /** A plain click chooses a body, or its whole group; Ctrl- or Shift-click adds or removes one. */
   const chooseBody = (body: number, adding: boolean) => {
@@ -816,7 +847,7 @@ export function App() {
           disabled={!ready || body.empty} onClick={() => toggleBody(index, !body.visible)}>
           {body.visible ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
         </IconBtn>
-        <IconBtn label={`Delete ${body.name}`} tip={false} disabled={!ready || !idle} onClick={() => removeBodies([index])}>
+        <IconBtn label={`Delete ${body.name}`} tip={false} disabled={!canDelete} onClick={() => removeBodies([index])}>
           <Trash2 className="size-3.5" />
         </IconBtn>
       </li>
@@ -856,7 +887,7 @@ export function App() {
         setChosenBodies(model!.bodies.flatMap((body, index) => body.visible && !body.empty ? [index] : []))
       } },
     // SimpleCAD 0.4's Delete: the chosen bodies, else the body of the selected face.
-    delete: { enabled: ready && idle && (chosenBodies.length > 0 || !!selectedFace), hint: 'Select a body',
+    delete: { enabled: canDelete && (chosenBodies.length > 0 || !!selectedFace), hint: 'Select a body',
       run: () => removeBodies(chosenBodies.length ? chosenBodies : selectedFace ? [selectedFace.body] : []) },
     shape: { enabled: canUseFaceTool, run: () => { select(); setTool({ type: 'shape' }) } },
     importModel: { enabled: ready, run: () => importSolid() },
@@ -1072,7 +1103,7 @@ export function App() {
       ...(chosenBodies.length > 1 && chosenBodies.includes(index) && revision !== undefined
         ? [{ label: 'Group', run: () => mutate(() => groupBodies(revision, chosenBodies)) }] : []),
       ...(group && revision !== undefined ? [{ label: `Ungroup ${group.name}`, run: () => mutate(() => ungroup(revision, group.name)) }] : []),
-      ...(idle ? [{ label: `Delete ${body.name}`, run: () => removeBodies(chosenBodies.includes(index) ? chosenBodies : [index]) }] : [])
+      ...(canDelete ? [{ label: `Delete ${body.name}`, run: () => removeBodies(chosenBodies.includes(index) ? chosenBodies : [index]) }] : [])
     ]
     return items.map((item, i) => i === 0 ? { ...item, group: true } : item)
   }
@@ -1081,7 +1112,12 @@ export function App() {
     : 'face' in menu ? menuFace ? [...menuTools(selectionKinds), ...partItems(menuFace.body)] : []
     : 'body' in menu ? [...menuTools(selectionKinds), ...partItems(menu.body)]
     : 'view' in menu ? (['selectAll', 'clear', 'fit'] as const).flatMap((id) => actions[id].enabled ? [{ label: commands[id].label, run: actions[id].run }] : [])
-    : (() => { const step = model.steps.find((entry) => entry.id === menu.step); return step ? stepItems(step) : [] })()
+    // Only History's own menu deletes the step; a part's menu deletes the part.
+    : (() => {
+      const step = model.steps.find((entry) => entry.id === menu.step)
+      if (!step) return []
+      return [...stepItems(step), ...(!step.undone && canDelete ? [{ label: `Delete step ${step.name}`, run: () => deleteStep(step) }] : [])]
+    })()
   const menuLabel = !menu || !model ? '' : 'view' in menu ? 'View'
     : 'face' in menu ? chosenBodies.length > 1 ? `${chosenBodies.length} parts` : `Face of ${model.bodies[menuFace?.body ?? -1]?.name ?? 'part'}`
     : 'body' in menu ? model.bodies[menu.body]?.name ?? '' : model.steps.find((entry) => entry.id === menu.step)?.name ?? ''
@@ -1098,7 +1134,7 @@ export function App() {
     setMenu({ body: index, ...menuAt(event) })
   }
 
-  const nudgeBlocked = toolEngaged || !!sketchEditor || searchOpen || settingsOpen
+  const nudgeBlocked = toolEngaged || !!sketchEditor || searchOpen || settingsOpen || !!asking
   useNudge({ nudgeBlocked, busy, busyRef, revision, model, selected, chosenBodies, distance, setDistance, setPreview, setNotice,
     readViewFrame, pull, mutate })
   const escapeTool = () => {
@@ -1120,7 +1156,8 @@ export function App() {
     closeMeasure()
     setError('')
   }
-  useShortcuts({ busy, sketchEditorOpen: !!sketchEditor, searchOpen, settingsOpen, toggleSearch: () => setSearchOpen((shown) => !shown),
+  useShortcuts({ busy, sketchEditorOpen: !!sketchEditor, searchOpen, dialogOpen: settingsOpen || !!asking,
+    toggleSearch: () => setSearchOpen((shown) => !shown),
     escape: toolEngaged ? escapeTool : undefined, actions })
 
 
@@ -1222,6 +1259,9 @@ export function App() {
   const keepStepNow = useRef<(step: StepInfo) => void>(() => {})
   keepStepNow.current = keepStep
   const keepHistoryStep = useMemo(() => (step: StepInfo) => keepStepNow.current(step), [])
+  const deleteStepNow = useRef<(step: StepInfo) => void>(() => {})
+  deleteStepNow.current = deleteStep
+  const deleteHistoryStep = useMemo(() => (step: StepInfo) => deleteStepNow.current(step), [])
   const menuHistoryStep = useMemo(() => (step: StepInfo, at: { x: number; y: number }) => setMenu({ step: step.id, ...at }), [])
 
   // An open tool's panel: beside what was clicked, in the view (the side panel keeps the Bodies list and History).
@@ -1618,7 +1658,7 @@ export function App() {
                     <IconBtn label={`Ungroup ${entry.group}`} disabled={!ready} onClick={() => {
                       if (revision !== undefined) mutate(() => ungroup(revision, entry.group!))
                     }}><Ungroup className="size-3.5" /></IconBtn>
-                    <IconBtn label={`Delete ${entry.group}`} disabled={!ready || !idle}
+                    <IconBtn label={`Delete ${entry.group}`} disabled={!canDelete}
                       onClick={() => removeBodies(model?.groups.find((group) => group.name === entry.group)?.members ?? [], entry.group)}>
                       <Trash2 className="size-3.5" />
                     </IconBtn>
@@ -1661,7 +1701,8 @@ export function App() {
             <div className="border-b border-border pb-2 pt-2 text-xs font-semibold">History</div>
             <HistoryList ref={historyList} steps={model?.steps ?? []} repairing={repairing}
               editing={[editingFace, editingShape, bodyTool?.editing, edgeTool?.editing, construction?.editing, arrange?.editing, section?.editing, editingMove]}
-              onEdit={editHistoryStep} onRepair={repairHistoryStep} onKeep={keepHistoryStep} onMenu={menuHistoryStep} />
+              onEdit={editHistoryStep} onRepair={repairHistoryStep} onKeep={keepHistoryStep} onMenu={menuHistoryStep}
+              onDelete={deleteHistoryStep} />
           </aside>
         </div>
         {Object.entries(warnings).map(([kind, message]) => message && (
@@ -1705,6 +1746,7 @@ export function App() {
         {settingsOpen && <PreferencesDialog current={preferences} onClose={() => setSettingsOpen(false)}
           onApply={(next) => { applyPreferences(next); setSettingsOpen(false) }} />}
         {searchOpen && <CommandSearch actions={{ ...barActions, ...actions }} close={() => setSearchOpen(false)} />}
+        {asking && <DeleteDialog what={asking.what} plan={asking.plan} onChoose={chooseDelete} onCancel={() => setDeleteAsk(undefined)} />}
       </main>
     </TooltipProvider>
   )

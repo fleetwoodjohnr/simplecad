@@ -468,8 +468,15 @@ pub fn normalise(model: &mut Value) {
         .collect();
     let assets: BTreeSet<String> = features
         .iter()
-        .filter(|f| f["type"] == "embedded_import")
-        .filter_map(|f| f["inputs"].get("asset"))
+        .flat_map(|f| match f["type"].as_str() {
+            Some("embedded_import") => f["inputs"].get("asset").into_iter().collect(),
+            // One per part (`Model::delete`).
+            Some("kept") => f["inputs"]["assets"]
+                .as_object()
+                .map(|assets| assets.values().collect())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        })
         .filter(|a| !matches!(a, Value::Null | Value::Bool(false)) && a.as_str() != Some(""))
         .map(alias)
         .collect();

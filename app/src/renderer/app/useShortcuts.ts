@@ -2,12 +2,13 @@ import { useEffect } from 'react'
 import { commands, matchesShortcut, type CommandActions } from './commands'
 
 /** The window's keys: command search, Escape to close the open tool, Enter to apply it, and each command's shortcut. */
-export function useShortcuts({ busy, sketchEditorOpen, searchOpen, settingsOpen, toggleSearch, escape, actions }: {
+export function useShortcuts({ busy, sketchEditorOpen, searchOpen, dialogOpen, toggleSearch, escape, actions }: {
   busy: boolean
   /** The sketch editor handles its own keys. */
   sketchEditorOpen: boolean
   searchOpen: boolean
-  settingsOpen: boolean
+  /** Settings or a question: its keys are its own. */
+  dialogOpen: boolean
   toggleSearch: () => void
   /** Closes the open tool; absent when none is open. */
   escape?: () => void
@@ -21,7 +22,7 @@ export function useShortcuts({ busy, sketchEditorOpen, searchOpen, settingsOpen,
         toggleSearch()
         return
       }
-      if (searchOpen || settingsOpen || document.querySelector('[role="menu"]')) return
+      if (searchOpen || dialogOpen || document.querySelector('[role="menu"]')) return
       if (!busy && escape && event.key === 'Escape') {
         event.preventDefault()
         escape()

@@ -192,9 +192,20 @@ export interface ThreadGaugeEdit { threadGauges: 'P30' }
 /** Move several bodies (display indices) by one offset, mm: a keyboard nudge, one Move each, one undo step. */
 export interface MoveBodiesEdit { moveBodies: number[]; offset: Vec3 }
 export interface UngroupEdit { ungroup: string }
-/** Delete bodies (body indices) with the steps that make them, as SimpleCAD 0.4 deletes; `deleteGroup`: a group
- * deleted with its members, which `deleteBodies` lists. */
-export interface DeleteEdit { deleteBodies: number[]; deleteGroup?: string }
+/** What to do with the steps that use something being deleted: delete them too, or keep what they built as it is. */
+export type DependentChoice = 'delete' | 'keep'
+/** Delete bodies (body indices) with the steps that make them; `deleteGroup`: a group deleted with its members, which
+ * `deleteBodies` lists. Without `dependents` (an edit recorded before 0.7.0) the delete runs as SimpleCAD 0.4's. */
+export interface DeleteEdit { deleteBodies: number[]; deleteGroup?: string; dependents?: DependentChoice }
+/** Delete one History step. */
+export interface DeleteStepEdit { deleteStepId: string; dependents: DependentChoice }
+/** What a delete takes, to ask what it would do to the steps that use it. */
+export type DeleteTarget = { deleteBodies: number[]; deleteGroup?: string } | { deleteStepId: string }
+/** What one choice does besides the delete itself, by name. */
+export interface DeleteConsequences { steps: string[]; deleted: string[]; restored: string[]; changed: string[]; kept: string[] }
+/** The steps that use what is being deleted (`users`), and what each choice would do; `keepError`: why their shapes
+ * cannot be kept. */
+export interface DeletePlan { users: string[]; delete: DeleteConsequences; keep?: DeleteConsequences; keepError?: string }
 /** Round or bevel edges of one body; `edges` index the display's edges across every shown body. */
 export interface EdgeFinishEdit { edgeFinish: 'fillet' | 'chamfer'; edges: number[]; value: string }
 export const BODY_OPERATIONS = ['mirror', 'rectangular_pattern', 'circular_pattern', 'scale', 'boolean', 'split', 'draft'] as const
@@ -304,7 +315,7 @@ export const isExportFormat = (format: unknown): format is ExportFormat =>
 export type StackStep = { moving: FacePick; target: FacePick; settings: StackSettings }
 /** `hidden`: the bodies hidden when the step was made, by index. Faces and edges picked by their number on screen
  * are numbered over the bodies shown then. */
-export type Step = { hidden?: number[]; made?: string[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | DeleteEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
+export type Step = { hidden?: number[]; made?: string[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
 
 export interface Checkpoint {
   /** The opened document's own ID: a kept base is only used for the session that wrote it. */
@@ -391,6 +402,8 @@ export type RendererCommand =
   | ({ op: 'applySectionReplace' | 'previewSectionReplace'; revision: number } & SectionReplaceEdit)
   | ({ op: 'ungroup'; revision: number } & UngroupEdit)
   | ({ op: 'deleteBodies'; revision: number } & DeleteEdit)
+  | ({ op: 'deleteStep'; revision: number } & DeleteStepEdit)
+  | ({ op: 'deletePlan'; revision: number } & DeleteTarget)
   | ({ op: 'createShape' | 'previewShape'; revision: number } & ShapeEdit)
   | ({ op: 'applySketchDraft'; revision: number } & SketchDraftEdit)
   | ({ op: 'previewSketchSolid' | 'applySketchSolid'; revision: number } & SketchSolidEdit)
@@ -410,7 +423,7 @@ export type RendererRequest = RendererCommand & { id: number }
 export interface EngineWarning { warning: 'autosave' | 'memory'; message: string }
 
 export type EngineResponse =
-  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] }
+  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | DeletePlan | null }
   | { id: number; ok: false; error: string }
 
 export const MAX_BODIES = 10_000
@@ -608,11 +621,16 @@ const isHinge = (value: unknown): value is HingeEdit => {
 const isThreadGauges = (value: unknown): value is ThreadGaugeEdit => (value as Partial<ThreadGaugeEdit> | null)?.threadGauges === 'P30'
 const isPlate = (value: unknown): value is PlateEdit => ['drop', 'center', 'orient'].includes((value as Partial<PlateEdit> | null)?.plate!)
 const isUngroup = (value: unknown): value is UngroupEdit => isName((value as Partial<UngroupEdit> | null)?.ungroup)
+const isChoice = (value: unknown): value is DependentChoice => value === 'delete' || value === 'keep'
 const isDelete = (value: unknown): value is DeleteEdit => {
-  const { deleteBodies, deleteGroup } = (value ?? {}) as Partial<DeleteEdit>
+  const { deleteBodies, deleteGroup, dependents } = (value ?? {}) as Partial<DeleteEdit>
   return Array.isArray(deleteBodies) && deleteBodies.length >= 1 && deleteBodies.length <= MAX_BODIES &&
     deleteBodies.every((body) => isIndex(body) && body < MAX_BODIES) && new Set(deleteBodies).size === deleteBodies.length &&
-    (deleteGroup === undefined || isName(deleteGroup))
+    (deleteGroup === undefined || isName(deleteGroup)) && (dependents === undefined || isChoice(dependents))
+}
+const isDeleteStep = (value: unknown): value is DeleteStepEdit => {
+  const { deleteStepId, dependents } = (value ?? {}) as Partial<DeleteStepEdit>
+  return isName(deleteStepId) && isChoice(dependents)
 }
 
 const isRecipe = (value: unknown): value is string =>
@@ -631,7 +649,7 @@ function isSketchSolid(value: unknown): value is SketchSolidEdit {
 }
 
 function isStep(value: unknown): value is Step {
-  if (isShapeEdit(value) || isImportRef(value) || isReferenceRepair(value) || isKeep(value) || isSavedStep(value) || isTransformEdit(value) || isSketchDraft(value) || isSketchSolid(value) || isBodyOperation(value) || isEdgeFinish(value) || isGroup(value) || isPlate(value) || isThreadGauges(value) || isMoveBodies(value) || isHinge(value) || isClipJoint(value) || isThreadedConnection(value) || isUngroup(value) || isDelete(value) || isConstruction(value) || isArrange(value) || isSectionReplace(value)) return true
+  if (isShapeEdit(value) || isImportRef(value) || isReferenceRepair(value) || isKeep(value) || isSavedStep(value) || isTransformEdit(value) || isSketchDraft(value) || isSketchSolid(value) || isBodyOperation(value) || isEdgeFinish(value) || isGroup(value) || isPlate(value) || isThreadGauges(value) || isMoveBodies(value) || isHinge(value) || isClipJoint(value) || isThreadedConnection(value) || isUngroup(value) || isDelete(value) || isDeleteStep(value) || isConstruction(value) || isArrange(value) || isSectionReplace(value)) return true
   if (isEdit(value) || isFaceEdit(value)) return isPick(value)
   if (!value || typeof value !== 'object') return false
   const step = value as Partial<StackStep>
@@ -794,7 +812,8 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         ((m.op === 'applyHinge' || m.op === 'previewHinge') && isHinge(m)) ||
         ((m.op === 'applyClipJoint' || m.op === 'previewClipJoint') && isClipJoint(m)) ||
         ((m.op === 'applyThreadedConnection' || m.op === 'previewThreadedConnection') && isThreadedConnection(m)) ||
-        (m.op === 'group' && isGroup(m)) || (m.op === 'plate' && isPlate(m)) || (m.op === 'threadGauges' && isThreadGauges(m)) || (m.op === 'moveBodies' && isMoveBodies(m)) || (m.op === 'health' && isIndex(m.revision)) || (m.op === 'ungroup' && isUngroup(m)) || (m.op === 'deleteBodies' && isDelete(m)) ||
+        (m.op === 'group' && isGroup(m)) || (m.op === 'plate' && isPlate(m)) || (m.op === 'threadGauges' && isThreadGauges(m)) || (m.op === 'moveBodies' && isMoveBodies(m)) || (m.op === 'health' && isIndex(m.revision)) || (m.op === 'ungroup' && isUngroup(m)) || (m.op === 'deleteBodies' && isDelete(m)) || (m.op === 'deleteStep' && isDeleteStep(m)) ||
+        (m.op === 'deletePlan' && (isDelete(m) || isName((m as { deleteStepId?: unknown }).deleteStepId))) ||
         (m.op === 'applyConstruction' && isConstruction(m)) ||
         ((m.op === 'applyArrange' || m.op === 'previewArrange') && isArrange(m)) ||
         ((m.op === 'applySectionReplace' || m.op === 'previewSectionReplace') && isSectionReplace(m)) ||
