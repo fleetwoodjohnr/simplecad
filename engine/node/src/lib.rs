@@ -118,6 +118,17 @@ fn anchor(mesh: &ffi::MeshBuffers, face: usize) -> Option<Vec<f64>> {
         .map(|(_, centre)| centre.to_vec())
 }
 
+/// A point to snap to; an axis or straight edge runs from `point` to `end`.
+#[napi(object)]
+pub struct SnapCandidate {
+    pub kind: String,
+    pub point: Vec<f64>,
+    pub end: Option<Vec<f64>>,
+    pub radius: Option<f64>,
+    pub face: Option<u32>,
+    pub edge: Option<u32>,
+}
+
 #[napi]
 impl Shape {
     /// The same number for the same geometry: a step that leaves a body alone hands back the shape it had, in a
@@ -167,6 +178,65 @@ impl Shape {
     #[napi]
     pub fn placement(&self) -> Vec<f64> {
         ffi::shape_location(&self.inner)
+    }
+
+    /// The points this part offers for snapping beside its flat faces' centres (which `display` has), from the exact
+    /// geometry: corners, edge middles, circle, arc and sphere centres, cylinder axes, straight edges, and the
+    /// part's centre.
+    #[napi]
+    pub fn snap_points(&self) -> Result<Vec<SnapCandidate>> {
+        let mut points: Vec<SnapCandidate> = ffi::snap_data(&self.inner)
+            .map_err(reason)?
+            .into_iter()
+            .filter_map(|snap| {
+                let kind = match snap.kind {
+                    ffi::SnapType::Corner => "vertex",
+                    ffi::SnapType::Midpoint => "midpoint",
+                    ffi::SnapType::Center => "center",
+                    ffi::SnapType::Axis => "axis",
+                    ffi::SnapType::Line => "line",
+                    _ => return None,
+                };
+                Some(SnapCandidate {
+                    kind: kind.into(),
+                    point: snap.point.to_vec(),
+                    end: matches!(snap.kind, ffi::SnapType::Axis | ffi::SnapType::Line)
+                        .then(|| snap.end.to_vec()),
+                    radius: (snap.radius > 0.0).then_some(snap.radius),
+                    face: u32::try_from(snap.face).ok(),
+                    edge: u32::try_from(snap.edge).ok(),
+                })
+            })
+            .collect();
+        let center = ffi::volume_center(&self.inner).map_err(reason)?;
+        if center.len() == 3 {
+            points.push(SnapCandidate {
+                kind: "part".into(),
+                point: center,
+                end: None,
+                radius: None,
+                face: None,
+                edge: None,
+            });
+        }
+        Ok(points)
+    }
+
+    /// The point of face `face` (or edge `edge`) nearest `point`, on the exact geometry.
+    #[napi]
+    pub fn closest_point(
+        &self,
+        face: Option<u32>,
+        edge: Option<u32>,
+        point: Vec<f64>,
+    ) -> Result<Vec<f64>> {
+        let part = match (face, edge) {
+            (Some(face), _) => ffi::sub_face(&self.inner, face),
+            (None, Some(edge)) => ffi::sub_edge(&self.inner, edge),
+            (None, None) => return Err(Error::from_reason("Name a face or an edge.")),
+        }
+        .map_err(reason)?;
+        ffi::closest_point(&part, &point).map_err(reason)
     }
 
     #[napi]
@@ -334,6 +404,7 @@ pub struct Step {
     pub shape_settings: Option<HashMap<String, String>>,
     pub matching_thread: Option<HashMap<String, String>>,
     pub construction_plane: Option<HashMap<String, Vec<f64>>>,
+    pub reference_point: Option<Vec<f64>>,
 }
 
 #[napi(object, object_from_js = false)]
@@ -1305,6 +1376,7 @@ impl Project {
                 shape_settings: step.shape_settings,
                 matching_thread: step.matching_thread,
                 construction_plane: step.construction_plane,
+                reference_point: step.reference_point,
             })
             .collect()
     }

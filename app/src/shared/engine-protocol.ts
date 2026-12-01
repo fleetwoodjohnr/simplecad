@@ -47,6 +47,17 @@ export interface PlacementNote {
   at: [number, number]; offset: number
 }
 
+/** A point a part offers for snapping, from its exact geometry (flat faces' centres come with its faces). An axis and a
+ * straight edge run from `point` to `end`; `face` and `edge` number them within the part. */
+export interface SnapCandidate {
+  kind: 'vertex' | 'midpoint' | 'center' | 'axis' | 'line' | 'part'
+  point: Vec3
+  end?: Vec3
+  radius?: number
+  face?: number
+  edge?: number
+}
+
 export interface BodyInfo {
   name: string
   /** Stays the part's own through edits, Undo and an engine restart: what the window keys its view settings by. */
@@ -348,6 +359,8 @@ export interface StepInfo {
   shapeSettings?: Record<string, string>
   matchingThread?: Record<string, string>
   constructionPlane?: SketchPlane
+  /** A construction plane's, axis's or point's own point, to snap to. */
+  referencePoint?: Vec3
   /** Undone in this session; redo brings it back. */
   undone: boolean
 }
@@ -410,6 +423,9 @@ export type RendererCommand =
   | ({ op: 'applySketchDraft'; revision: number } & SketchDraftEdit)
   | ({ op: 'previewSketchSolid' | 'applySketchSolid'; revision: number } & SketchSolidEdit)
   | { op: 'readSketch'; revision: number; sketchId: string }
+  | { op: 'snapPoints'; revision: number; body: number }
+  /** The exact point of a display face or edge nearest one picked on its mesh. */
+  | { op: 'closestPoint'; revision: number; face?: number; edge?: number; point: Vec3 }
   | { op: 'solveSketch'; revision: number; recipe: string }
   | ({ op: 'importModel'; revision: number } & ImportRequest)
   | ({ op: 'repairInput'; revision: number } & ReferenceRepair)
@@ -425,7 +441,7 @@ export type RendererRequest = RendererCommand & { id: number }
 export interface EngineWarning { warning: 'autosave' | 'memory'; message: string }
 
 export type EngineResponse =
-  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | DeletePlan | null }
+  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | DeletePlan | SnapCandidate[] | Vec3 | null }
   | { id: number; ok: false; error: string }
 
 export const MAX_BODIES = 10_000
@@ -821,6 +837,9 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         ((m.op === 'applySectionReplace' || m.op === 'previewSectionReplace') && isSectionReplace(m)) ||
         ((m.op === 'createShape' || m.op === 'previewShape') && isShapeEdit(m)) ||
         (m.op === 'readSketch' && isName(m.sketchId)) ||
+        (m.op === 'snapPoints' && isIndex(m.body) && (m.body as number) < MAX_BODIES) ||
+        (m.op === 'closestPoint' && (isIndex(m.face) || isIndex(m.edge)) && Array.isArray(m.point) && m.point.length === 3 &&
+          m.point.every((v: unknown) => typeof v === 'number' && Number.isFinite(v))) ||
         (m.op === 'solveSketch' && isRecipe(m.recipe)) ||
         (m.op === 'applySketchDraft' && isSketchDraft(m)) ||
         ((m.op === 'previewSketchSolid' || m.op === 'applySketchSolid') && isSketchSolid(m)) ||

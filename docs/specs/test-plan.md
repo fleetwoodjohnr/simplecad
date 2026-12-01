@@ -19,7 +19,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 12 | Move and edit existing holes | position and face fixed | open |
 | 13 | Custom keyboard and mouse controls | missing | open |
 | 14 | Empty new project | opens with a box | done: `empty.spec.ts` |
-| 15 | Snapping and measurement | partial | open |
+| 15 | Snapping and measurement | partial | partial: snapping done (`snap_points.rs`, `snapping.test.ts`, `snapping.spec.ts`); holes, Stack and Connect will use it as they are built, and the measurement list is item 17 |
 | 16 | Object colour | stored, never shown or edited | open |
 | 17 | X-ray and wireframe, per object and project | missing | done: `display.test.ts`, `display.spec.ts`. The five modes per part or several, and the project's from the toolbar; hiding is as before. View settings, hiding included, are not saved with the project |
 | 18 | Reliable, atomic deletion | reported inconsistent | done: `delete_dependents.rs`, `delete.spec.ts`. On large projects, the question takes up to 8–24 s to appear (below) |
@@ -617,4 +617,29 @@ mode, whatever the face count; building the per-mode meshes after a change takes
 dragged parts; the rest stay as they are drawn. Screenshots from 800×600 to 1600×1000, light and dark.
 Local gate: 134 engine tests, typecheck, 70 unit tests, 157/157 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` on all 15 projects, originals unchanged.
+
+### Phase 3, snapping, 2026-11-30
+
+**Reproduced first:** on a 100-sided prism Measure offered only "edge" and "surface" (`snapping.spec.ts` failed): points
+were worked out from the on-screen mesh, only for parts under 80 faces or 240 edges. A curved edge's "midpoint" was
+also read from the mesh, so it lay off the real curve.
+
+**Now** every point comes from the exact geometry (`occt::snap_data`, plus each flat face's centre): corners, edge
+midpoints (none on a full ring), circle, arc, ellipse and sphere centres, cylinder axes, straight edges (for
+crossings), and the part's centre of mass. With these the window picks, by screen distance and priority: the origin,
+construction points and the points of construction planes and axes, crossings of two parts' straight edges that meet in
+space (curved crossings are not found), the nearest point of an axis, and on empty space the 5 mm grid. A point picked
+on a face or edge is moved onto the exact surface or curve by the engine. The marker carries its name and lights its
+face or edge. Settings switches each kind off and sets the snap distance (default 22 px; older settings still load).
+Holding Shift in Measure takes the plain point. Move magnets use the same points and switches, and keep 0.2.0's 10 px
+catch.
+
+**Cost** (`build/probe/snap-perf.spec.ts`, packaged, a UPS Atlas copy): each part's points are fetched when first
+needed, once per shape. The 2,944-face part's 21,900 points take about 1 s the first time; hovering costs a median
+7.7 ms (90th percentile 13 ms). Removing duplicate points pair by pair had blocked the window for seconds on that part
+(the unit test measures 13 s for 40,000 on the old check).
+
+Local gate: 142 engine tests, typecheck, 76 unit tests, 160/160 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` on all 15 projects, originals unchanged. Screenshots at 800×600, dark; the Measure panel and Settings
+still scroll awkwardly there (item 4).
 

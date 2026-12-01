@@ -9,6 +9,8 @@ class FakeShape implements Shape {
   constructor(readonly volume: number, readonly faces = 2) {}
   bounds() { return [0, 0, 0, 1, 1, 1] }
   isHole() { return null }
+  snapPoints() { return [] }
+  closestPoint(_face?: number, _edge?: number, point: number[] = []) { return point }
   partner() { return this.key }
   placement() { return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] }
   display(): PartDisplay {

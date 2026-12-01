@@ -319,6 +319,31 @@ pub mod ffi {
         pub uv: [f64; 4],
     }
 
+    #[derive(Debug, Clone, Copy)]
+    pub enum SnapType {
+        Corner,
+        Midpoint,
+        /// The centre of a circle or arc, an ellipse or a sphere.
+        Center,
+        Axis,
+        /// A straight edge, from `point` to `end`: where two parts' straight edges cross is found from these.
+        Line,
+    }
+
+    /// A point to snap to, from the exact geometry.
+    #[derive(Debug, Clone, Copy)]
+    pub struct SnapData {
+        pub kind: SnapType,
+        pub point: [f64; 3],
+        /// An axis's far end; otherwise `point` again.
+        pub end: [f64; 3],
+        /// A circle's, sphere's or cylinder's; otherwise zero.
+        pub radius: f64,
+        /// The face or edge it came from, in `TopExp::MapShapes` order; -1 for neither.
+        pub face: i32,
+        pub edge: i32,
+    }
+
     /// A face as `detect.analyse_cylinder` reads it.
     #[derive(Debug, Default, Clone, Copy)]
     pub struct CylinderData {
@@ -594,6 +619,11 @@ pub mod ffi {
         fn messages_to_stderr();
         fn plane_frame(face: &Shape) -> Result<PlaneFrame>;
         fn cylinder_data(face: &Shape) -> Result<CylinderData>;
+        /// A shape's corners, edge midpoints (none on a full ring), circle, arc and sphere centres and cylinders'
+        /// axes. Flat faces' centres are in `faces`, which every shown part has already.
+        fn snap_data(shape: &Shape) -> Result<Vec<SnapData>>;
+        /// The point of `shape` (a face or an edge) nearest `point`, exactly.
+        fn closest_point(shape: &Shape, point: &[f64]) -> Result<Vec<f64>>;
         /// `align._x_extent`: the X range of the exact optimal bounding box.
         fn x_extent(shape: &Shape) -> Result<Vec<f64>>;
         /// Shapes passed together, in order: a boolean's tools.

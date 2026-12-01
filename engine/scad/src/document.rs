@@ -38,6 +38,8 @@ pub struct StepSummary {
     pub shape_settings: Option<HashMap<String, String>>,
     pub matching_thread: Option<HashMap<String, String>>,
     pub construction_plane: Option<HashMap<String, Vec<f64>>>,
+    /// A construction plane's, axis's or point's own point, to snap to.
+    pub reference_point: Option<Vec<f64>>,
 }
 
 pub struct MissingInput {
@@ -536,18 +538,35 @@ impl Model {
                 } else {
                     diagnostic["state"].as_str().unwrap_or("ok")
                 };
-                let construction_plane = (state == "ok")
+                let datum = (state == "ok")
                     .then(|| {
-                        let kind = crate::construction::Kind::from_feature(f["type"].as_str()?)?;
-                        if kind.cache_kind() != "ConstructionPlane" || f["suppressed"] == true {
+                        crate::construction::Kind::from_feature(f["type"].as_str()?)?;
+                        if f["suppressed"] == true {
                             return None;
                         }
                         let signatures =
                             current.get_or_init(|| signatures(&self.payload).unwrap_or_default());
                         let key = signatures.get(&id)?;
-                        self.cached_construction_plane(f, key)
+                        self.cached_datum(f, key)
                     })
                     .flatten();
+                let triple = |value: &Value| -> Option<Vec<f64>> {
+                    let [x, y, z] = value.as_array()?.as_slice() else {
+                        return None;
+                    };
+                    Some(vec![x.as_f64()?, y.as_f64()?, z.as_f64()?])
+                };
+                let construction_plane = datum
+                    .filter(|output| output["kind"] == "ConstructionPlane")
+                    .and_then(|output| {
+                        ["origin", "normal", "x_axis"]
+                            .into_iter()
+                            .map(|key| Some((key.into(), triple(&output["data"][key])?)))
+                            .collect()
+                    });
+                let reference_point = datum.and_then(|output| {
+                    triple(&output["data"]["position"]).or_else(|| triple(&output["data"]["origin"]))
+                });
                 StepSummary {
                     id,
                     name: text(&f["name"]),
@@ -582,35 +601,21 @@ impl Model {
                     shape_settings: edit_values(f, shape_edit_fields(&f["type"])),
                     matching_thread: (state == "ok").then(|| Self::matching_thread(f)).flatten(),
                     construction_plane,
+                    reference_point,
                 }
             })
             .collect()
     }
 
-    fn cached_construction_plane(
-        &self,
-        feature: &Value,
-        key: &str,
-    ) -> Option<HashMap<String, Vec<f64>>> {
+    /// What construction step `feature` made, as its saved result under signature `key` has it.
+    fn cached_datum(&self, feature: &Value, key: &str) -> Option<&Value> {
         let name = format!("__construction__{}", feature["name"].as_str()?);
         let id = feature["output_ids"][name].as_str()?;
         let entry = &self.payload["cache"]["entries"][key];
         if entry["version"] != CACHE_VERSION || entry["feature_id"] != feature["id"] {
             return None;
         }
-        let output = &entry["outputs"][id];
-        if output["kind"] != "ConstructionPlane" {
-            return None;
-        }
-        ["origin", "normal", "x_axis"]
-            .into_iter()
-            .map(|key| {
-                let [x, y, z] = output["data"][key].as_array()?.as_slice() else {
-                    return None;
-                };
-                Some((key.into(), vec![x.as_f64()?, y.as_f64()?, z.as_f64()?]))
-            })
-            .collect()
+        Some(&entry["outputs"][id])
     }
 
     /// Rebuild after changing a step's editable expressions. The source ID,

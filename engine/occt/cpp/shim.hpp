@@ -43,6 +43,7 @@ struct HingeEdge;
 struct EdgeFinishSpec;
 struct PlaneFrame;
 struct CylinderData;
+struct SnapData;
 struct SplitParts;
 struct HoleCut;
 struct TextFont;
@@ -194,6 +195,8 @@ std::unique_ptr<Shape> make_box_between(rust::Slice<const double> first, rust::S
 std::unique_ptr<Shape> sub_vertex(const Shape &shape, uint32_t vertex);
 PlaneFrame plane_frame(const Shape &face);
 CylinderData cylinder_data(const Shape &face);
+rust::Vec<SnapData> snap_data(const Shape &shape);
+rust::Vec<double> closest_point(const Shape &shape, rust::Slice<const double> point);
 rust::Vec<double> x_extent(const Shape &shape);
 std::unique_ptr<Shapes> shapes_new();
 void shapes_push(Shapes &shapes, const Shape &shape);

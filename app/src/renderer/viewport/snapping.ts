@@ -1,20 +1,27 @@
-// SimpleCAD 0.2.0's magnets, as pure functions: the move arrows' (ui/tools/modeling.py `_snap_translation`), the
-// rotate rings' detents (ui/viewport/gizmo.py `RotationSnapState`) and Measure's point snaps (kernel/snapping.py).
-import type { DisplayShape } from '@/shared/engine-protocol'
+// Magnetic snapping, as pure functions, used by Measure and the move magnets: the points parts offer, from their exact
+// geometry (the engine's `snapPoints` and each face's centre), what a pointer takes among them, and SimpleCAD 0.2.0's
+// move magnets and rotate detents (ui/tools/modeling.py `_snap_translation`, ui/viewport/gizmo.py `RotationSnapState`).
+import type { DisplayShape, SnapCandidate } from '@/shared/engine-protocol'
+import { SNAP_KINDS, type SnapKind } from '@/shared/preferences'
 
 export type Vec3 = [number, number, number]
-export type SnapKind = 'vertex' | 'center' | 'midpoint' | 'face' | 'edge' | 'surface'
-/** A point a drag or a measure can snap to, on part `body`. */
-export interface SnapPoint { point: Vec3; kind: SnapKind; body: number }
+export type { SnapKind }
+/** A point a drag or a measure can snap to; `body`, and its display `edge` or `face`, when it is a part's. */
+export interface SnapPoint { point: Vec3; kind: SnapKind; body?: number; edge?: number; face?: number }
+/** A straight edge or a cylinder's axis of part `body`. */
+export interface Segment { a: Vec3; b: Vec3; body: number; edge?: number; face?: number }
+export interface PartSnaps { points: SnapPoint[]; lines: Segment[]; axes: Segment[] }
 
 export const kindLabel: Record<SnapKind, string> = {
-  vertex: 'corner', center: 'centre', midpoint: 'midpoint', face: 'face centre', edge: 'edge', surface: 'surface'
+  vertex: 'corner', intersection: 'crossing', center: 'centre', reference: 'reference', origin: 'origin', midpoint: 'midpoint',
+  face: 'face centre', part: 'part centre', axis: 'axis', edge: 'edge', grid: 'grid', surface: 'surface'
 }
-/** Measure's snap priorities: a corner beats a midpoint unless the midpoint is more than 20 px nearer. */
-export const priority: Record<SnapKind, number> = { vertex: 40, center: 30, midpoint: 20, face: 10, edge: 0, surface: -10 }
-/** Parts larger than this get bounding-box magnets only (0.2.0's "full" snap tier), so a big import stays quick. */
-const MAX_FACES = 80
-const MAX_EDGES = 240
+/** Which snap wins: each kind's lead, in pixels, over one after it (0.2.0's: a corner beats a midpoint unless the
+ * midpoint is more than 20 px nearer). A raw edge or surface point is what is left. */
+export const priority: Record<SnapKind, number> = {
+  vertex: 40, intersection: 38, center: 30, reference: 26, origin: 25, midpoint: 20, face: 10, part: 8, axis: 6, edge: 0,
+  grid: -5, surface: -10
+}
 
 /** The low and high corners of part `body`'s display mesh. */
 export function bodyBox(shape: DisplayShape, body: number): { low: Vec3; high: Vec3 } | undefined {
@@ -33,67 +40,82 @@ export function bodyBox(shape: DisplayShape, body: number): { low: Vec3; high: V
   return Number.isFinite(low[0]) ? { low, high } : undefined
 }
 
-const point = (shape: DisplayShape, p: number): Vec3 => [shape.edgePoints[p * 3], shape.edgePoints[p * 3 + 1], shape.edgePoints[p * 3 + 2]]
 const distance = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 
-/** The centre of the circle through three points, or undefined when they are in a line. */
-export function circleCentre(a: Vec3, b: Vec3, c: Vec3): Vec3 | undefined {
-  const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
-  const ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
-  const n = [ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]]
-  const nn = n[0] ** 2 + n[1] ** 2 + n[2] ** 2
-  if (nn < 1e-12 * (ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2) * (ac[0] ** 2 + ac[1] ** 2 + ac[2] ** 2)) return
-  const ab2 = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2
-  const ac2 = ac[0] ** 2 + ac[1] ** 2 + ac[2] ** 2
-  // a + ((|ac|² n × ab) + (|ab|² ac × n)) / (2 |n|²)
-  const nxab = [n[1] * ab[2] - n[2] * ab[1], n[2] * ab[0] - n[0] * ab[2], n[0] * ab[1] - n[1] * ab[0]]
-  const acxn = [ac[1] * n[2] - ac[2] * n[1], ac[2] * n[0] - ac[0] * n[2], ac[0] * n[1] - ac[1] * n[0]]
-  return [0, 1, 2].map((i) => a[i] + (ac2 * nxab[i] + ab2 * acxn[i]) / (2 * nn)) as Vec3
+/** Part `body`'s snaps from the engine's `candidates` (numbered within the part) and its flat faces' centres,
+ * numbered as the shown model's edges and faces are. */
+export function partSnaps(shape: Pick<DisplayShape, 'ranges' | 'faces'>, body: number, candidates: SnapCandidate[]): PartSnaps {
+  const edges = shape.ranges.find((range) => range.body === body)?.edges[0] ?? 0
+  const faces = Math.max(0, shape.faces.findIndex((face) => face.body === body))
+  const out: PartSnaps = { points: [], lines: [], axes: [] }
+  // One of each kind at a place, looked up by the place rounded to 1e-6 mm: comparing every pair took seconds on a
+  // part with tens of thousands of points.
+  const held = new Set<string>()
+  const add = (snap: SnapPoint) => {
+    const at = `${snap.kind} ${snap.point.map((v) => Math.round(v * 1e6)).join(' ')}`
+    if (held.has(at)) return
+    held.add(at)
+    out.points.push(snap)
+  }
+  for (const { kind, point, end, edge, face } of candidates) {
+    const at = { body, ...(edge === undefined ? {} : { edge: edges + edge }), ...(face === undefined ? {} : { face: faces + face }) }
+    if (kind === 'line') out.lines.push({ a: point, b: end!, ...at, body })
+    else if (kind === 'axis') out.axes.push({ a: point, b: end!, ...at, body })
+    else add({ point, kind, ...at })
+  }
+  shape.faces.forEach((face, index) => {
+    if (face.body === body && face.planar) add({ point: face.center, kind: 'face', body, face: index })
+  })
+  return out
 }
 
-/** Part `body`'s named snaps: corners, edge midpoints, circle and arc centres, and flat faces' centres. None for a
- * part over 80 faces or 240 edges. */
-export function snapPoints(shape: DisplayShape, body: number): SnapPoint[] {
-  const range = shape.ranges.find((entry) => entry.body === body)
-  if (!range) return []
-  const faces = shape.faces.filter((face) => face.body === body)
-  if (faces.length > MAX_FACES || range.edges[1] - range.edges[0] > MAX_EDGES) return []
-  const out: SnapPoint[] = []
-  const add = (p: Vec3, kind: SnapKind) => {
-    if (!out.some((s) => s.kind === kind && distance(s.point, p) < 1e-6)) out.push({ point: p, kind, body })
-  }
-  for (let edge = range.edges[0]; edge < range.edges[1]; edge++) {
-    const [first, end] = [shape.edgeStart[edge], shape.edgeStart[edge + 1]]
-    if (end - first < 2) continue
-    const points = Array.from({ length: end - first }, (_, k) => point(shape, first + k))
-    const closed = distance(points[0], points.at(-1)!) < 1e-6
-    if (!closed) {
-      add(points[0], 'vertex')
-      add(points.at(-1)!, 'vertex')
-    }
-    // Halfway along the edge, by length.
-    const lengths = points.slice(1).map((p, k) => distance(points[k], p))
-    const total = lengths.reduce((sum, l) => sum + l, 0)
-    let walked = 0
-    for (let k = 0; k < lengths.length; k++) {
-      if (walked + lengths[k] >= total / 2) {
-        const t = lengths[k] ? (total / 2 - walked) / lengths[k] : 0
-        add(points[k].map((v, i) => v + (points[k + 1][i] - v) * t) as Vec3, 'midpoint')
-        break
-      }
-      walked += lengths[k]
-    }
-    // A curved edge's circle: through three of its points spread along it.
-    if (points.length > 2) {
-      const n = closed ? points.length - 1 : points.length
-      const centre = circleCentre(points[0], points[Math.floor(n / 3)], points[Math.floor((2 * n) / 3)])
-      if (centre && points.every((p) => Math.abs(distance(p, centre) - distance(points[0], centre)) < 1e-3 * (1 + distance(points[0], centre)))) {
-        add(centre, 'center')
-      }
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const along = (a: Vec3, d: Vec3, t: number): Vec3 => [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t]
+
+/** The nearest points of two lines through `p` along `u` and `q` along `v`, as their places along them; undefined
+ * when they run alongside. */
+function nearestOnLines(p: Vec3, u: Vec3, q: Vec3, v: Vec3): [number, number] | undefined {
+  const w = sub(p, q)
+  const [a, b, c, d, e] = [dot(u, u), dot(u, v), dot(v, v), dot(u, w), dot(v, w)]
+  const spread = a * c - b * b
+  if (spread <= 1e-12 * a * c) return
+  return [(b * e - c * d) / spread, (a * e - b * d) / spread]
+}
+
+/** Where straight edges of different parts really cross: both pass within `tolerance` mm of the point, in space (two
+ * edges that only look crossed on screen do not). Curved edges are not tried. */
+export function crossings(lines: Segment[], tolerance = 1e-6): SnapPoint[] {
+  const found: SnapPoint[] = []
+  for (let i = 0; i < lines.length; i++) {
+    for (let j = i + 1; j < lines.length; j++) {
+      const [first, second] = [lines[i], lines[j]]
+      if (first.body === second.body) continue
+      const [u, v] = [sub(first.b, first.a), sub(second.b, second.a)]
+      const places = nearestOnLines(first.a, u, second.a, v)
+      if (!places || places.some((t) => t < -1e-9 || t > 1 + 1e-9)) continue
+      const [one, other] = [along(first.a, u, places[0]), along(second.a, v, places[1])]
+      if (distance(one, other) <= tolerance) found.push({ point: one, kind: 'intersection', body: first.body, edge: first.edge })
     }
   }
-  for (const face of faces) if (face.planar) add(face.center, 'face')
-  return out
+  return found
+}
+
+/** The point of a cylinder's axis nearest the pointer's ray. */
+export function onAxis(axis: Segment, origin: Vec3, direction: Vec3): SnapPoint {
+  const d = sub(axis.b, axis.a)
+  const t = Math.max(0, Math.min(1, nearestOnLines(axis.a, d, origin, direction)?.[0] ?? 0))
+  return { point: along(axis.a, d, t), kind: 'axis', body: axis.body, face: axis.face }
+}
+
+/** Where the pointer's ray meets the ground grid, at its nearest crossing; undefined off the grid or edge on. */
+export function onGrid(origin: Vec3, direction: Vec3, step = 5, half = 100): SnapPoint | undefined {
+  if (Math.abs(direction[2]) < 1e-9) return
+  const t = -origin[2] / direction[2]
+  if (t <= 0) return
+  const [x, y] = [0, 1].map((i) => Math.round((origin[i] + direction[i] * t) / step) * step + 0)
+  if (Math.abs(x) > half || Math.abs(y) > half) return
+  return { point: [x, y, 0], kind: 'grid' }
 }
 
 /** One axis's magnet target: a world coordinate, what it is, and whose. */
@@ -151,10 +173,22 @@ export function snapAngle(raw: number, step: number, locked: number | undefined,
   return { angle: raw, snapped: false }
 }
 
-/** Measure's pick: within `radius` window pixels of the pointer, the snap with the best priority less distance. */
-export function nearestSnap<T extends { kind: SnapKind; at: [number, number] }>(candidates: T[], pointer: [number, number], radius = 22): T | undefined {
+/** Whether a pointer ray from `origin` along the unit `direction` passes near enough to `point` to be worth
+ * projecting it: within `reach` mm for each mm of depth. Plain arithmetic: a large part has thousands of points. */
+export function nearRay(point: Vec3, origin: Vec3, direction: Vec3, reach: number, slack = 0) {
+  const x = point[0] - origin[0], y = point[1] - origin[1], z = point[2] - origin[2]
+  const depth = x * direction[0] + y * direction[1] + z * direction[2]
+  const limit = reach * (depth + slack) + slack
+  return depth + slack > 0 && x * x + y * y + z * z - depth * depth <= limit * limit
+}
+
+/** Of the candidates within `radius` window pixels of the pointer, but for kinds switched off, the one with the best
+ * priority less distance. */
+export function nearestSnap<T extends { kind: SnapKind; at: [number, number] }>(candidates: T[], pointer: [number, number],
+  radius = 22, off: ReadonlySet<SnapKind> = new Set()): T | undefined {
   let best: { score: number; candidate: T } | undefined
   for (const candidate of candidates) {
+    if (off.has(candidate.kind)) continue
     const d = Math.hypot(candidate.at[0] - pointer[0], candidate.at[1] - pointer[1])
     if (d > radius) continue
     const score = priority[candidate.kind] - d
@@ -162,3 +196,5 @@ export function nearestSnap<T extends { kind: SnapKind; at: [number, number] }>(
   }
   return best?.candidate
 }
+
+export { SNAP_KINDS }

@@ -2,7 +2,7 @@
 // window message, and again after every engine restart; and requests
 // in flight when the engine dies are rejected rather than left waiting forever.
 
-import type { ArrangeEdit, BodyHealth, DeletePlan, DeleteTarget, DependentChoice, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, ModelImport } from '@/shared/engine-protocol'
+import type { ArrangeEdit, BodyHealth, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, ModelImport } from '@/shared/engine-protocol'
 
 import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '@/shared/sketch'
 import { combine, partsReceived, type PartDisplay } from '@/shared/display'
@@ -162,6 +162,9 @@ export const previewBodyOperation = (revision: number, edit: BodyOperationEdit) 
   send<DisplayShape>({ op: 'previewBodyOperation', revision, ...edit })
 export const applyBodyOperation = (revision: number, edit: BodyOperationEdit) =>
   send<ModelResult>({ op: 'applyBodyOperation', revision, ...edit }).then(accept)
+export const readSnapPoints = (revision: number, body: number) => send<SnapCandidate[]>({ op: 'snapPoints', revision, body })
+export const readClosestPoint = (revision: number, at: { face?: number; edge?: number }, point: Vec3) =>
+  send<Vec3>({ op: 'closestPoint', revision, ...at, point })
 export const readSketch = (revision: number, sketchId: string) =>
   send<string>({ op: 'readSketch', revision, sketchId })
 export const solveSketch = (revision: number, recipe: string) =>

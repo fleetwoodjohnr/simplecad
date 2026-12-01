@@ -6,10 +6,10 @@ import {
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { ArrowUpDown } from 'lucide-react'
-import type { DisplayShape, Vec3, ViewFrame } from '@/shared/engine-protocol'
+import type { DisplayShape, SnapCandidate, Vec3, ViewFrame } from '@/shared/engine-protocol'
 import { defaultMode, pickThrough, rangesIn, seeThrough, type ViewMode } from './display'
 import { bodiesInRect, edgeGeometry, faceAtTriangle, facePrism, indexedGeometry, indicesOf, surfaceGeometry } from './geometry'
-import { nearestSnap, snapPoints, type SnapKind, type SnapPoint } from './snapping'
+import { crossings, kindLabel, nearRay, nearestSnap, onAxis, onGrid, partSnaps, type PartSnaps, type Segment, type SnapKind, type SnapPoint } from './snapping'
 import { viewportTransform, type TransformView } from './transform'
 
 /** A handle dragged on the model, shown at each of its points: along `axis` it reads millimetres along it;
@@ -59,7 +59,10 @@ interface Props {
   roles?: { kept?: number; tools: number[]; operation: string }
   /** 0.2.0's point-to-point Measure: the pointer snaps to corners, centres, midpoints and face centres; a click picks
    * the snapped point. The points picked so far are drawn with the line between them and its length. */
-  measurePoints?: { points: Vec3[]; format: (mm: number) => string; onPick: (point: Vec3) => void }
+  measurePoints?: { points: Vec3[]; format: (mm: number) => string; onPick: (snap: SnapPoint) => void }
+  /** What the pointer snaps to (`snapping.ts`): a part's points, fetched once, reference points, the kinds switched
+   * off and how near in pixels. */
+  snaps?: { load: (body: number) => Promise<SnapCandidate[]>; off: SnapKind[]; radius: number; references: Vec3[] }
   /** Words at model points, kept in place as the view turns: Stack & Place's guide lengths ("Left 3 mm"). */
   labels?: { at: Vec3; text: string }[]
   onDrag: (distance: number, commit: boolean) => void
@@ -260,9 +263,23 @@ export function Viewport(props: Props) {
     measureLayer.dataset.testid = 'measure-layer'
     el.append(measureLayer)
     /** The snap drawn under the pointer, and the window point it was found at. */
-    let measureSnap: { point: Vec3; kind: SnapKind; x: number; y: number } | undefined
-    const snapCache = new Map<number, SnapPoint[]>()
-    let snapShape: DisplayShape | undefined
+    let measureSnap: (SnapPoint & { x: number; y: number }) | undefined
+    /** Each part's snap points for the shown shape, fetched the first time they are wanted. */
+    let snapParts: { shape: DisplayShape; parts: Map<number, PartSnaps | 'loading'> } | undefined
+    const snapsOf = (shape: DisplayShape, index: number): PartSnaps | undefined => {
+      if (snapParts?.shape !== shape) snapParts = { shape, parts: new Map() }
+      const held = snapParts.parts.get(index)
+      if (held) return held === 'loading' ? undefined : held
+      const wanted = snapParts
+      wanted.parts.set(index, 'loading')
+      void current.current.snaps?.load(index).then((candidates) => {
+        if (snapParts !== wanted) return
+        wanted.parts.set(index, partSnaps(shape, index, candidates))
+        // What the pointer rests on may now have more to snap to.
+        hoverSoon()
+      }, () => wanted.parts.delete(index))
+      return undefined
+    }
     const area = document.createElement('div')
     area.className = 'pointer-events-none absolute z-10 hidden border border-accent bg-accent/10'
     area.dataset.testid = 'selection-box'
@@ -381,29 +398,73 @@ export function Viewport(props: Props) {
       const at = new Vector3(...point).project(camera)
       return [(at.x + 1) / 2 * bounds.width, (1 - at.y) / 2 * bounds.height] as [number, number]
     }
-    /** The snap under window point (x, y): the named snaps of the part under it within 22 pixels, by 0.2.0's
-     * priorities, else the surface point itself. */
-    const snapAt = (x: number, y: number) => {
+    /** The snap under window point (x, y): the best of what is near it, by `snapping.ts`, from the part under it
+     * (fetched the first time), crossings of straight edges there, the origin, reference points, and on empty space
+     * the grid; else the surface or edge point under the pointer itself. `raw`, as with Shift, takes only that. */
+    const snapAt = (x: number, y: number, raw = false): SnapPoint | undefined => {
       const shape = current.current.shape
+      const settings = current.current.snaps
+      if (!shape || !settings || displayed !== shape) return
       const hit = faceAt(x, y)
       // Off every face but on an edge (a silhouette): that edge's part.
-      const edge = hit || !shape ? undefined : edgeAt(x, y)
-      if (!shape || (!hit && !edge)) return
-      if (snapShape !== shape) {
-        snapShape = shape
-        snapCache.clear()
-      }
-      const body = hit ? shape.faces[hit.face].body : shape.ranges.find(({ edges }) => edge!.edge >= edges[0] && edge!.edge < edges[1])?.body
-      if (body === undefined) return
-      if (!snapCache.has(body)) snapCache.set(body, snapPoints(shape, body))
+      const edge = hit ? undefined : edgeAt(x, y)
+      const owner = hit ? shape.faces[hit.face].body
+        : edge && shape.ranges.find(({ edges }) => edge.edge >= edges[0] && edge.edge < edges[1])?.body
+      const own: SnapPoint | undefined = hit ? { point: hit.point.toArray() as Vec3, kind: 'surface', body: owner, face: hit.face }
+        : edge ? { point: edge.point, kind: 'edge', body: owner, edge: edge.edge } : undefined
       const pointer: [number, number] = [x - bounds.left, y - bounds.top]
-      const named = snapCache.get(body)!.map((snap) => ({ ...snap, at: toView(snap.point) }))
-      const own = hit ? { point: hit.point.toArray() as Vec3, kind: 'surface' as const, body, at: pointer }
-        : { point: edge!.point, kind: 'edge' as const, body, at: pointer }
-      return nearestSnap([...named, own], pointer)
+      if (raw) return own
+      const candidates: SnapPoint[] = []
+      // The parts the ray passes through: the one taken, and any behind it whose edges may cross its own.
+      const under = new Set(owner === undefined ? [] : [owner])
+      for (const { face } of lastHits) {
+        if (under.size < 4) under.add(shape.faces[face].body)
+      }
+      // `edgeAt` may have run since: the pointer's ray again, for the points near it.
+      const rect = canvas.getBoundingClientRect()
+      camera.updateMatrixWorld()
+      ray.setFromCamera(new Vector2((x - rect.left) / rect.width * 2 - 1, 1 - (y - rect.top) / rect.height * 2), camera)
+      const [from, along] = [ray.ray.origin.toArray() as Vec3, ray.ray.direction.toArray() as Vec3]
+      // Millimetres per millimetre of depth that `radius` pixels reach, a little generously.
+      const reach = 2 * Math.tan((camera.fov * Math.PI) / 360) * (settings.radius + 4) / Math.max(1, rect.height) * 1.15
+      const lines: Segment[] = []
+      for (const index of under) {
+        const part = snapsOf(shape, index)
+        if (!part) continue
+        if (index === owner) {
+          for (const snap of part.points) if (nearRay(snap.point, from, along, reach)) candidates.push(snap)
+          for (const axis of part.axes) candidates.push(onAxis(axis, from, along))
+        }
+        for (const line of part.lines) {
+          const middle: Vec3 = [(line.a[0] + line.b[0]) / 2, (line.a[1] + line.b[1]) / 2, (line.a[2] + line.b[2]) / 2]
+          const half = Math.hypot(line.b[0] - line.a[0], line.b[1] - line.a[1], line.b[2] - line.a[2]) / 2
+          if (nearRay(middle, from, along, reach, half) && nearOnScreen(line, pointer, settings.radius)) lines.push(line)
+        }
+      }
+      candidates.push(...crossings(lines), { point: [0, 0, 0], kind: 'origin' },
+        ...settings.references.map((point): SnapPoint => ({ point, kind: 'reference' })))
+      const ground = !own && onGrid(from, along)
+      if (ground) candidates.push(ground)
+      const placed = candidates.map((snap) => ({ ...snap, at: toView(snap.point) }))
+      const found = nearestSnap(own ? [...placed, { ...own, at: pointer }] : placed, pointer, settings.radius, new Set(settings.off))
+      if (!found) return
+      const { at: _, ...snap } = found
+      return snap
+    }
+    const nearOnScreen = (line: Segment, [px, py]: [number, number], reach: number) => {
+      const [a, b] = [toView(line.a), toView(line.b)]
+      const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
+      const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / Math.max(1e-9, dx * dx + dy * dy)))
+      return Math.hypot(a[0] + dx * t - px, a[1] + dy * t - py) <= reach
     }
     const glyph = (kind: SnapKind, [x, y]: [number, number]) => ({
       vertex: `<rect x="${x - 2.5}" y="${y - 2.5}" width="5" height="5" fill="none" stroke-width="1.6"/>`,
+      intersection: `<path d="M${x - 3} ${y - 3}L${x + 3} ${y + 3}M${x - 3} ${y + 3}L${x + 3} ${y - 3}" stroke-width="1.6"/>`,
+      part: `<rect x="${x - 2.5}" y="${y - 2.5}" width="5" height="5" stroke-width="1"/>`,
+      axis: `<path d="M${x} ${y - 4}V${y + 4}" stroke-width="1.6" stroke-dasharray="3 1.5"/>`,
+      origin: `<path d="M${x - 4} ${y}H${x + 4}M${x} ${y - 4}V${y + 4}" stroke-width="1.6"/>`,
+      reference: `<path d="M${x} ${y - 3.5}L${x + 3.5} ${y + 3}L${x - 3.5} ${y + 3}Z" fill="none" stroke-width="1.6"/>`,
+      grid: `<path d="M${x - 3} ${y}H${x + 3}M${x} ${y - 3}V${y + 3}" stroke-width="1"/>`,
       center: `<circle cx="${x}" cy="${y}" r="2.5" fill="none" stroke-width="1.6"/>`,
       midpoint: `<path d="M${x} ${y - 3}L${x + 3} ${y}L${x} ${y + 3}L${x - 3} ${y}Z" fill="none" stroke-width="1.6"/>`,
       edge: `<path d="M${x - 2.5} ${y}H${x + 2.5}" stroke-width="1.6"/>`,
@@ -436,6 +497,10 @@ export function Viewport(props: Props) {
       if (measureSnap && points.length < 2) {
         const at = toView(measureSnap.point)
         parts.push(`<g data-snap="${measureSnap.kind}" stroke="var(--accent)" fill="var(--accent)"><circle cx="${at[0]}" cy="${at[1]}" r="6.5" fill="none" stroke-width="2"/>${glyph(measureSnap.kind, at)}</g>`)
+        const word = kindLabel[measureSnap.kind]
+        const [lx, ly] = [at[0] + 12, at[1] - 22]
+        parts.push(`<g data-testid="snap-label"><rect x="${lx}" y="${ly}" width="${10 + word.length * 6.4}" height="18" rx="6" fill="var(--elev)" stroke="var(--border)"/>` +
+          `<text x="${lx + 5}" y="${ly + 13}" font-size="11.5" fill="var(--text)">${word}</text></g>`)
       }
       const html = parts.join('')
       if (measureLayer.innerHTML !== html) measureLayer.innerHTML = html
@@ -541,7 +606,9 @@ export function Viewport(props: Props) {
     }
     controls.addEventListener('change', draw)
     const transform = viewportTransform(canvas, camera, scene, body.material, edges.material, draw,
-      (enabled) => { controls.enabled = enabled }, () => bounds)
+      (enabled) => { controls.enabled = enabled }, () => bounds,
+      // A drag's magnets: a part's points but for kinds switched off, once they are fetched.
+      (shape, index) => snapsOf(shape, index)?.points.filter((snap) => !current.current.snaps?.off.includes(snap.kind)) ?? [])
 
     /** Light up face `face` of the displayed shape under the pointer; undefined clears it. */
     const showHover = (face?: number) => {
@@ -757,6 +824,8 @@ export function Viewport(props: Props) {
       area.style.borderStyle = e.clientX < box.x ? 'dashed' : 'solid'
       area.classList.toggle('hidden', right - left < 4 && bottom - top < 4)
     }
+    /** Every face the last `faceAt` ray passed through, front first. */
+    let lastHits: { face: number }[] = []
     /** The model face under a window point, or undefined. */
     const faceAt = (x: number, y: number) => {
       const { shape, placingBody } = current.current
@@ -765,6 +834,7 @@ export function Viewport(props: Props) {
       camera.updateMatrixWorld()
       ray.setFromCamera(new Vector2((x - rect.left) / rect.width * 2 - 1, 1 - (y - rect.top) / rect.height * 2), camera)
       const hits: { face: number; point: Vector3 }[] = []
+      lastHits = hits
       for (const hit of ray.intersectObject(displayed === shape ? body : committed)) {
         if (hit.faceIndex == null) continue
         const face = faceAtTriangle(shape.faceTriStart, hit.faceIndex)
@@ -820,8 +890,8 @@ export function Viewport(props: Props) {
       if (e.button === 0 && current.current.measurePoints && down.distanceTo(new Vector2(e.clientX, e.clientY)) <= 4) {
         // As 0.2.0: the snap the indicator shows, if the pointer has moved 3 pixels or less since.
         const shown = measureSnap && Math.hypot(e.clientX - measureSnap.x, e.clientY - measureSnap.y) <= 3 ? measureSnap : undefined
-        const snap = shown ?? snapAt(e.clientX, e.clientY)
-        if (snap) current.current.measurePoints.onPick(snap.point)
+        const snap = shown ?? snapAt(e.clientX, e.clientY, e.shiftKey)
+        if (snap) current.current.measurePoints.onPick(snap)
         return
       }
       if (e.button === 0 && current.current.onPickEdge && down.distanceTo(new Vector2(e.clientX, e.clientY)) <= 4) {
@@ -848,24 +918,40 @@ export function Viewport(props: Props) {
       if (picked && shape) current.current.onOpenBody?.(shape.faces[picked.face].body)
     }
     // Hover: at most one pick per frame, and none while a button is held (orbiting).
-    let pointer: { x: number; y: number } | null = null
+    let pointer: { x: number; y: number; raw: boolean } | null = null
     let hoverFrame = 0
     const move = (e: PointerEvent) => {
       drawBox(e)
-      pointer = e.buttons ? null : { x: e.clientX, y: e.clientY }
+      pointer = e.buttons ? null : { x: e.clientX, y: e.clientY, raw: e.shiftKey }
       if (!pointer) {
         showEdgeHover(undefined)
         return showHover(undefined)
       }
+      hoverSoon()
+    }
+    /** Held, Shift snaps to nothing but what is under the pointer; the indicator follows as it goes down and up. */
+    const shift = (e: KeyboardEvent) => {
+      if (e.key !== 'Shift' || !pointer || !current.current.measurePoints) return
+      pointer = { ...pointer, raw: e.type === 'keydown' }
+      hoverSoon()
+    }
+    window.addEventListener('keydown', shift)
+    window.addEventListener('keyup', shift)
+    function hoverSoon() {
       hoverFrame ||= requestAnimationFrame(() => {
         hoverFrame = 0
         if (!pointer) return
         const started = performance.now()
         if (current.current.measurePoints) {
-          const snap = snapAt(pointer.x, pointer.y)
-          measureSnap = snap && { point: snap.point, kind: snap.kind, x: pointer.x, y: pointer.y }
+          const snap = snapAt(pointer.x, pointer.y, pointer.raw)
+          measureSnap = snap && { ...snap, x: pointer.x, y: pointer.y }
           canvas.dataset.measureSnap = snap ? JSON.stringify({ kind: snap.kind, point: snap.point.map((v) => Math.round(v * 1000) / 1000) }) : ''
+          // What the snap is on lights up.
+          showEdgeHover(snap?.edge)
+          showHover(snap?.edge === undefined ? snap?.face : undefined)
           draw()
+          canvas.dataset.hoverMs = (performance.now() - started).toFixed(2)
+          return
         }
         // The edge a click would take lights up instead of its face.
         const face = faceAt(pointer.x, pointer.y)
@@ -904,6 +990,8 @@ export function Viewport(props: Props) {
       measureLayer.remove()
       labelLayer.remove()
       canvas.removeEventListener('pointermove', move)
+      window.removeEventListener('keydown', shift)
+      window.removeEventListener('keyup', shift)
       canvas.removeEventListener('pointerleave', leave)
       cancelAnimationFrame(hoverFrame)
       sweep.current = undefined

@@ -3,12 +3,13 @@ import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Redo2, Search, Trash2, Undo2
 import type { DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { displayLength } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
-import { deletePlan, remove, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
+import { deletePlan, remove, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
 import { Ribbon } from './Ribbon'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
 import { DeleteDialog } from './DeleteDialog'
 import { ProjectView, ViewCorner } from './ViewBar'
+import type { SnapPoint } from '../viewport/snapping'
 import { defaultMode, effectiveModes, initialViews, viewLabels, viewMenuLabels, withParts } from '../viewport/display'
 import { SelectionMenu, isMenuKey, type MenuEntry } from './SelectionMenu'
 import { ContextBar, barLabel, selectionTools, type BarActions, type BarTool, type SelectionKind } from './ContextBar'
@@ -1293,6 +1294,15 @@ export function App() {
   const jointView = joint && jointBodies.length ? { bodies: jointBodies, mode: joint.view ?? 'xray' as const } : undefined
   const modes = model ? effectiveModes(model.bodies.map((body) => body.key), views, jointView) : []
 
+  /** A point Measure picked. One on a surface or an edge was taken from the on-screen mesh: the engine moves it onto
+   * the exact face or edge first. */
+  const pickSnap = (snap: SnapPoint) => {
+    const add = (point: Vec3) => setMeasurePoints((points) => points.length >= 2 ? [point] : [...points, point])
+    if (revision === undefined || (snap.kind !== 'surface' && snap.kind !== 'edge')) add(snap.point)
+    else void readClosestPoint(revision, snap.edge === undefined ? { face: snap.face } : { edge: snap.edge }, snap.point)
+      .then(add, (failure: Error) => setError(failure.message))
+  }
+
   const toolPanels = <>
             {measureKind && model && <MeasurePanel kind={measureKind} displayUnit={unit}
               readings={measureKind === 'point' ? pointReadings(measurePoints) : measurements} loading={measureKind !== 'point' && measuring}
@@ -1607,7 +1617,10 @@ export function App() {
             onOpenBody={idle && ready ? openPart : undefined}
             chosen={combining && transformBody !== undefined ? [transformBody] : chosenBodies}
             measurePoints={measureKind === 'point' && ready ? { points: measurePoints, format: (mm) => `${format.format(displayLength(mm, unit))} ${unit}`,
-              onPick: (point) => setMeasurePoints((points) => points.length >= 2 ? [point] : [...points, point]) } : undefined}
+              onPick: pickSnap } : undefined}
+            snaps={revision === undefined ? undefined : { load: (body) => readSnapPoints(revision, body),
+              off: preferences.snapOff, radius: preferences.snapRadius,
+              references: model?.steps.flatMap((step) => !step.undone && step.referencePoint ? [step.referencePoint] : []) ?? [] }}
             roles={combining ? { kept: transformBody, tools: (bodyTool.tools ?? []).filter((tool) => tool !== transformBody), operation: bodyTool.operation ?? 'join' } : undefined}
             onSelect={(face, point, adding) => {
               if (!ready || shapePanel || sketchTool) return

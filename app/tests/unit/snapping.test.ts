@@ -1,39 +1,73 @@
 import { describe, expect, it } from 'vitest'
-import { axisTargets, bodyBox, circleCentre, moveCapture, nearestSnap, snapAngle, snapAxis, snapPoints } from '@/renderer/viewport/snapping'
+import { axisTargets, bodyBox, crossings, moveCapture, nearRay, nearestSnap, onAxis, onGrid, partSnaps, snapAngle, snapAxis, type Segment } from '@/renderer/viewport/snapping'
 import type { DisplayShape } from '@/shared/engine-protocol'
 
-// One part: a 10 × 10 square face at z = 0 (two triangles), its four straight edges, and a circle of radius 2 round
-// (5, 5, 0) drawn as a closed 9-point polyline.
-const circle = Array.from({ length: 9 }, (_, k) => [5 + 2 * Math.cos((k * Math.PI) / 4), 5 + 2 * Math.sin((k * Math.PI) / 4), 0]).flat()
+// Two parts' worth of numbering: part 1's faces start at 2 and its edges at 3.
 const shape = {
   positions: new Float32Array([0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0]),
   normals: new Float32Array(12),
   indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
-  faceTriStart: new Uint32Array([0, 2]),
-  edgePoints: new Float32Array([0, 0, 0, 10, 0, 0, 10, 0, 0, 10, 10, 0, 10, 10, 0, 0, 10, 0, 0, 10, 0, 0, 0, 0, ...circle]),
-  edgeStart: new Uint32Array([0, 2, 4, 6, 8, 17]),
-  volume: 0,
-  faces: [{ planar: true, center: [5, 5, 0], anchor: [5, 5, 0], normal: [0, 0, 1], area: 100, body: 0 }],
-  ranges: [{ body: 0, indices: [0, 6], edges: [0, 5] }]
-} as DisplayShape
+  faces: [
+    { planar: true, center: [0, 0, 0], anchor: [0, 0, 0], normal: [0, 0, 1], area: 1, body: 0 },
+    { planar: true, center: [1, 1, 1], anchor: [1, 1, 1], normal: [0, 0, 1], area: 1, body: 0 },
+    { planar: false, center: [9, 9, 9], anchor: [9, 9, 9], normal: [0, 0, 0], area: 1, body: 1 },
+    { planar: true, center: [5, 5, 0], anchor: [5, 5, 0], normal: [0, 0, 1], area: 100, body: 1 }
+  ],
+  ranges: [{ body: 0, indices: [0, 0], edges: [0, 3] }, { body: 1, indices: [0, 6], edges: [3, 7] }]
+} as unknown as DisplayShape
 
-describe('snap points', () => {
-  it('finds corners, midpoints, the circle centre and the face centre', () => {
-    const points = snapPoints(shape, 0)
-    const of = (kind: string) => points.filter((p) => p.kind === kind).map((p) => p.point.map((v) => Math.round(v * 1e4) / 1e4))
-    expect(of('vertex')).toEqual([[0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 10, 0]])
-    expect(of('midpoint')).toContainEqual([5, 0, 0])
-    expect(of('center')).toEqual([[5, 5, 0]])
-    expect(of('face')).toEqual([[5, 5, 0]])
+describe('a part\'s snaps', () => {
+  it('numbers the engine\'s points as the shown model does, and adds its flat faces\' centres', () => {
+    const snaps = partSnaps(shape, 1, [
+      { kind: 'vertex', point: [0, 0, 0] }, { kind: 'vertex', point: [0, 0, 0] },
+      { kind: 'midpoint', point: [5, 0, 0], edge: 2 }, { kind: 'line', point: [0, 0, 0], end: [10, 0, 0], edge: 0 },
+      { kind: 'axis', point: [0, 0, 0], end: [0, 0, 8], radius: 2, face: 0 }
+    ])
+    expect(snaps.points).toEqual([
+      { point: [0, 0, 0], kind: 'vertex', body: 1 }, { point: [5, 0, 0], kind: 'midpoint', body: 1, edge: 5 },
+      { point: [5, 5, 0], kind: 'face', body: 1, face: 3 }
+    ])
+    expect(snaps.lines).toEqual([{ a: [0, 0, 0], b: [10, 0, 0], body: 1, edge: 3 }])
+    expect(snaps.axes).toEqual([{ a: [0, 0, 0], b: [0, 0, 8], body: 1, face: 2 }])
   })
-  it('gives a part over 80 faces none, as 0.2.0 kept big parts to their box', () => {
-    const big = { ...shape, faces: Array.from({ length: 81 }, () => shape.faces[0]) } as DisplayShape
-    expect(snapPoints(big, 0)).toEqual([])
+  it('takes a part with tens of thousands of points in a moment', () => {
+    const many = Array.from({ length: 20_000 }, (_, i) => ({ kind: 'vertex' as const, point: [i, i % 7, 0] as [number, number, number] }))
+    const started = performance.now()
+    expect(partSnaps(shape, 1, [...many, ...many]).points).toHaveLength(20_001)
+    expect(performance.now() - started).toBeLessThan(500)
   })
-  it('measures the box and the circle', () => {
-    expect(bodyBox(shape, 0)).toEqual({ low: [0, 0, 0], high: [10, 10, 0] })
-    expect(circleCentre([1, 0, 0], [0, 1, 0], [-1, 0, 0])!.map((v) => Math.round(v * 1e9) / 1e9)).toEqual([0, 0, 0])
-    expect(circleCentre([0, 0, 0], [1, 0, 0], [2, 0, 0])).toBeUndefined()
+  it('measures the box', () => {
+    expect(bodyBox(shape, 1)).toEqual({ low: [0, 0, 0], high: [10, 10, 0] })
+  })
+})
+
+describe('crossings, axes and the grid', () => {
+  it('passes over points far from the pointer\'s ray before projecting them', () => {
+    // A ray down Z from 100 mm up, reaching 0.02 mm per mm of depth: about 2 mm at the ground.
+    expect(nearRay([1.9, 0, 0], [0, 0, 100], [0, 0, -1], 0.02)).toBe(true)
+    expect(nearRay([2.1, 0, 0], [0, 0, 100], [0, 0, -1], 0.02)).toBe(false)
+    expect(nearRay([0, 0, 200], [0, 0, 100], [0, 0, -1], 0.02)).toBe(false)
+  })
+  const line = (a: [number, number, number], b: [number, number, number], body: number): Segment => ({ a, b, body, edge: body })
+  it('finds where straight edges of different parts cross in space, not only on screen', () => {
+    const flat = line([0, 0, 0], [10, 0, 0], 0)
+    expect(crossings([flat, line([4, -5, 0], [4, 5, 0], 1)]).map((c) => c.point)).toEqual([[4, 0, 0]])
+    // Over it by 1 mm: they only look crossed from above.
+    expect(crossings([flat, line([4, -5, 1], [4, 5, 1], 1)])).toEqual([])
+    // Beyond an end, alongside, or the same part's.
+    expect(crossings([flat, line([14, -5, 0], [14, 5, 0], 1)])).toEqual([])
+    expect(crossings([flat, line([0, 0, 0], [10, 0, 0], 1)])).toEqual([])
+    expect(crossings([flat, line([4, -5, 0], [4, 5, 0], 0)])).toEqual([])
+  })
+  it('takes the point of an axis nearest the pointer\'s ray, kept between its ends', () => {
+    const axis = line([0, 0, 0], [0, 0, 8], 0)
+    expect(onAxis(axis, [10, 0, 3], [-1, 0, 0]).point).toEqual([0, 0, 3])
+    expect(onAxis(axis, [10, 0, 20], [-1, 0, 0]).point).toEqual([0, 0, 8])
+  })
+  it('rounds where the ray meets the ground to the grid, on the grid only', () => {
+    expect(onGrid([12, -4, 10], [0, 0, -1])?.point).toEqual([10, -5, 0])
+    expect(onGrid([12, 0, 10], [0, 0, 1])).toBeUndefined()
+    expect(onGrid([500, 0, 10], [0, 0, -1])).toBeUndefined()
   })
 })
 
@@ -85,5 +119,12 @@ describe('measure snaps', () => {
     expect(nearestSnap([{ ...corner, at: [21.5, 0] as [number, number] }, middle], [0, 0])?.kind).toBe('vertex')
     expect(nearestSnap([{ ...corner, at: [22, 0] as [number, number] }, near], [0, 0])).toBe(near)
     expect(nearestSnap([{ ...corner, at: [30, 0] as [number, number] }], [0, 0])).toBeUndefined()
+  })
+  it('reaches as far as the radius set, and skips kinds switched off', () => {
+    const corner = { kind: 'vertex' as const, at: [9, 0] as [number, number] }
+    const middle = { kind: 'midpoint' as const, at: [3, 0] as [number, number] }
+    expect(nearestSnap([corner], [0, 0], 8)).toBeUndefined()
+    expect(nearestSnap([corner], [0, 0], 10)).toBe(corner)
+    expect(nearestSnap([corner, middle], [0, 0], 22, new Set(['vertex']))).toBe(middle)
   })
 })

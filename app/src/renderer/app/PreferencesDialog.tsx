@@ -1,7 +1,13 @@
 import { useState } from 'react'
-import type { Preferences } from '@/shared/preferences'
+import { SNAP_KINDS, type Preferences, type SnapKind } from '@/shared/preferences'
 import { Btn, Modal, inputCls } from '../ui'
 import { version } from '../../../package.json'
+
+const snapChoices: Record<SnapKind, string> = {
+  vertex: 'Corners', intersection: 'Edge crossings', center: 'Circle and arc centres', reference: 'Construction geometry',
+  origin: 'Origin', midpoint: 'Edge midpoints', face: 'Face centres', part: 'Part centres', axis: 'Cylinder axes',
+  edge: 'Points on edges', grid: 'Grid points', surface: 'Points on faces'
+}
 
 export function PreferencesDialog({ current, onApply, onClose }: {
   current: Preferences
@@ -37,6 +43,21 @@ export function PreferencesDialog({ current, onApply, onClose }: {
         <input type="number" min="1" max="180" step="any" className={inputCls} required value={next.rotationSnap}
           onChange={(event) => set({ rotationSnap: Number(event.target.value) })} />
       </label>
+      <fieldset className="grid gap-1.5 border-t border-border pt-3">
+        <legend className="pb-1 font-medium">Snapping</legend>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+          {SNAP_KINDS.map((kind) => <label key={kind} className="flex items-center gap-2">
+            <input type="checkbox" checked={!next.snapOff.includes(kind)}
+              onChange={(event) => set({ snapOff: event.target.checked ? next.snapOff.filter((off) => off !== kind) : [...next.snapOff, kind] })} />
+            {snapChoices[kind]}
+          </label>)}
+        </div>
+        <label className="grid gap-1">Snap distance (pixels)
+          <input type="number" min="6" max="60" step="1" className={inputCls} required value={next.snapRadius}
+            onChange={(event) => set({ snapRadius: Number(event.target.value) })} />
+        </label>
+        <p className="text-text-2">Hold Shift while measuring to take the point under the pointer without snapping.</p>
+      </fieldset>
       <fieldset className="grid gap-1.5 border-t border-border pt-3">
         <legend className="pb-1 font-medium">Updates</legend>
         <label className="flex items-center gap-2">

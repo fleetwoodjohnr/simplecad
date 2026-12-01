@@ -3,7 +3,7 @@ import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_PROJECT_BYTES, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
 
 /** How many session states either side of the shown one are kept whole, so Undo and Redo near it are immediate.
  * Each holds its own copy of the model (about 9 MB on a 560-step project), so keeping every one ran large sessions
@@ -47,6 +47,10 @@ export interface Shape {
   bounds(): number[]
   /** Whether a face is a hole (true) or a shaft (false); null for a face that is not cylindrical. */
   isHole(face: number): boolean | null
+  /** The points it offers for snapping, from the exact geometry. */
+  snapPoints(): SnapCandidate[]
+  /** The point of one of its faces or edges nearest `point`, on the exact geometry. */
+  closestPoint(face: number | undefined, edge: number | undefined, point: number[]): number[]
 }
 
 /** A body at one point in the history. `shape` is null when the file had no readable geometry for it. */
@@ -165,7 +169,7 @@ export class EngineDocument {
   // A shape never changes, so its mesh is made once: undo, redo, previews and showing a body re-mesh only what changed.
   // Kept by the engine's shape, not the wrapper, since every step returns new wrappers; an entry holds its shape, so
   // its key can't be reused while it is kept, and entries no state can show again are dropped as the history moves.
-  private displays = new Map<number, { shape: Shape; display: PartDisplay }>()
+  private displays = new Map<number, { shape: Shape; display: PartDisplay; snaps?: SnapCandidate[] }>()
   /** The latest displays of partner geometries, with their shapes (kept alive, so their numbers are not reused). */
   private partners = new Map<number, { shape: Shape; placement: number[]; display: PartDisplay }>()
   private stepLists = new WeakMap<Project, Omit<StepInfo, 'undone'>[]>()
@@ -397,6 +401,23 @@ export class EngineDocument {
       if (!bodies[index]) throw new Error('Select a body to delete.')
       return bodies[index].name
     })
+  }
+
+  /** Part `body`'s points to snap to, worked out once per shape, when the window first points at it. */
+  snapPoints(revision: number, body: number): SnapCandidate[] {
+    this.checkRevision(revision)
+    const shape = this.current.bodies[body]?.shape
+    if (!shape) return []
+    this.display(shape)
+    return this.displays.get(shape.key)!.snaps ??= shape.snapPoints()
+  }
+
+  closestPoint(revision: number, face: number | undefined, edge: number | undefined, point: Vec3): Vec3 {
+    this.checkRevision(revision)
+    const pick: { body: number; face?: number; edge?: number } = face !== undefined ? this.pick(face) : this.pickEdge(edge!)
+    const shape = this.current.bodies[pick.body]?.shape
+    if (!shape) throw new Error('Select a body with geometry.')
+    return shape.closestPoint(pick.face, pick.edge, point) as Vec3
   }
 
   readSketch(revision: number, id: string) {

@@ -5,7 +5,7 @@ import {
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import type { DisplayShape, Transform, Vec3 } from '@/shared/engine-protocol'
 import { edgeGeometry, indexedGeometry, indicesOf } from './geometry'
-import { axisTargets, bodyBox, moveCapture, snapAngle, snapAxis, snapPoints, type AxisTarget, type MoveLock, type SnapPoint } from './snapping'
+import { axisTargets, bodyBox, moveCapture, snapAngle, snapAxis, type AxisTarget, type MoveLock, type SnapPoint } from './snapping'
 
 export interface TransformView {
   /** Arrows only (move) or rings only (rotate); unset shows both, and the handle dragged decides. */
@@ -34,7 +34,9 @@ const AXES = 'XYZ'
 export function viewportTransform(canvas: HTMLCanvasElement, camera: PerspectiveCamera, scene: Scene,
   surface: MeshStandardMaterial, wire: LineBasicMaterial, draw: () => void, orbit: (enabled: boolean) => void,
   /** The view's place in the window, as measured when it last resized (not read while drawing). */
-  measure: () => DOMRect = () => canvas.getBoundingClientRect()) {
+  measure: () => DOMRect = () => canvas.getBoundingClientRect(),
+  /** Part `body`'s snap points; none until fetched, which asking starts. */
+  pointsOf: (shape: DisplayShape, body: number) => SnapPoint[] = () => []) {
   // Arrows and rings at once: the rings sit outside the arrows, and an arrow under the pointer wins.
   const arrows = new TransformControls(camera, canvas)
   const rings = new TransformControls(camera, canvas)
@@ -230,14 +232,19 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
     const box = mesh.geometry.boundingBox
     if (!box) return
     const from = [0, 1, 2].map((i) => [box.min.getComponent(i), (box.min.getComponent(i) + box.max.getComponent(i)) / 2, box.max.getComponent(i)]) as [number, number, number][]
+    magnets = { from, targets: axisTargets(neighbours(shape, picked, names)) }
+  }
+  /** Every part but those `picked`, with its box; the eight nearest of them also with their snap points. */
+  function neighbours(shape: DisplayShape, picked: number[], names: string[]) {
+    const box = mesh.geometry.boundingBox!
     const others = shape.ranges.filter(({ body }) => !picked.includes(body)).flatMap(({ body }) => {
       const other = bodyBox(shape, body)
       return other ? [{ body, name: names[body] ?? `Part ${body + 1}`, box: other, points: [] as SnapPoint[] }] : []
     })
     const gap = (other: { box: { low: Vec3; high: Vec3 } }) => [0, 1, 2].reduce((sum, i) =>
       sum + Math.max(0, other.box.low[i] - box.max.getComponent(i), box.min.getComponent(i) - other.box.high[i]) ** 2, 0)
-    for (const other of [...others].sort((a, b) => gap(a) - gap(b)).slice(0, 8)) other.points = snapPoints(shape, other.body)
-    magnets = { from, targets: axisTargets(others) }
+    for (const other of [...others].sort((a, b) => gap(a) - gap(b)).slice(0, 8)) other.points = pointsOf(shape, other.body)
+    return others
   }
   function place() {
     moving.quaternion.copy(rotation)
@@ -460,6 +467,8 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
         if (next.pivot) pivot.fromArray(next.pivot)
         else selected.boundingBox!.getCenter(pivot)
         restorePose()
+        // Fetched now, the neighbours' points are there when a drag starts.
+        if (next.magnets && next.kind !== 'rotate') neighbours(shape, picked, next.magnets)
         if (next.kind !== 'rotate') arrows.attach(hub)
         if (next.kind !== 'move') rings.attach(hub)
         kind = next.kind ?? 'move'
