@@ -143,3 +143,30 @@ test('keys typed in a field stay with the field, nothing pastes while a tool is 
   await expect(part(page, 'Box5')).toHaveCount(0)
   await expect(errors(page)).toHaveCount(0)
 })
+
+test('a shortcut pressed the instant a result appears acts on that result, not on the state before it', { tag: '@viewport' }, async () => {
+  const { app, page } = await twoBoxes()
+  await part(page, 'Box2').click()
+  await app.evaluate(({ dialog }) => {
+    ;(globalThis as { __asked?: number }).__asked = 0
+    dialog.showMessageBox = async () => { (globalThis as { __asked?: number }).__asked!++; return { response: 1, checkboxChecked: false } }
+  })
+  // The keys are sent from the page, so that "New" goes in as the page changes to say "Copied": at that moment the page
+  // has the new state but the key handler still holds the old one (the copy was still running).
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    const mac = /Mac/.test(navigator.platform)
+    const key = (letter: string) => window.dispatchEvent(new KeyboardEvent('keydown', { key: letter, ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true }))
+    const watcher = new MutationObserver(() => {
+      if (!document.body.textContent?.includes('Copied Box2.')) return
+      watcher.disconnect()
+      key('n')
+      resolve()
+    })
+    watcher.observe(document.body, { subtree: true, childList: true, characterData: true })
+    key('c')
+  }))
+  await expect.poll(() => app.evaluate(() => (globalThis as { __asked?: number }).__asked), { timeout: 10_000 }).toBe(1)
+  await expect(part(page, 'Box2')).toHaveCount(0)
+  await expect(errors(page)).toHaveCount(0)
+})
+

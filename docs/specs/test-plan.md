@@ -1167,6 +1167,13 @@ themes.
 The first full run found the list of other faces had a scrollbar of its own, which `panels.spec.ts` forbids (one scroll
 area per panel): it now has none, and lists the 24 largest faces.
 
-Local gate: 223 engine tests, typecheck, 104 unit tests, 201/201 packaged window tests with `--fail-on-flaky-tests`,
+**Found by the gate: a keyboard shortcut could miss.** `clipboard.spec.ts`'s New-after-Copy test failed about 1 run in
+15 (3 of 43): Ctrl+N, pressed as "Copied Box2." appeared, did nothing, and pressed again it worked. The window's key
+handler was attached afresh by an effect after every draw, which runs a moment after the page changes; a key in that
+moment acted on the state before, in which the copy was still running. A new test sends the key from the page as the
+message appears (failed every time); the handler now reads the newest state from the draw itself (30 of 30 passes).
+`useNudge`'s arrow keys attach the same way and were not changed.
+
+Local gate: 223 engine tests, typecheck, 104 unit tests, 202/202 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged.
 

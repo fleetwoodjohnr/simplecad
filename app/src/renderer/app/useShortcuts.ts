@@ -1,8 +1,8 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { commands, matchesShortcut, type CommandActions } from './commands'
 
 /** The window's keys: command search, Escape to close the open tool, Enter to apply it, and each command's shortcut. */
-export function useShortcuts({ busy, sketchEditorOpen, searchOpen, dialogOpen, toggleSearch, escape, actions }: {
+export function useShortcuts(props: {
   busy: boolean
   /** The sketch editor handles its own keys. */
   sketchEditorOpen: boolean
@@ -14,8 +14,14 @@ export function useShortcuts({ busy, sketchEditorOpen, searchOpen, dialogOpen, t
   escape?: () => void
   actions: CommandActions
 }) {
+  // What the keys act on is this render's, from the moment it is drawn: an effect that attached the handler afresh after
+  // each render ran a moment later, and a key pressed as a result appeared (a copy that had just finished) acted on the
+  // state before it, still busy.
+  const latest = useRef(props)
+  latest.current = props
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
+      const { busy, sketchEditorOpen, searchOpen, dialogOpen, toggleSearch, escape, actions } = latest.current
       if (event.defaultPrevented || event.repeat || event.isComposing || sketchEditorOpen) return
       if (matchesShortcut(event, 'Mod-K')) {
         event.preventDefault()
@@ -55,5 +61,5 @@ export function useShortcuts({ busy, sketchEditorOpen, searchOpen, dialogOpen, t
     }
     window.addEventListener('keydown', handle)
     return () => window.removeEventListener('keydown', handle)
-  })
+  }, [])
 }
