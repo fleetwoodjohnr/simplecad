@@ -371,6 +371,13 @@ pub struct Project {
     signatures: Option<Arc<BTreeMap<String, String>>>,
 }
 
+/// A copy of chosen parts, as a project to paste, and those copied as solids without their history.
+#[napi(object)]
+pub struct CopiedParts {
+    pub data: Buffer,
+    pub solid: Vec<String>,
+}
+
 /// A face or edge of a named body, by its index in the body's own order.
 #[napi(object, object_to_js = false)]
 pub struct BodyPart {
@@ -595,29 +602,7 @@ impl Project {
                 "This import would exceed the project's body limit.",
             ));
         }
-        let geometry = source
-            .bodies
-            .iter()
-            .map(|body| {
-                let brep = body.brep.as_deref().ok_or_else(|| {
-                    Error::from_reason(format!(
-                        "\"{}\" has no saved geometry. Repair the source project first.",
-                        body.name
-                    ))
-                })?;
-                let shape = ffi::read_brep(brep)
-                    .and_then(|shape| match &body.location {
-                        Some(matrix) => ffi::located(&shape, matrix),
-                        None => Ok(shape),
-                    })
-                    .map_err(reason)?;
-                Ok(scad::rebuild::Body {
-                    id: body.id.clone(),
-                    name: body.name.clone(),
-                    shape: Some(Rc::new(shape)),
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let geometry = scad::document::parts(&source).map_err(Error::from_reason)?;
         let offset = if visible.is_empty() {
             [0.0; 3]
         } else {
@@ -861,6 +846,19 @@ impl Project {
                 .map(|pairs| pairs.first().map(|pair| vec![pair.a, pair.b]))
         };
         found.map_err(Error::from_reason)
+    }
+
+    /// The chosen parts and groups with their history, as a project that pasting imports.
+    #[napi]
+    pub fn copy_parts(&self, items: Vec<String>, shown: Vec<ShownBody>) -> Result<CopiedParts> {
+        let copied = self
+            .model
+            .copy_parts(&items, &self.original, &self.shown_shapes(shown))
+            .map_err(Error::from_reason)?;
+        Ok(CopiedParts {
+            data: copied.project.into(),
+            solid: copied.solid,
+        })
     }
 
     /// The face a new Stack of `parts` onto face `target_face` of `target` sets down.

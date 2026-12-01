@@ -221,3 +221,28 @@ test('a joint tool draws the parts it joins see-through, and every way out gives
     .filter((mode) => mode === 'xray').length).toBe(0)
   await expect(errors(page)).toHaveCount(0)
 })
+
+test('after the graphics context is lost and comes back, the view draws itself again without being touched', async () => {
+  const { page } = await launch()
+  await expect(page.getByTestId('engine-status')).toContainText('24000 mm³')
+  const canvas = page.locator('canvas')
+  await expect(canvas).toHaveAttribute('aria-busy', 'false')
+  // Software graphics can still be starting up (their context lost) for a second or two.
+  await expect.poll(() => page.evaluate(() => document.querySelector('canvas')!.getContext('webgl2')!.isContextLost())).toBe(false)
+  // As a driver reset or waking from sleep does it.
+  await page.evaluate(async () => {
+    const canvas = document.querySelector('canvas')!
+    const context = canvas.getContext('webgl2')!.getExtension('WEBGL_lose_context')!
+    const once = (name: string) => new Promise((resolve) => canvas.addEventListener(name, resolve, { once: true }))
+    const lost = once('webglcontextlost')
+    context.loseContext()
+    await lost
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    // Each frame drawn says how many draw calls it made.
+    canvas.dataset.calls = ''
+    const restored = once('webglcontextrestored')
+    context.restoreContext()
+    await restored
+  })
+  await expect(canvas).toHaveAttribute('data-calls', /^[1-9]\d*$/)
+})

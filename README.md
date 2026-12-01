@@ -120,6 +120,7 @@ pick a tool from the bar beside it.
 | Fit the view | `F` |
 | New / Open / Save / Save As / Import | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` / `Ctrl+I` |
 | Delete | `Delete` or `Backspace` |
+| Copy, cut, paste, duplicate | `Ctrl+C`, `Ctrl+X`, `Ctrl+V`, `Ctrl+D`, or right-click a part. A paste is a new part with its own History, beside the others, in this project or another |
 
 On a Mac, Cmd stands for Ctrl.
 

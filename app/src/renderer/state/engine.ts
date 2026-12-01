@@ -2,7 +2,7 @@
 // window message, and again after every engine restart; and requests
 // in flight when the engine dies are rejected rather than left waiting forever.
 
-import type { ArrangeEdit, BodyHealth, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, ModelImport, LineUpEdit } from '@/shared/engine-protocol'
+import type { ArrangeEdit, BodyHealth, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, ModelImport, CopiedParts, LineUpEdit } from '@/shared/engine-protocol'
 
 import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '@/shared/sketch'
 import { combine, partsReceived, type PartDisplay } from '@/shared/display'
@@ -205,6 +205,7 @@ export function previewStack(revision: number, edit: StackEdit): Promise<Display
 
 export const applyStack = (revision: number, edit: StackEdit) => send<ModelResult>({ op: 'applyStack', revision, ...edit }).then(accept)
 export const previewLineUp = (revision: number, edit: LineUpEdit) => send<DisplayShape>({ op: 'previewLineUp', revision, ...edit })
+export const copyParts = (revision: number, bodies: number[]) => send<CopiedParts>({ op: 'copyParts', revision, bodies })
 export const connectFaces = (revision: number, bodies: [number, number], threaded: boolean) =>
   send<[number, number] | null>({ op: 'connectFaces', revision, bodies, threaded })
 export const applyLineUp = (revision: number, edit: LineUpEdit) => send<ModelResult>({ op: 'applyLineUp', revision, ...edit }).then(accept)

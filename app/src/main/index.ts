@@ -10,6 +10,7 @@ import { readLegacyPreferences } from './preferences'
 import { acceptProjectFile, forgetProjectFile, offerProjectFile, openProjectFile, openModelFile, projectName, saveExportFile, saveProjectFile, timing } from './project-files'
 import { sendToSlicer } from './slicer'
 import { calibrationPath, readCalibration, saveCalibration } from './calibration'
+import { readParts, writeParts } from './clipboard'
 import { describeAge, leftovers, readRecovered, recoveryDir, remove, sessionFile } from './recovery'
 
 const isMac = process.platform === 'darwin'
@@ -146,6 +147,8 @@ function registerIpc() {
   })
   handle('export:save', (_event, data: unknown, format: unknown) => mainWindow ? saveExportFile(mainWindow, data, format) : undefined)
   handle('slicer:send', (_event, data: unknown) => sendToSlicer(data, projectName()))
+  handle('clipboard:write-parts', (_event, data: unknown, names: unknown) => writeParts(data, names))
+  handle('clipboard:read-parts', () => readParts())
   handle('calibration:read', () => readCalibration())
   handle('calibration:save', (_event, data: unknown) => saveCalibration(data))
   handle('project:new', () => forgetProjectFile())

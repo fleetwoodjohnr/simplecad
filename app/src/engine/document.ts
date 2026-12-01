@@ -3,7 +3,7 @@ import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type JointNote, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
 import { lineUpOffsets } from './lineUp'
 
 /** How many session states either side of the shown one are kept whole, so Undo and Redo near it are immediate.
@@ -100,6 +100,7 @@ export interface Project {
   place(moving: Shape, target: Shape, request: StackRequest): { project: Project; shape: Shape; note?: string | null }
   stackContact(parts: Shape[], target: Shape, targetFace: number, concentric: boolean): { part: number; face: number }
   connectFaces(first: Shape, second: Shape, threaded: boolean): number[] | null
+  copyParts(items: string[], shown: { id?: string; name: string; shape: Shape }[]): { data: Uint8Array; solid: string[] }
   addStack(request: StackRequest, also: string[], shown: { id?: string; name: string; shape: Shape }[]): State
   transform(body: string, shape: Shape, request: Transform): { project: Project; shape: Shape }
   /** The file, with the newest `undone` steps taken back and kept to redo. */
@@ -394,6 +395,19 @@ export class EngineDocument {
     const problems = new Set(note.problems.map((problem) => problem.name))
     const marked = this.shown(state.bodies).flatMap(({ body }) => problems.has(state.bodies[body].name) ? [body] : [])
     return { ...shape, arrangement: { ...note, marked } }
+  }
+
+  /** The chosen parts as a copy to paste: a project holding them and their history, with their names, and those that
+   * come as solids. */
+  copyParts(revision: number, bodies: number[]): CopiedParts {
+    this.checkRevision(revision)
+    const names = bodies.map((index) => {
+      const body = this.current.bodies[index]
+      if (!body?.shape) throw new Error('Choose parts with geometry to copy.')
+      return body.name
+    })
+    const { data, solid } = this.current.project.copyParts(names, this.shapes(this.current.bodies))
+    return { data, names, solid }
   }
 
   /** The display faces Connect would join `bodies` on, or null when none can be told. */

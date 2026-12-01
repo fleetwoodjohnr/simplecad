@@ -8,7 +8,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | § | Requirement | At 0.6.0 | State |
 |---|---|---|---|
 | 3 | One codebase, clean structure, one version source | a Python app beside the Electron app; a second version number at 0.4.4 | partial: `App.tsx` still holds several tool panels, and the final audit remains |
-| 4 | Copy, cut, paste, duplicate | missing | open |
+| 4 | Copy, cut, paste, duplicate | missing | done: `clipboard.rs`, `clipboard.spec.ts`; all 15 old projects copy and paste |
 | 5 | Stack and Align as 0.2.0 | target-face dropdown; no line-up Align | done (`stack.rs`, `stack.spec.ts`, `align.spec.ts`, `lineUp.test.ts`); picking two particular edges to join isn't offered |
 | 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | partial: one Connect tool over the existing joints, faces found, two-colour X-ray (`connect.rs`, `connect.spec.ts`). Peg & hole, press fit, screws and hook & slot added; every type measured; joints placed by hand, rated and edited from History (`joint_spots.rs`, `jointSpots.test.ts`) |
 | 7 | Contextual panels sized to content | fixed width, leftover height caps | done: `panels.spec.ts`. The remaining tool panels still live in `App.tsx` until Stack, Align and Connect are rebuilt |
@@ -40,7 +40,7 @@ ARM64 for Linux and Windows is **not supported**: it is neither built nor valida
 | Source references | none to removed paths | `release.test.ts` | done |
 | Versions | synchronized | `release.test.ts` | done |
 | Clean checkout build | builds from canonical source | fresh clone: `npm ci`, engine, app build, 61 vitest, 109 cargo (2026-11-29, Linux) | done |
-| Copy/paste complex objects | independent, geometry and appearance kept | | open |
+| Copy/paste complex objects | independent, geometry and appearance kept | `clipboard.rs`, `clipboard.spec.ts` | pass |
 | Stack onto an object | contact faces determined or picked in the view | `stack.rs` (10), `stack.spec.ts` (3) | done |
 | Align several objects | 0.2.0-style flow | `align.spec.ts` (5), `lineUp.test.ts` (8), `line_up.rs` (2) | done |
 | Activate Connect | participants go X-ray | `connect.spec.ts` (both parts X-ray, one colour each) | done |
@@ -733,7 +733,13 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   packages were skipped. Fixed with the per-joint checks below.
 - **46650502745** (`9ad33b7`: per-joint checks): Windows, both Linux jobs and the Intel Mac passed. On the macOS
   arm64 runner all 182 window tests passed, then Apple's `hdiutil` failed to attach the new disk image
-  ("Resource temporarily unavailable"), a runner fault. That job was re-run.
+  ("Resource temporarily unavailable"), a runner fault. Re-run, that job passed; the Linux packages job after it
+  then failed downloading Ubuntu's own packages (a network fault) and wasn't re-run, as the next run covers it.
+- **46665701990** (`7a14cd1`: placing joints): both Linux jobs and the Intel Mac passed. On Windows, whose runner
+  screen is small, the hand-placement test failed: the joint panel covered the dots it asks you to drag. It
+  reproduced at 1024×728 and 800×600, where the test hadn't been run after placing was built (the macOS arm64 job
+  was cancelled when Windows failed). Fixed with the clipboard below: the view now moves a joint's dots out from
+  under its panel when they appear there or the panel grows over them, never during a drag.
 
 ### Phase 4, Stack, 2026-12-01
 
@@ -951,4 +957,45 @@ Limits:
 
 Screenshots in both themes at 800×600 and 1024×728. Local gate: 187 engine tests, typecheck, 98 unit tests,
 184/184 packaged window tests with `--fail-on-flaky-tests`, `oracle.mjs check` 15/15 PASS, originals unchanged.
+
+### Item 10: copy, cut, paste and duplicate, 2026-12-01
+
+A copy is a small project of its own: the chosen parts, any group whose every part is chosen, the steps that made
+them with their saved results, the named values and imported files those use. Pasting imports it, as 0.4 did:
+every name, step and part gets its own, a taken value name gets `_copy`, and nothing is rebuilt. A part with a step
+waiting to be repaired is copied as the solid it shows, and the message says so. Ctrl+C/X/V/D and the part's
+right-click menu; like Delete they wait while a tool or History edit is open, and leave text fields (and
+highlighted text) to the system. Cut copies, then deletes as Delete does, asking when other steps use the part;
+Cancel keeps it (still copied). Paste is one Undo, recorded with what it pasted, so a restarted engine replays it
+whatever the clipboard holds by then. The copy is on the system clipboard with the part names as plain text; what is
+read back is checked like any imported project.
+
+Also fixed, found while taking screenshots: when the graphics context was lost and then restored (a driver reset,
+sleep, or the test screen's software graphics starting up), the view stayed blank until the pointer moved over it;
+the real screen was blank, not only the capture. It now redraws (`display.spec.ts` forces a loss and restore: fails
+without the fix).
+
+Found and fixed on the way, in importing projects too (paste is an import): a part whose history kept shapes (a
+delete that kept what it built) lost the kept shape's file, and, renamed, looked for it under the old name.
+
+Tests: `clipboard.rs`, 0.4's clipboard tests ported (independent editable copies, nested groups, one Undo, a split
+half without its twin and without running the split again, cut-and-rounded copies after save and without their
+source, a joint's connectors, counting on from earlier copies) plus another project with an imported file and a
+value, a part awaiting repair, a whole group, a kept shape pasted under a new name, and junk on the clipboard. `clipboard.spec.ts`: paste, chosen and
+undone in one go; into a new project and after an engine crash with something else copied; cut, paste, and Cancel;
+fields, open tools and Duplicate.
+
+Checked against the 15 old projects (read-only): every part of every project copied and pasted into an empty
+project and back into its own, volumes equal and all shapes there after saving and reopening; a later rebuild of a
+pasted step failed nothing in an empty project. Parts copied as solids: Addi_Keychain's "Tube B" and three of
+Spondge Holder's (that project's own history already fails to rebuild: 54 failures from its last step alone).
+
+Limits: copying the biggest project (Atlas Box, about 100 MB copied) takes about 2 s, pasting it about 3 s, and the
+first save after takes about 7 s to compress the new geometry, as importing it would. The clipboard format only
+carries between SimpleCAD windows; other programs get the names. Cmd+C/X/V/D on a real Mac are unchecked: automated
+tests send keys straight into the window, past the macOS Edit menu.
+
+Screenshots of the part menu at 800×600 and 1024×728 in both themes, and the Clip panel's dots beside it.
+Local gate: 199 engine tests, typecheck, 98 unit tests, 189/189 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` 15/15 PASS, originals unchanged.
 

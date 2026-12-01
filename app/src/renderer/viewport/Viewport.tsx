@@ -98,6 +98,9 @@ interface Props {
   marked?: number[]
   /** Handles dragged on the model: an edge's round, a split plane's. */
   handles?: ModelHandle[]
+  /** While set (a name for what's being placed), the handles are kept out from under the tool's panel: the view moves
+   * when they appear there, or the panel grows over them. */
+  keepClear?: string
   /** A plane drawn through the model (Split's): its centre, normal and half-size. */
   plane?: { centre: Vec3; normal: Vec3; size: number }
   /** A click within a few pixels of an edge, while nothing is open: that edge, and whether to add. */
@@ -378,11 +381,42 @@ export function Viewport(props: Props) {
     }
     let panelSize: { panel: HTMLElement; w: number; h: number } | undefined
     // The panel's own size changes (More… opened, a preview's note): keep it inside the view.
+    let grown = false
     const sized = new ResizeObserver((entries) => {
       const box = entries.at(-1)?.borderBoxSize?.[0]
       if (box && bar.current) panelSize = { panel: bar.current, w: box.inlineSize, h: box.blockSize }
+      grown = true
       draw()
     })
+    /** Handles under the tool's panel are brought beside it by moving the view: as they appear, and whenever the panel
+     * changes size while it covers one, also after the user has turned the view. Never during a handle's drag, and not
+     * merely because the user turns the view. */
+    let cleared = ''
+    const clearHandles = () => {
+      const key = current.current.keepClear ?? ''
+      const panel = bar.current?.firstElementChild
+      const dots = current.current.handles?.flatMap((h) => h.at) ?? []
+      if (!key) cleared = ''
+      if (!key || !panel || !dots.length || handleDrag.current || (key === cleared && !grown)) return
+      cleared = key
+      grown = false
+      const [view_, box] = [canvas.getBoundingClientRect(), panel.getBoundingClientRect()]
+      // With a margin the size of a dot.
+      const [left, right, top, bottom] = [box.left - view_.left - 16, box.right - view_.left + 16, box.top - view_.top - 16, box.bottom - view_.top + 16]
+      const points = dots.map((dot) => toScreen(new Vector3(...dot)))
+      if (!points.some((at) => at.x > left && at.x < right && at.y > top && at.y < bottom)) return
+      const room = left > width - right ? [0, left] : [right, width]
+      if (room[1] - room[0] < 60) return
+      const middle = points.reduce((sum, at) => sum.add(at), new Vector2()).divideScalar(points.length)
+      const move = new Vector2((room[0] + room[1]) / 2, height / 2).sub(middle)
+      const perPixel = view.current!.mmPerPx(dots[0])
+      const across = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(-move.x * perPixel)
+      const by = across.add(new Vector3().setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(move.y * perPixel))
+      camera.position.add(by)
+      controls.target.add(by)
+      controls.update()
+      draw()
+    }
     let watched: Element | null = null
     /** While edges can be picked or clicked, a window point on each of the first edges, for scripted picks. */
     // The guide labels, as spans over the view.
@@ -587,6 +621,8 @@ export function Viewport(props: Props) {
         const busy = String(!displayed)
         if (canvas.getAttribute('aria-busy') !== busy) canvas.setAttribute('aria-busy', busy)
         placeHandles()
+        // Once the panel is placed, at the end of this frame.
+        queueMicrotask(clearHandles)
         if (bar.current !== watched) {
           if (watched) sized.unobserve(watched)
           watched = bar.current
@@ -811,6 +847,9 @@ export function Viewport(props: Props) {
     resize()
     const observer = new ResizeObserver(resize)
     observer.observe(el)
+    // A lost graphics context (a driver reset, sleep, a software GL starting up) comes back empty: three.js sets itself
+    // up again (its listener is first), but nothing would draw until the view was touched.
+    canvas.addEventListener('webglcontextrestored', () => draw())
     const ray = new Raycaster()
     const down = new Vector2()
     /** A selection box being dragged with the right button: where it started, and whether it adds. */
@@ -1025,7 +1064,7 @@ export function Viewport(props: Props) {
     }
   }, [])
 
-  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, String(props.placingBodies), props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, props.toolOverlay])
+  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, String(props.placingBodies), props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, props.toolOverlay, props.keepClear])
 
   /** The handle rides along the face normal with the drag, carrying the distance beside it. */
   const follow = (distance?: number) => {

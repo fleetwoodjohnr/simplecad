@@ -40,8 +40,11 @@ export function useShortcuts({ busy, sketchEditorOpen, searchOpen, dialogOpen, t
           return
         }
       }
-      for (const id of ['newBox', 'open', 'save', 'saveAs', 'importModel', 'undo', 'redo', 'fit', 'delete', 'selectAll'] as const) {
-        if (!actions[id].enabled || (typing && ['undo', 'redo', 'fit', 'delete', 'selectAll'].includes(id))) continue
+      // Text highlighted anywhere (a History message, say) is what Copy and Cut mean.
+      const highlighted = !!window.getSelection()?.toString()
+      for (const id of ['newBox', 'open', 'save', 'saveAs', 'importModel', 'undo', 'redo', 'fit', 'delete', 'selectAll', 'copy', 'cut', 'paste', 'duplicate'] as const) {
+        if (!actions[id].enabled || (typing && ['undo', 'redo', 'fit', 'delete', 'selectAll', 'copy', 'cut', 'paste', 'duplicate'].includes(id)) ||
+          (highlighted && (id === 'copy' || id === 'cut'))) continue
         // A Mac's delete key is Backspace.
         const backspace = id === 'delete' && event.key === 'Backspace' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
         if (!backspace && !matchesShortcut(event, commands[id].shortcut)) continue

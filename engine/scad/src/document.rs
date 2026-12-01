@@ -4,11 +4,14 @@
 //! Python app reopens the file, finds its cached result current, rebuilds it if
 //! asked, and can undo it.
 
+mod clipboard;
 mod delete;
 mod project_import;
 mod sketch_edit;
 
+pub use clipboard::Copied;
 pub use delete::{Choice, Consequences, DeletePlan, Dependents, Removal};
+pub use project_import::parts;
 
 use crate::project::CACHE_VERSION;
 use crate::signatures::signatures;

@@ -363,6 +363,9 @@ function isImportFormat(format: unknown): format is ImportFormat | undefined {
     format === 'gltf' || format === 'glb' || isMeshFormat(format)
 }
 export interface ImportSource { importId: string; data: Uint8Array }
+/** Copied parts: a project holding them with their history (pasting imports it), their names, and those copied as solids
+ * because a step of theirs needs repair. */
+export interface CopiedParts { data: Uint8Array; names: string[]; solid: string[] }
 export type ImportRequest = ModelImport & Pick<ImportSource, 'importId'>
 export type ImportRef = Omit<ImportRequest, 'data'> & { against: number[] }
 export type MeshFormat = 'stl' | 'obj' | '3mf'
@@ -445,6 +448,7 @@ export type RendererCommand =
   | ({ op: 'previewLineUp' | 'applyLineUp'; revision: number } & LineUpEdit)
   /** The faces Connect would join two parts on: touching flat faces, or a shaft in a hole. */
   | { op: 'connectFaces'; revision: number; bodies: [number, number]; threaded: boolean }
+  | { op: 'copyParts'; revision: number; bodies: number[] }
   | ({ op: 'previewFace' | 'applyFace'; revision: number } & FaceEdit)
   | { op: 'measure'; revision: number; picks: MeasurePick[] }
   /** Each face: a hole (true), a shaft (false), or not round (null). */
@@ -491,7 +495,7 @@ export type RendererRequest = RendererCommand & { id: number }
 export interface EngineWarning { warning: 'autosave' | 'memory'; message: string }
 
 export type EngineResponse =
-  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | DeletePlan | SnapCandidate[] | Vec3 | [number, number] | null }
+  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | DeletePlan | SnapCandidate[] | Vec3 | [number, number] | CopiedParts | null }
   | { id: number; ok: false; error: string }
 
 export const MAX_BODIES = 10_000
@@ -913,6 +917,7 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         ((m.op === 'previewFace' || m.op === 'applyFace') && isFaceEdit(m)) ||
         ((m.op === 'previewLineUp' || m.op === 'applyLineUp') && isLineUp(m.lineUp)) ||
         (m.op === 'connectFaces' && isBodyList(m.bodies) && m.bodies.length === 2 && typeof m.threaded === 'boolean') ||
+        (m.op === 'copyParts' && isBodyList(m.bodies) && m.bodies.length > 0) ||
         ((m.op === 'previewStack' || m.op === 'applyStack') && (m.moving === undefined || isIndex(m.moving)) &&
           isBodyList(m.bodies) && m.bodies.length > 0 && isIndex(m.target) && m.moving !== m.target && isStackSettings(m.settings)) ||
         ((m.op === 'applyTransform' || m.op === 'previewTransform') && isTransformEdit(m)) ||

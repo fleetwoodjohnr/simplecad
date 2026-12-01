@@ -3,7 +3,7 @@ import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Redo2, Search, Trash2, Undo2
 import type { DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { displayLength } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
-import { deletePlan, remove, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
+import { deletePlan, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
 import { Ribbon } from './Ribbon'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
@@ -357,7 +357,7 @@ export function App() {
   }, [measureKind, measurePicks, revision])
 
   /** Run a change; `keep` names the chosen parts to keep chosen after it (a drag keeps its parts, as in 0.2.0). */
-  const mutate = (run: () => Promise<ModelResult | undefined>, reframe = false, keep?: number[]) => {
+  const mutate = (run: () => Promise<ModelResult | undefined>, reframe = false, keep?: number[], choose?: (next: ModelResult) => number[]) => {
     if (busyRef.current) return
     const kept = keep?.map((body) => model?.bodies[body]?.name)
     // A preview still building is of the model before this change.
@@ -373,6 +373,7 @@ export function App() {
         setModel(next)
         select()
         if (kept) setChosenBodies(kept.flatMap((name) => { const index = next.bodies.findIndex((body) => body.name === name); return index >= 0 ? [index] : [] }))
+        if (choose) setChosenBodies(choose(next))
         if (reframe) setFrame((n) => n + 1)
       },
       (failure: Error) => { if (connection.current === generation) setError(failure.message) }
@@ -916,19 +917,62 @@ export function App() {
     const step = model?.steps.find((entry) => entry.id === model.bodies[body]?.producer && !entry.undone)
     if (step && canEdit(step)) editHistoryStep(step)
   }
+  /** Deletes `target` straight away when nothing else uses it, and otherwise asks first; `done` is said after. */
+  const askOrDelete = async (what: string, target: DeleteTarget, done = '') => {
+    if (revision === undefined) return undefined
+    // On a large project this takes a few seconds: both choices are carried out to say what each does.
+    setNotice(`Checking what uses ${what}…`)
+    const plan = await deletePlan(revision, target)
+    if (!plan?.users.length) return remove(revision, target, 'delete').then((next) => { setNotice(done); return next })
+    setNotice('')
+    setDeleteAsk({ what, target, plan, revision })
+    return undefined
+  }
   /** Delete parts, a group or a History step; Undo brings it all back. When other steps use what goes, ask first. */
   const requestDelete = (what: string, target: DeleteTarget) => {
-    if (revision === undefined) return
-    mutate(async () => {
-      // On a large project this takes a few seconds: both choices are carried out to say what each does.
-      setNotice(`Checking what uses ${what}…`)
-      const plan = await deletePlan(revision, target)
-      if (!plan?.users.length) return remove(revision, target, 'delete').then((next) => { setNotice(''); return next })
-      setNotice('')
-      setDeleteAsk({ what, target, plan, revision })
-      return undefined
-    })
+    if (revision !== undefined) mutate(() => askOrDelete(what, target))
   }
+  /** What a few parts are called in a message: one by name, several by number. */
+  const partsCalled = (bodies: number[]) => bodies.length === 1 ? model?.bodies[bodies[0]]?.name ?? 'the part' : `${bodies.length} parts`
+  /** Parts copied to the system clipboard, with their history; what to say about it. */
+  const writeCopy = async (bodies: number[]) => {
+    const copied = await copyParts(revision!, bodies)
+    await window.simplecad.writeParts(copied.data, copied.names.join(', '))
+    return copied.solid.length ? ` ${copied.solid.join(', ')} ${copied.solid.length === 1 ? 'goes' : 'go'} as a solid: a step in its History needs repair.` : ''
+  }
+  const copyBodies = (bodies: number[]) => mutate(async () => {
+    const solid = await writeCopy(bodies)
+    setNotice(`Copied ${partsCalled(bodies)}.${solid}`)
+    return undefined
+  })
+  /** Copied, then deleted as Delete does it: asked first when other steps use them, and Cancel there keeps them. */
+  const cutBodies = (bodies: number[]) => mutate(async () => {
+    const solid = await writeCopy(bodies)
+    return askOrDelete(partsCalled(bodies), { deleteBodies: bodies }, `Cut ${partsCalled(bodies)}.${solid}`)
+  })
+  /** Parts pasted beside the others, as a project is imported, and chosen. */
+  const pasteCopy = (read: () => Promise<{ data: Uint8Array; solid: string } | undefined>) => {
+    const count = model?.bodies.length ?? 0
+    mutate(async () => {
+      const copy = await read()
+      if (!copy) {
+        setNotice('There’s nothing copied from SimpleCAD to paste.')
+        return undefined
+      }
+      const next = await importModel(revision!, { importName: 'Pasted parts', data: copy.data, importFormat: 'scad3' })
+      if (next) setNotice(`Pasted ${next.bodies.slice(count).map((body) => body.name).join(', ')}.${copy.solid}`)
+      return next
+    }, true, undefined, (next) => next.bodies.flatMap((_, index) => index >= count ? [index] : []))
+  }
+  const paste = () => pasteCopy(async () => {
+    const data = await window.simplecad.readParts()
+    return data && { data, solid: '' }
+  })
+  /** Copy and paste in one, leaving the clipboard as it was. */
+  const duplicateBodies = (bodies: number[]) => pasteCopy(async () => {
+    const copied = await copyParts(revision!, bodies)
+    return { data: copied.data, solid: copied.solid.length ? ` ${copied.solid.join(', ')} came as a solid: a step in its History needs repair.` : '' }
+  })
   const chooseDelete = (dependents: DependentChoice) => {
     setDeleteAsk(undefined)
     if (asking) mutate(() => remove(asking.revision, asking.target, dependents))
@@ -1001,6 +1045,8 @@ export function App() {
   }, [model, transformBody])
   const bodyCentre = bodyBounds && bodyBounds.low.map((value, axis) => (value + bodyBounds.high[axis]) / 2) as Vec3
   const canPlace = !!placement && revision !== undefined && stackPrepared?.edit === placement && stackPrepared.revision === revision && ready
+  /** What Delete, Copy, Cut and Duplicate act on: the chosen parts, else the selected face's part. */
+  const targets = chosenBodies.length ? chosenBodies : selectedFace ? [selectedFace.body] : []
   const actions: CommandActions = {
     newBox: { enabled: ready, run: start },
     save: { enabled: ready, run: () => save(false) },
@@ -1018,9 +1064,13 @@ export function App() {
         setOrderKnown(false)
         setChosenBodies(model!.bodies.flatMap((body, index) => body.visible && !body.empty ? [index] : []))
       } },
-    // SimpleCAD 0.4's Delete: the chosen bodies, else the body of the selected face.
-    delete: { enabled: canDelete && (chosenBodies.length > 0 || !!selectedFace), hint: 'Select a body',
-      run: () => removeBodies(chosenBodies.length ? chosenBodies : selectedFace ? [selectedFace.body] : []) },
+    // SimpleCAD 0.4's Delete: the chosen bodies, else the body of the selected face. Copy, Cut and Duplicate take the
+    // same, and like Delete wait while a tool or a History edit is open.
+    delete: { enabled: canDelete && targets.length > 0, hint: 'Select a body', run: () => removeBodies(targets) },
+    copy: { enabled: canDelete && targets.length > 0, hint: 'Select a body', run: () => copyBodies(targets) },
+    cut: { enabled: canDelete && targets.length > 0, hint: 'Select a body', run: () => cutBodies(targets) },
+    duplicate: { enabled: canDelete && targets.length > 0, hint: 'Select a body', run: () => duplicateBodies(targets) },
+    paste: { enabled: canDelete, hint: 'Finish or cancel the open tool first', run: paste },
     shape: { enabled: canUseFaceTool, run: () => { select(); setTool({ type: 'shape' }) } },
     importModel: { enabled: ready, run: () => importSolid() },
     // After whatever opened it (command search) has closed and let the focus go.
@@ -1309,11 +1359,23 @@ export function App() {
     ]
     return items.map((item, i) => i === 0 ? { ...item, group: true } : item)
   }
+  /** Copy and Paste first, where they're seen without scrolling, then the tools, then the part's own items. */
+  const modelItems = (index: number): MenuEntry[] => {
+    const parts = chosenBodies.includes(index) ? chosenBodies : [index]
+    const clipboard: MenuEntry[] = canDelete && model?.bodies[index] && !model.bodies[index].empty ? [
+      { label: commands.copy.label, run: () => copyBodies(parts) },
+      { label: commands.cut.label, run: () => cutBodies(parts) },
+      { label: commands.paste.label, run: paste },
+      { label: commands.duplicate.label, run: () => duplicateBodies(parts) }
+    ] : []
+    const tools = menuTools(selectionKinds).map((item, i) => i === 0 && clipboard.length ? { ...item, group: true } : item)
+    return [...clipboard, ...tools, ...partItems(index)]
+  }
   const menuFace = menu && 'face' in menu ? model?.shape.faces[menu.face] : undefined
   const menuItems: MenuEntry[] = !menu || !model ? []
-    : 'face' in menu ? menuFace ? [...menuTools(selectionKinds), ...partItems(menuFace.body)] : []
-    : 'body' in menu ? [...menuTools(selectionKinds), ...partItems(menu.body)]
-    : 'view' in menu ? (['selectAll', 'clear', 'fit'] as const).flatMap((id) => actions[id].enabled ? [{ label: commands[id].label, run: actions[id].run }] : [])
+    : 'face' in menu ? menuFace ? modelItems(menuFace.body) : []
+    : 'body' in menu ? modelItems(menu.body)
+    : 'view' in menu ? (['paste', 'selectAll', 'clear', 'fit'] as const).flatMap((id) => actions[id].enabled ? [{ label: commands[id].label, run: actions[id].run }] : [])
     // Only History's own menu deletes the step; a part's menu deletes the part.
     : (() => {
       const step = model.steps.find((entry) => entry.id === menu.step)
@@ -1828,6 +1890,7 @@ export function App() {
               setSelectedEdge(edges.length ? { edges, point } : undefined)
             } : undefined}
             handles={modelHandles.length ? modelHandles : undefined}
+            keepClear={spotting && joints ? (spotting.history ? editingMove : clipPicks.join()) : undefined}
             plane={splitPlane && { centre: splitPlane.centre, normal: splitPlane.normal, size: splitPlane.size }}
             onOpenBody={idle && ready ? openPart : undefined}
             chosen={combining && transformBody !== undefined ? [transformBody] : connected ? [connected[0]] : chosenBodies}
