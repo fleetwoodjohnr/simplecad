@@ -475,7 +475,8 @@ double hold(const ClipSpec &s) { return 1.5 * s.screw.diameter; }
 double screw_length(const ClipSpec &s, const std::vector<double> &thick) {
   if (s.screw.length > 0) return s.screw.length;
   const double deepest = *std::max_element(thick.begin(), thick.end()) - s.screw.recess;
-  const auto *found = std::find_if(screw_lengths.begin(), screw_lengths.end(),
+  // Not `auto *`: on Windows an array's iterator is a class, not a pointer.
+  const auto found = std::find_if(screw_lengths.begin(), screw_lengths.end(),
                                    [&](double each) { return each - deepest >= hold(s); });
   return found == screw_lengths.end() ? screw_lengths.back() : *found;
 }
@@ -559,14 +560,33 @@ Ring outline(const Layout &layout, const GEOSGeometry *polygon) {
   return ring;
 }
 
-/** Only the deepest edge pushed `extra` further: a T-rail's edges under the flange stay. */
-Ring deepened(Ring points, double extra) {
+/** The corner below `points[i]` going round from it by `step`, unless that way runs along the top edge. */
+std::optional<Point> flank_below(const Ring &points, std::size_t i, std::size_t step, double top) {
+  for (std::size_t j = (i + step) % points.size(); j != i; j = (j + step) % points.size()) {
+    if (top - points[j][1] > 0.01) return points[j];
+    // Another corner of the top edge, well off this one: the top edge itself, not a flank.
+    if (std::abs(points[j][0] - points[i][0]) > 0.01) break;
+  }
+  return std::nullopt;
+}
+
+/** Only the deepest edge pushed `extra` further: a T-rail's edges under the flange stay. With `parallel_flanks` each
+ * corner carries on along its flank, so a dovetail's slopes keep their clearance; without, as 0.4 did, it goes
+ * straight down, which tilts them in and binds a dovetail near its top. */
+Ring deepened(const Ring &points, double extra, bool parallel_flanks) {
   double top = -1e300;
   for (const auto &p : points) top = std::max(top, p[1]);
-  for (auto &p : points) {
-    if (p[1] >= top - 1e-9) p[1] += extra;
+  auto result = points;
+  for (std::size_t i = 0; i < points.size(); ++i) {
+    const auto &p = points[i];
+    if (p[1] < top - 1e-9) continue;
+    result[i][1] += extra;
+    if (!parallel_flanks) continue;
+    auto below = flank_below(points, i, 1, top);
+    if (!below) below = flank_below(points, i, points.size() - 1, top);
+    if (below) result[i][0] += (p[0] - (*below)[0]) * extra / (p[1] - (*below)[1]);
   }
-  return points;
+  return result;
 }
 
 /** A (Y, Z) polygon extruded along X from x0 to x1. */
@@ -586,7 +606,7 @@ double half_span(const Layout &layout, const GEOSGeometry *channel) {
 /** The channel cut into a thick mate: open at x_open, closed at x_end. */
 TopoDS_Shape groove(const Layout &layout, const SlideSpec &s, double x_open, double x_end) {
   const auto channel = channel_profile(layout, s);
-  return prism(deepened(outline(layout, channel.get()), s.depth_clearance), x_open, x_end);
+  return prism(deepened(outline(layout, channel.get()), s.depth_clearance, s.parallel_flanks), x_open, x_end);
 }
 
 /** The raised channel standing on a thin mate's face (at z = height + gap); a cap closes the far end. */
@@ -998,7 +1018,7 @@ SlideOutput clip_slides(const Shape &body_a, const Shape &body_b, const Shape &f
     const auto world = place(seam_origin);
     const auto channel = channel_profile(layout, s);
     const auto grown = mitred(layout, channel.get(), s.min_wall);
-    auto wall = deepened(outline(layout, grown.get()), s.depth_clearance);
+    auto wall = deepened(outline(layout, grown.get()), s.depth_clearance, s.parallel_flanks);
     for (auto &p : wall) p[1] = std::max(p[1], 0.05);
     const auto &female = s.male_on_a ? body_b.shape : body_a.shape;
     bool thick = true;

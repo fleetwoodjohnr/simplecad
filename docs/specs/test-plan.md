@@ -728,6 +728,9 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   while a restarted engine was still reloading (reproduced by pausing it). Both tests were fixed in `47005da`.
 - **46621158279** (`6de741a`: Peg & hole): every job passed, including both Macs, the Linux window tests and the Linux
   packages. The release-creating step was skipped, as in every dry run. First fully green run since `5ac2b45`.
+- **46640106146** (`0550457`: Screws, Hook & slot): the Windows build failed: `clip.cpp` took an array iterator as
+  `const auto *`, a pointer only on Linux and macOS. Both Macs, Ubuntu and the Linux window tests passed; the Linux
+  packages were skipped. Fixed with the per-joint checks below.
 
 ### Phase 4, Stack, 2026-12-01
 
@@ -873,7 +876,7 @@ Local gate: 176 engine tests, typecheck, 87 unit tests, 181/181 packaged window 
 A new clip style, `hook`: an L-shaped hook on one part, a slot with a ledge in the other. All hooks face the same
 way, so they slide home together. The way is turned in quarter turns on the joined face (`turn`, saved only on hook
 steps and editable from History); History says which way that is in the model and how far: "To fit them, set Box2 on
-Box 1.6 mm to one side, then slide it toward +Z." Sizes are estimates for a 0.4 mm nozzle. Limits: only friction
+Box 1.6 mm toward -Z, then slide it toward +Z." Sizes are estimates for a 0.4 mm nozzle. Limits: only friction
 stops the hooks sliding back (no catch), and a fit under 0.05 mm is refused, since hooks must slide.
 
 Tests (`connect.rs`): for every size, with the hooks on either part, the assembly path History describes is checked
@@ -883,5 +886,27 @@ small for the size is refused with what to change; apply, the fitting instructio
 Screenshots in both themes.
 
 Local gate: 177 engine tests, typecheck, 88 unit tests, 182/182 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` 15/15 PASS, originals unchanged.
+
+### Phase 4, Connect: per-joint checks, 2026-12-01
+
+Every joint in the gallery now has an engine test made through Connect (`connect.rs`):
+
+- **Fit:** snap tab, tab & slot, hook, printed connector (each clip in both sockets) and the three rails can each move
+  half their clearance across the joined face, to 0.006 mm, with nothing overlapping at rest. Rails are measured with
+  no detent, whose dimple is deliberately closer to hold the slide. Pegs and screws were already measured.
+- **Dovetail bug, found by this and fixed:** side to side a new sliding-fit dovetail had 0.087 mm per side, not
+  0.15, so it was tighter than chosen. The groove's depth clearance moved only the top corners straight down, tilting
+  the flanks in. This is as SimpleCAD 0.4 did it. New dovetail steps (marked `parallel_flanks`) keep the flanks
+  parallel; saved steps rebuild as before (`joints.rs` still matches 0.4.4).
+- **Hinges:** pin, print-in-place and snap-on each change both parts, don't overlap, and have half the clearance round
+  what turns. A living hinge joins parts that stand apart into one.
+- **Threaded:** the pair meshes as built (no overlap), screws a full turn clear, and half a pitch along without
+  turning collides.
+
+Window: `connect.spec.ts` also checks one Undo gives both parts back, and passes at 800×600 and 1024×600.
+`panels.spec.ts` opens the Screws and Hook & slot panels with everything under More… at 800×600, 1600×1000 and 200%.
+
+Local gate: 180 engine tests, typecheck, 88 unit tests, 183/183 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged.
 

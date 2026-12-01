@@ -1954,6 +1954,8 @@ impl Model {
             if slide["detent"] == json!(false) {
                 settings.insert("detent".into(), json!(0));
             }
+            // A new step: a dovetail's groove keeps its clearance up the flanks (`parallel_flanks`).
+            settings.insert("parallel_flanks".into(), json!(true));
         } else {
             settings.remove("slid_apart");
         }

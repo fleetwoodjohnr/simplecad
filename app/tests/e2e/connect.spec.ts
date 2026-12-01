@@ -139,7 +139,7 @@ test('hooks say how to fit them, and History turns the way they slide', { tag: '
   await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
   await expect(clip.getByLabel('Retention')).toHaveCount(0)
   await clip.getByRole('button', { name: 'Apply' }).click()
-  const told = /set \S+ on \S+ 1\.\d mm to one side, then slide it toward (about )?[+-][XYZ]\./
+  const told = /set \S+ on \S+ 1\.\d mm toward (about )?[+-][XYZ], then slide it toward (about )?[+-][XYZ]\./
   await expect(history(page).nth(3)).toContainText(told)
   const first = await history(page).nth(3).textContent()
   await page.getByRole('button', { name: 'Edit Clip Joint' }).click()
@@ -149,6 +149,24 @@ test('hooks say how to fit them, and History turns the way they slide', { tag: '
   await expect(edit).toBeHidden()
   await expect(history(page).nth(3)).toContainText(told)
   await expect(history(page).nth(3)).not.toHaveText(first!)
+  await expect(errors(page)).toHaveCount(0)
+})
+
+test('one Undo takes a joint off both parts', { tag: '@viewport' }, async () => {
+  const { page } = await twoParts()
+  const status = page.getByTestId('engine-status')
+  await expect(status).toContainText('28000 mm³')
+  await command(page, 'Connect')
+  await joint(page, 'Peg & hole').click()
+  await expect(status).toHaveAttribute('data-preview', 'shown')
+  await page.getByRole('form', { name: 'Clip Joint' }).getByRole('button', { name: 'Apply' }).click()
+  await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Clip Joint'])
+  await expect(status).not.toContainText('28000 mm³')
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  // The undone step stays in History, greyed, for Redo; one Undo gave both parts back.
+  await expect(history(page).nth(3)).toHaveClass(/text-text-3/)
+  await expect(history(page).nth(2)).not.toHaveClass(/text-text-3/)
+  await expect(status).toContainText('28000 mm³')
   await expect(errors(page)).toHaveCount(0)
 })
 

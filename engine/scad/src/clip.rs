@@ -456,6 +456,7 @@ fn rail_spec(ctx: &Context<'_>, style: u8) -> Result<SlideSpec, StepError> {
         female_mode,
         male_on_a: ctx.input("male").and_then(Value::as_str) != Some("b"),
         seated: truthy(ctx.input("seat")),
+        parallel_flanks: truthy(ctx.input("parallel_flanks")),
     };
     if spec.clearance <= 0.0 {
         return Err(failed(format!(
@@ -929,10 +930,12 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<BTreeMap<String, Shape>, StepEr
         if !settings.male_on_a {
             std::mem::swap(&mut hooked, &mut slotted);
         }
+        let slide = [result.slide_x, result.slide_y, result.slide_z];
         format!(
-            "Joined with {count} hook{suffix}. To fit them, set {hooked} on {slotted} {:.1} mm to one side, then slide it toward {}.",
+            "Joined with {count} hook{suffix}. To fit them, set {hooked} on {slotted} {:.1} mm toward {}, then slide it toward {}.",
             result.travel,
-            way([result.slide_x, result.slide_y, result.slide_z])
+            way(slide.map(|each| -each)),
+            way(slide)
         )
     } else if code == 4 {
         let size = ctx.input("screw").and_then(Value::as_str).unwrap_or("M3");

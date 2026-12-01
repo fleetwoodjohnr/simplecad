@@ -205,6 +205,9 @@ pub mod ffi {
         /// 0: automatic, 1: cut into the part, 2: raised on its face.
         pub female_mode: u8,
         pub male_on_a: bool,
+        /// A deepened groove keeps its flanks parallel to the rail's, so a dovetail has its clearance all the way
+        /// up. Off for steps saved without it, which keep 0.4's groove.
+        pub parallel_flanks: bool,
         /// Part A was seated on B: a raised channel then moves it the rail's height back.
         pub seated: bool,
     }

@@ -646,13 +646,22 @@ fn hooks_drop_in_slide_home_and_then_hold() {
         assert!(occt::volume(&slotted) < before[second] - 1.0, "{size}");
         let message = model.steps().pop().unwrap().message.unwrap_or_default();
         let told = format!(
-            "Joined with 2 hooks. To fit them, set {} on {} {travel:.1} mm to one side, then slide it toward ",
+            "Joined with 2 hooks. To fit them, set {} on {} {travel:.1} mm toward ",
             names[first], names[second]
         );
-        let way = message
+        let (back, way) = message
             .strip_prefix(&told)
-            .unwrap_or_else(|| panic!("{size}: {message}"))
-            .trim_end_matches('.');
+            .and_then(|rest| {
+                rest.trim_end_matches('.')
+                    .split_once(", then slide it toward ")
+            })
+            .unwrap_or_else(|| panic!("{size}: {message}"));
+        // Set off the opposite way from the one it slides home.
+        assert_eq!(
+            back.replace('-', "~").replace('+', "-").replace('~', "+"),
+            way,
+            "{message}"
+        );
         let mut slide = [0.0; 3];
         let axis = ["X", "Y", "Z"]
             .iter()
@@ -695,4 +704,254 @@ fn hooks_drop_in_slide_home_and_then_hold() {
         let caught = overlap(0.0, 1.0);
         assert!(caught > 1.0, "{size}: only {caught} mm³ holds it");
     }
+}
+
+/// The volume two shapes share.
+fn shared(first: &occt::Shape, second: &occt::Shape) -> f64 {
+    let mut other = occt::shapes_new();
+    occt::shapes_push(other.pin_mut(), second);
+    occt::combine(2, first, &other, 0.0)
+        .map(|shape| occt::volume(&shape))
+        .unwrap_or(0.0)
+}
+
+/// How far `moving` can go each way across the joined face (±Y, ±Z) before it first meets `still`, to 0.001 mm.
+fn play(moving: &occt::Shape, still: &occt::Shape) -> [f64; 4] {
+    [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]].map(|[y, z]| {
+        let meets = |by: f64| {
+            let to = occt::trsf_translation(&[0.0, y * by, z * by]);
+            let moved = occt::transform_shape(moving, &to, true).unwrap();
+            shared(&moved, still) > 1e-3
+        };
+        let (mut free, mut met) = (0.0, 5.0);
+        while met - free > 0.001 {
+            let middle = (free + met) / 2.0;
+            if meets(middle) {
+                met = middle;
+            } else {
+                free = middle;
+            }
+        }
+        met
+    })
+}
+
+/// Every joint with a clearance can move half of it each way across the joined face before anything touches, no
+/// more and no less, and nothing overlaps at rest. Rails are measured without their detent, whose dimple is made
+/// closer on purpose to hold the slide where it stops.
+#[test]
+fn every_fitted_joint_can_move_half_its_clearance_and_no_more() {
+    let base = json!({ "male": "a", "size": "medium", "retention": "standard", "material": "petg",
+        "clearance": "0.15", "clearance_preset": "snug", "depth_clearance": "0.3", "min_wall": "0.8",
+        "lead_in": "0.4", "count": 2, "spacing": "80", "edge_offset": "1", "seat": false });
+    let rails = json!({ "rails": 2, "insertion": "", "female_mode": "auto", "stop": true, "detent": false,
+        "rail_width": "8", "rail_height": "3", "rail_angle": "15", "rail_length": "0" });
+    let sliding = |style: &str| json!({ "style": style, "clearance_preset": "sliding", "clearance": "0.3", "slide": rails });
+    let mut wrong = Vec::new();
+    for (name, extra, clearance) in [
+        ("Snap tab", json!({ "style": "snap_tab" }), 0.15),
+        ("Tab & slot", json!({ "style": "tab_slot" }), 0.15),
+        ("Printed connector", json!({ "style": "connector" }), 0.15),
+        ("Hook & slot", json!({ "style": "hook" }), 0.15),
+        ("Dovetail", sliding("dovetail"), 0.3),
+        ("T-rail", sliding("t_rail"), 0.3),
+        ("Tongue & groove", sliding("tongue_groove"), 0.3),
+    ] {
+        let mut inputs = base.clone();
+        for (key, value) in extra.as_object().unwrap() {
+            inputs[key] = value.clone();
+        }
+        let (mut model, shown, names) = two_boxes(
+            json!({ "width": "20 mm", "depth": "60 mm", "height": "30 mm", "x": "40 mm" }),
+            json!({ "width": "40 mm", "depth": "60 mm", "height": "30 mm" }),
+        );
+        let [a, b] = [&names[0], &names[1]].map(|n| shown_by_name(&model, &shown, n));
+        let pair = contact_faces(&a, &b).unwrap()[0];
+        let report = model
+            .add_clip_joint(
+                (&names[0], pair.a),
+                (&names[1], pair.b),
+                inputs,
+                &[],
+                &shown,
+            )
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let part = |n: &str| {
+            let body = report.bodies.iter().find(|body| body.name == n).unwrap();
+            body.shape.clone().unwrap()
+        };
+        let [first, second] = [part(&names[0]), part(&names[1])];
+        // A printed connector is its own body, with a socket in each part; the others are one part against the other.
+        let clips: Vec<_> = report
+            .bodies
+            .iter()
+            .filter(|body| !names.contains(&body.name))
+            .map(|body| body.shape.clone().unwrap())
+            .collect();
+        let pairs: Vec<(&occt::Shape, &occt::Shape)> = if name == "Printed connector" {
+            assert_eq!(clips.len(), 2, "{name}");
+            clips
+                .iter()
+                .flat_map(|clip| [(&***clip, &**first), (&***clip, &**second)])
+                .collect()
+        } else {
+            vec![(&**first, &**second)]
+        };
+        for (moving, still) in pairs {
+            let overlap = shared(moving, still);
+            assert!(overlap < 0.01, "{name}: {overlap} mm³ overlap at rest");
+            let ways = play(moving, still);
+            let least = ways.into_iter().fold(f64::INFINITY, f64::min);
+            if (least - clearance / 2.0).abs() > 0.006 {
+                wrong.push(format!(
+                    "{name}: {ways:?}, not {} at its closest",
+                    clearance / 2.0
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Each hinge made through Connect changes both parts, nothing overlaps as built, and what turns has half the
+/// clearance around it: the loose pin in both bores, or the lid's knuckles around the box's own pin. The lid sits on
+/// the box, so it can't move down.
+#[test]
+fn hinges_made_through_connect_turn_with_their_clearance() {
+    let sliding = scad::calibration::fit("sliding").unwrap();
+    for kind in ["pin", "knuckle", "snap", "living"] {
+        let (mut model, shown, names) = two_boxes(
+            json!({ "width": "40 mm", "depth": "30 mm", "height": "20 mm" }),
+            // A living hinge's parts stand apart, or they'd print as one solid.
+            json!({ "width": "40 mm", "depth": "30 mm", "height": "4 mm", "z": if kind == "living" { "20.5 mm" } else { "20 mm" } }),
+        );
+        let [a, b] = [&names[0], &names[1]].map(|n| shown_by_name(&model, &shown, n));
+        let before = [occt::volume(&a), occt::volume(&b)];
+        let count = occt::edge_fingerprints(&a).unwrap().len() as u32;
+        // The box's top back edge.
+        let edge = (0..count)
+            .find(|&index| {
+                let edge = occt::hinge_edge(&a, index).unwrap();
+                [edge.start, edge.end]
+                    .iter()
+                    .all(|end| (end[1] - 30.0).abs() < 1e-6 && (end[2] - 20.0).abs() < 1e-6)
+            })
+            .unwrap();
+        let report = model
+            .add_hinge(
+                &names[0],
+                edge,
+                &names[1],
+                json!({ "type": kind, "clearance": "sliding", "stop": false, "flip": false }),
+                &[],
+                &shown,
+            )
+            .unwrap_or_else(|error| panic!("{kind}: {error}"));
+        assert!(report.failures.is_empty(), "{kind}: {:?}", report.failures);
+        let part = |n: &str| {
+            let body = report.bodies.iter().find(|body| body.name == n);
+            body.and_then(|body| body.shape.clone())
+        };
+        let lower = part(&names[0]).unwrap();
+        if kind == "living" {
+            // One print: the lid is joined on by the strip.
+            assert!(part(&names[1]).is_none());
+            assert!((occt::volume(&lower) - before[0] - before[1]).abs() > 1.0);
+            continue;
+        }
+        let lid = part(&names[1]).unwrap();
+        for (shape, was) in [(&lower, before[0]), (&lid, before[1])] {
+            assert!((occt::volume(shape) - was).abs() > 1.0, "{kind}");
+        }
+        assert!(shared(&lower, &lid) < 0.01, "{kind}: the halves overlap");
+        let close = |ways: &[f64]| {
+            let least = ways.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!((least - sliding / 2.0).abs() < 0.006, "{kind}: {ways:?}");
+        };
+        if kind == "pin" {
+            let pin = part("Hinge pin").unwrap();
+            for half in [&lower, &lid] {
+                assert!(shared(&pin, half) < 0.01, "{kind}: the pin overlaps");
+                close(&play(&pin, half));
+            }
+        } else {
+            // Not -Z: that way the lid is stopped by the box it rests on.
+            close(&play(&lid, &lower)[..3]);
+        }
+    }
+}
+
+/// A threaded pair made through Connect: both parts are threaded and mesh as built; turning the rod while moving it a
+/// pitch per turn keeps them apart, while moving it along without turning runs the threads into each other.
+#[test]
+fn a_threaded_pair_made_through_connect_screws_together() {
+    let (mut model, mut shown, mut names) = (Model::empty(), HashMap::new(), Vec::new());
+    for (kind, inputs) in [
+        ("cylinder", json!({ "radius": "5 mm", "height": "20 mm" })),
+        (
+            "tube",
+            json!({ "outer_radius": "10 mm", "inner_radius": "5 mm", "height": "20 mm" }),
+        ),
+    ] {
+        let (name, shape) = scad::rebuild::create_primitive(&mut model, kind, inputs).unwrap();
+        let id = model.payload["bodies"].as_array().unwrap().last().unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let shape: scad::rebuild::Shape = Rc::new(shape);
+        shown.insert(id, shape);
+        names.push(name);
+    }
+    let [rod, nut] = [&names[0], &names[1]].map(|n| shown_by_name(&model, &shown, n));
+    let round = |shape: &occt::Shape, internal: bool| {
+        (0..occt::faces(shape).unwrap().len() as u32)
+            .find(|&i| {
+                let data = occt::cylinder_data(&occt::sub_face(shape, i).unwrap()).unwrap();
+                data.cylindrical && data.internal == internal && (data.radius - 5.0).abs() < 1e-6
+            })
+            .unwrap()
+    };
+    let before = [occt::volume(&rod), occt::volume(&nut)];
+    let report = model
+        .add_threaded_connection(
+            (&names[0], round(&rod, false)),
+            (&names[1], round(&nut, true)),
+            json!({ "designation": "", "clearance": "normal", "form": "printed", "length": "0" }),
+            &[],
+            &shown,
+        )
+        .unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    let [bolt, nut] = [&names[0], &names[1]].map(|n| {
+        let body = report.bodies.iter().find(|body| &body.name == n).unwrap();
+        body.shape.clone().unwrap()
+    });
+    assert!((occt::volume(&bolt) - before[0]).abs() > 10.0);
+    assert!((occt::volume(&nut) - before[1]).abs() > 10.0);
+    // The closest printed size for a 10 mm joint is P10, 2.5 mm a turn (data/threads/printed.json). The rod is turned
+    // by `turn` degrees and moved `along` its axis.
+    let message = model.steps().pop().unwrap().message;
+    assert_eq!(message.as_deref(), Some("P10 threaded pair"));
+    let pitch = 2.5;
+    let meeting = |turn: f64, along: f64| {
+        let turned =
+            occt::trsf_rotation(&[0.0, 0.0, 0.0], &[0.0, 0.0, 1.0], turn.to_radians()).unwrap();
+        let turned = occt::transform_shape(&bolt, &turned, true).unwrap();
+        let moved =
+            occt::transform_shape(&turned, &occt::trsf_translation(&[0.0, 0.0, along]), true)
+                .unwrap();
+        shared(&moved, &nut)
+    };
+    // As built they're already meshed.
+    let rest = meeting(0.0, 0.0);
+    assert!(rest < 0.05, "overlap as built: {rest} mm³");
+    // Right-hand threads: a turn anticlockwise (about +Z) moves a thread +Z.
+    for turn in [180.0, 360.0] {
+        let shared = meeting(turn, pitch * turn / 360.0);
+        assert!(shared < 0.05, "screwed {turn}°: {shared} mm³");
+    }
+    assert!(
+        meeting(0.0, pitch / 2.0) > 1.0,
+        "the threads don't hold it along the axis"
+    );
 }

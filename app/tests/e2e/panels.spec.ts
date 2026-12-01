@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test'
 import { addBox, expect, launch, test } from './helpers'
 
 /** A tool by its command search name, with the face or parts to choose first, if it needs them. */
-const tools: { name: string; face?: string; parts?: string[] }[] = [
+const tools: { name: string; face?: string; parts?: string[]; joint?: string }[] = [
   { name: 'Shape' }, { name: 'Measure' }, { name: 'Move' }, { name: 'Rotate' }, { name: 'Scale' }, { name: 'Mirror' },
   { name: 'Rectangular Pattern' }, { name: 'Circular Pattern' }, { name: 'Combine' }, { name: 'Split' }, { name: 'Draft' },
   { name: 'Fillet' }, { name: 'Chamfer' }, { name: 'Hinge' }, { name: 'Clip Joint' }, { name: 'Threaded Connection' },
@@ -12,7 +12,9 @@ const tools: { name: string; face?: string; parts?: string[] }[] = [
   { name: 'Section Replace' }, { name: 'Print check' }, { name: 'Fit & Clearance' },
   { name: 'Hole', face: 'Box · Top' }, { name: 'Shell', face: 'Box · Top' }, { name: 'Text', face: 'Box · Top' },
   { name: 'Face Texture', face: 'Box · Top' }, { name: 'Offset Plane', face: 'Box · Top' }, { name: 'Vent', face: 'Box · Top' },
-  { name: 'Stack & Place', face: 'Box2 · Bottom' }, { name: 'Align', parts: ['Box', 'Box2'] }, { name: 'Connect', parts: ['Box', 'Box2'] }
+  { name: 'Stack & Place', face: 'Box2 · Bottom' }, { name: 'Align', parts: ['Box', 'Box2'] }, { name: 'Connect', parts: ['Box', 'Box2'] },
+  // The two longest joint panels, with everything under More… open.
+  { name: 'Connect', parts: ['Box', 'Box2'], joint: 'Screws' }, { name: 'Connect', parts: ['Box', 'Box2'], joint: 'Hook & slot' }
 ]
 
 /** What is wrong with the open panel: scroll areas inside it, and main buttons out of reach. */
@@ -58,7 +60,7 @@ for (const { size, scale } of [{ size: '800x600', scale: 1 }, { size: '1600x1000
     await expect(page.getByTestId('engine-status')).toContainText('24000 mm³')
     await addBox(page, '60')
     const wrong: string[] = []
-    for (const { name, face, parts } of tools) {
+    for (const { name, face, parts, joint } of tools) {
       await page.keyboard.press('Escape')
       await closeBeside(page)
       await page.getByRole('button', { name: 'More actions' }).click()
@@ -88,11 +90,15 @@ for (const { size, scale } of [{ size: '800x600', scale: 1 }, { size: '1600x1000
       }
       await entry.click()
       await expect(search).toHaveCount(0)
+      if (joint) {
+        await page.getByRole('region', { name: 'Connect' }).getByRole('button', { name: joint, exact: true }).click()
+        await page.getByRole('form', { name: 'Clip Joint' }).getByText('More…').click()
+      }
       // Once it has settled: a panel is placed again as what it holds arrives.
       let found: string[] = ['not checked']
       await expect.poll(async () => (found = await faults(page)).length, { timeout: 2000 }).toBe(0).catch(() => {})
-      for (const fault of found) wrong.push(`${name}: ${fault}`)
-      if (process.env.PANEL_SHOTS) await page.screenshot({ path: `${process.env.PANEL_SHOTS}/${size}-${scale}-${name.replace(/\W+/g, '-')}.png` })
+      for (const fault of found) wrong.push(`${joint ?? name}: ${fault}`)
+      if (process.env.PANEL_SHOTS) await page.screenshot({ path: `${process.env.PANEL_SHOTS}/${size}-${scale}-${(joint ?? name).replace(/\W+/g, '-')}.png` })
     }
     expect(wrong).toEqual([])
   })
