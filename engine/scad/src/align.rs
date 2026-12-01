@@ -143,6 +143,40 @@ impl Frame {
     }
 }
 
+/// A flat face's middle, its two directions (the joints' and holes' places are measured along them), its normal, and
+/// how far it reaches along each from the middle: the lowest of both, then the highest.
+pub(crate) struct FaceFrame {
+    pub(crate) center: V,
+    pub(crate) u: V,
+    pub(crate) v: V,
+    pub(crate) normal: V,
+    pub(crate) extent: [f64; 4],
+}
+
+impl FaceFrame {
+    pub(crate) fn point(&self, u: f64, v: f64) -> V {
+        std::array::from_fn(|i| self.center[i] + self.u[i] * u + self.v[i] * v)
+    }
+
+    /// A point on the face as its two numbers.
+    pub(crate) fn place(&self, point: V) -> [f64; 2] {
+        let from: V = std::array::from_fn(|i| point[i] - self.center[i]);
+        [dot(from, self.u), dot(from, self.v)]
+    }
+}
+
+pub(crate) fn face_frame(shape: &occt::Shape, index: u32) -> Result<FaceFrame, StepError> {
+    let frame = planar_frame(&Face::read(shape, index)?)?;
+    let [(low_u, high_u), (low_v, high_v)] = [frame.x_bounds, frame.y_bounds];
+    Ok(FaceFrame {
+        center: frame.center,
+        u: frame.x_axis,
+        v: frame.y_axis,
+        normal: frame.normal,
+        extent: [low_u, low_v, high_u, high_v],
+    })
+}
+
 /// The low and high corner (x, y, z, then x, y, z) of the shape's own geometry. `occt::bounds` measures the
 /// display mesh once a part has been drawn, and is then off by up to the mesh's tolerance on round parts.
 pub fn exact_bounds(shape: &occt::Shape) -> Result<[f64; 6], String> {

@@ -222,7 +222,7 @@ test('a joint tool draws the parts it joins see-through, and every way out gives
   await expect(errors(page)).toHaveCount(0)
 })
 
-test('after the graphics context is lost and comes back, the view draws itself again without being touched', async () => {
+test('after the graphics context is lost and comes back, the view draws itself again without being touched', { tag: '@viewport' }, async () => {
   const { page } = await launch()
   await expect(page.getByTestId('engine-status')).toContainText('24000 mm³')
   const canvas = page.locator('canvas')

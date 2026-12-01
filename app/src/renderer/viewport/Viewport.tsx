@@ -388,9 +388,9 @@ export function Viewport(props: Props) {
       grown = true
       draw()
     })
-    /** Handles under the tool's panel are brought beside it by moving the view: as they appear, and whenever the panel
-     * changes size while it covers one, also after the user has turned the view. Never during a handle's drag, and not
-     * merely because the user turns the view. */
+    /** Handles under the tool's panel are brought beside it by moving the view: as they appear, after Fit view, and
+     * whenever the panel changes size while it covers one, also after the user has turned the view. Never during a
+     * handle's drag, and not merely because the user turns the view. */
     let cleared = ''
     const clearHandles = () => {
       const key = current.current.keepClear ?? ''
@@ -831,6 +831,8 @@ export function Viewport(props: Props) {
         camera.position.copy(controls.target).addScaledVector(new Vector3(1, -1, 1).normalize(),
           radius / Math.sin((camera.fov * Math.PI) / 360) * 1.15)
         controls.update()
+        // Fit view centres the model, maybe under a tool's panel: a joint's or hole's dots are brought out again.
+        grown = true
       }
       draw()
     }

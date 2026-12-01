@@ -11,6 +11,7 @@ pub mod evaluate;
 pub mod export;
 pub mod graph;
 mod hinge;
+mod hole_places;
 pub mod iges;
 pub mod measure;
 pub mod mesh_import;

@@ -52,6 +52,8 @@ export interface JointNote {
   /** The shared area along `u` and `v`: lowest u and v, then highest. */
   extent: [number, number, number, number]
   footprint: [number, number]; spots: JointSpot[]
+  /** Where the shown numbers are measured from, when it isn't the middle of `extent` (a hole's face: its own 0, 0). */
+  middle?: [number, number]
   /** Placed by hand, rather than laid out automatically. */
   byHand: boolean
 }
@@ -340,6 +342,8 @@ export interface HoleSettings extends Omit<ThreadSettings, 'length' | 'resize'> 
   countersink_diameter: string
   countersink_angle: string
   thread_length: string
+  /** The holes' places on the face as JSON pairs, from its middle; the middle when absent. */
+  positions?: string
 }
 export type FaceOperation =
   | { faceOperation: 'offset_plane'; settings: { distance: string } }
@@ -552,7 +556,7 @@ function isSavedStep(value: unknown): value is SavedStepEdit {
   const entries = Object.entries(changes)
   // A joint's hand-placed spots are a list: up to 64 pairs of numbers.
   return entries.length <= 16 && entries.every(([key, value]) => /^[a-z_]{1,32}$/.test(key) && typeof value === 'string' &&
-    value.length <= (key === 'anchors' ? 4096 : 256))
+    value.length <= (key === 'anchors' || key === 'positions' ? 4096 : 256))
 }
 
 function isTransformEdit(value: unknown): value is TransformEdit {
@@ -812,6 +816,9 @@ function isFaceEdit(value: unknown): value is FaceEdit {
       ['through', 'blind', 'to_object'].includes(h.depth_mode) &&
       [h.diameter, h.depth, h.counterbore_diameter, h.counterbore_depth,
         h.countersink_diameter, h.countersink_angle, h.thread_length].every(short) &&
+      (h.positions === undefined || (typeof h.positions === 'string' && h.positions.length <= 4096)) &&
+      // How places rate is a preview's question, asked by the engine's side; never the window's to send.
+      !('spots' in h) &&
       (h.depth_mode === 'to_object' ? isIndex(edit.untilBody) && edit.untilBody < MAX_BODIES : edit.untilBody === undefined) &&
       (edit.position === undefined || (Array.isArray(edit.position) && edit.position.length === 3 &&
         edit.position.every((value) => typeof value === 'number' && Number.isFinite(value))))

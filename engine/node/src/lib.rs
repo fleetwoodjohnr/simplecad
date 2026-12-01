@@ -451,6 +451,8 @@ pub struct MoreRepair {
 pub struct Pulled {
     pub project: Project,
     pub shape: Shape,
+    /// What the step reported for its preview, as JSON: a hole's rated places.
+    pub note: Option<String>,
 }
 
 /// A part placed on another's face, and (placed by face edges) the note the window drags and draws guides by, as JSON.
@@ -939,6 +941,7 @@ impl Project {
                 signatures: None,
             },
             shape: Shape::new(moved),
+            note: None,
         })
     }
 
@@ -1328,13 +1331,23 @@ impl Project {
                 inputs[flag] = serde_json::json!(value == "true");
             }
         }
+        // A hole's places on the face, and whether a preview asks how they rate.
+        if let Some(text) = inputs["positions"].as_str() {
+            inputs["positions"] = serde_json::from_str(text)
+                .map_err(|_| Error::from_reason("The hole's places couldn't be read."))?;
+        }
+        if let Some(value) = inputs["spots"].as_str() {
+            inputs["spots"] = serde_json::json!(value == "true");
+        }
         if let Some(position) = position {
             if position.len() != 3 || position.iter().any(|value| !value.is_finite()) {
                 return Err(Error::from_reason("Select a position on the face."));
             }
-            inputs["position"] = serde_json::json!(position);
+            // For a hole this is where the face was clicked: it goes in the middle unless the middle is empty.
+            let key = if kind == "hole" { "click" } else { "position" };
+            inputs[key] = serde_json::json!(position);
         }
-        let inner = scad::rebuild::create_face_feature(
+        let (inner, note) = scad::rebuild::create_noted_face_feature(
             &mut model,
             scad::align::PickedFace {
                 name: &body,
@@ -1356,6 +1369,7 @@ impl Project {
                 signatures: None,
             },
             shape: Shape::new(inner),
+            note: note.map(|note| note.to_string()),
         })
     }
 
@@ -1390,6 +1404,7 @@ impl Project {
                 signatures: None,
             },
             shape: Shape::new(pulled),
+            note: None,
         })
     }
 

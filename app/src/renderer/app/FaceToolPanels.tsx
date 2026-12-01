@@ -1,12 +1,13 @@
-import type { FaceOperation, HoleSettings, ModelResult, Vec3 } from '@/shared/engine-protocol'
+import type { FaceOperation, HoleSettings, JointNote, ModelResult, Vec3 } from '@/shared/engine-protocol'
+import type { Spots } from './jointSpots'
 import { HolePanel, ThreadPanel } from './HolePanel'
 import { OffsetPlanePanel, ResizePanel, ShellPanel, VentPanel } from './OffsetPlanePanel'
 import { TextPanel } from './TextPanel'
 import { TexturePanel } from './TexturePanel'
 
 /** The panel of the open face tool, new or a saved step History is editing. */
-export function FaceToolPanels({ tool, editing, busy, model, selected, holePosition, body, preset, saved, holeInitial, onChange, onCancel,
-  onPreview, onApply }: {
+export function FaceToolPanels({ tool, editing, busy, model, selected, holePosition, body, preset, saved, holeInitial, holeSpots,
+  holeNote, onHoleSpots, onChange, onCancel, onPreview, onApply }: {
   tool: FaceOperation['faceOperation']
   /** The saved step being edited, and its settings. */
   editing?: string
@@ -19,6 +20,10 @@ export function FaceToolPanels({ tool, editing, busy, model, selected, holePosit
   holePosition?: Vec3
   body?: number
   holeInitial?: Partial<HoleSettings>
+  /** The holes' places as moved, the preview's rating of them, and moving them. */
+  holeSpots?: Spots
+  holeNote?: JointNote
+  onHoleSpots: (spots: Spots | undefined) => void
   onChange: () => void
   onCancel: () => void
   onPreview: (operation: FaceOperation) => void
@@ -52,7 +57,7 @@ export function FaceToolPanels({ tool, editing, busy, model, selected, holePosit
       onPreview={(settings) => onPreview({ faceOperation: 'face_texture', settings })}
       onApply={(settings) => onApply({ faceOperation: 'face_texture', settings })} />}
     {model && tool === 'hole' && <HolePanel key={editing ?? 'new'} busy={busy} at={JSON.stringify([selected, holePosition])}
-      bodies={model.bodies} body={body} preset={preset} initial={holeInitial}
+      bodies={model.bodies} body={body} preset={preset} initial={holeInitial} spots={holeSpots} note={holeNote} onSpots={onHoleSpots}
       selected={saved || (selected !== undefined && !!model.shape.faces[selected]?.planar)}
       onChange={onChange} onCancel={onCancel}
       onPreview={(settings, untilBody) => onPreview({ faceOperation: 'hole', settings, untilBody, position: holePosition })}

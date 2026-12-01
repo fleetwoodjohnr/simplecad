@@ -740,6 +740,10 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   reproduced at 1024×728 and 800×600, where the test hadn't been run after placing was built (the macOS arm64 job
   was cancelled when Windows failed). Fixed with the clipboard below: the view now moves a joint's dots out from
   under its panel when they appear there or the panel grows over them, never during a drag.
+- **46691551734** (`1aca9ae`: clipboard): Windows passed, including joint placing and `clipboard.spec` (confirming the
+  panel fix above), as did Ubuntu and the Linux window tests. The Intel Mac, whose runner has no 3D graphics, failed
+  only the new redraw test, which lacked the `@viewport` tag that job skips (fixed with the holes). The macOS arm64
+  job never got a runner ("capacity constraints").
 
 ### Phase 4, Stack, 2026-12-01
 
@@ -998,4 +1002,31 @@ tests send keys straight into the window, past the macOS Edit menu.
 Screenshots of the part menu at 800×600 and 1024×728 in both themes, and the Clip panel's dots beside it.
 Local gate: 199 engine tests, typecheck, 98 unit tests, 189/189 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged.
+
+### Item 11: making holes on flat faces, 2026-12-01
+
+The brief's complaint reproduced first: a hole made after clicking a cylinder's top went where it was clicked,
+breaking out of its side (`holes.spec.ts` failed with the volume off by over 1000 mm³). A new hole now goes in the
+middle of the face; where the middle is empty (a ring, an L), where it was clicked. Places are saved on the face,
+measured from its middle, so they follow it when an earlier step moves the part; one step can drill several. Holes
+saved before, as a point in space, rebuild as before. The preview rates each place: off the face or on top of another
+(can't be drilled: Apply refuses with the same words, and waits in the window), breaking the edge, running into
+another, or leaving under 0.8 mm (warnings). Dots drag across the face with the joints' snapping, and positions are
+typed, added, copied, removed, mirrored, spaced evenly or centred; History's Edit has the same. Fit view now also
+brings a hole's or joint's dots out from under the panel.
+
+Tests: `holes.rs` (the middle and the ring fallback, several places, an old point-saved hole, every rating with Apply
+refusing, History moving places with a later fillet rebuilding), `holes.spec.ts` (the cylinder case; placing, typing,
+dragging, off the face, History and Undo), at 1024×728 and 800×600 too.
+
+Checked on the 15 old projects (read-only): a new hole on each part's three largest flat faces (154 faces) was
+accepted everywhere but on parts already blocked by a step to repair; points known to be on those faces measured
+within 1e-13 mm. A click from the display mesh can be off by more, so the face test allows 0.001 mm.
+
+Open for item 11: curved faces, snapping to the part's own points while dragging, and measuring from an edge or a
+picked point. Limit: ratings look at the face, not at other features behind it.
+
+Screenshots in both themes at 800×600 and 1024×728, every dot clear of the panel. Local gate: 207 engine tests,
+typecheck, 98 unit tests, 191/191 packaged window tests with `--fail-on-flaky-tests`, `oracle.mjs check` 15/15
+PASS, originals unchanged.
 

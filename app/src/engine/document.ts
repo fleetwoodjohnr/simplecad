@@ -96,7 +96,7 @@ export interface Project {
   importModel(data: Uint8Array, name: string, format: string, limit: number, visible: Shape[]): { project: Project; bodies: Body[] }
   pushPull(body: string, shape: Shape, face: number, distance: number): { project: Project; shape: Shape }
   addFaceFeature(shape: Shape, request: { kind: FaceOperation['faceOperation']; body: string; face: number
-    inputs: FaceOperation['settings']; position?: Vec3; target?: { name: string; shape: Shape } }): { project: Project; shape: Shape }
+    inputs: FaceOperation['settings']; position?: Vec3; target?: { name: string; shape: Shape } }): { project: Project; shape: Shape; note?: string | null }
   place(moving: Shape, target: Shape, request: StackRequest): { project: Project; shape: Shape; note?: string | null }
   stackContact(parts: Shape[], target: Shape, targetFace: number, concentric: boolean): { part: number; face: number }
   connectFaces(first: Shape, second: Shape, threaded: boolean): number[] | null
@@ -383,7 +383,7 @@ export class EngineDocument {
       'sectionTarget' in edit ? { sectionTarget: edit.sectionTarget, sectionReplacement: edit.sectionReplacement, inputs: edit.inputs } :
       'editStepId' in edit ? this.rated(this.resolveStepSettings(edit)) :
       'sketchSolid' in edit ? { sketchSolid: edit.sketchSolid } :
-      'shapeKind' in edit ? { shapeKind: edit.shapeKind, values: edit.values } : this.resolve(edit)
+      'shapeKind' in edit ? { shapeKind: edit.shapeKind, values: edit.values } : this.ratedHole(this.resolve(edit))
     const state = this.prepare(step)
     const shown = this.show(state.bodies)
     const shape = 'moving' in step ? { ...shown, contact: this.displayFace(step.moving, state.bodies) } : shown
@@ -925,9 +925,16 @@ export class EngineDocument {
     return this.placesJoints(edit.editStepId) ? { ...edit, changes: { ...edit.changes, spots: 'true' } } : edit
   }
 
+  /** A hole's preview asks how each of its places rates. */
+  private ratedHole(step: ReturnType<EngineDocument['resolve']>): ReturnType<EngineDocument['resolve']> {
+    return 'faceOperation' in step && step.faceOperation === 'hole'
+      ? { ...step, settings: { ...step.settings, spots: 'true' } as unknown as typeof step.settings } : step
+  }
+
+  /** Whether the step places things by spots: a joint's (rails have none), or a hole's. */
   private placesJoints(stepId: string): boolean {
     const step = this.current.project.steps().find((step) => step.id === stepId)
-    return step?.kind === 'clip_joint' && step.faceSettings?.rails === undefined
+    return step?.kind === 'hole' || (step?.kind === 'clip_joint' && step.faceSettings?.rails === undefined)
   }
 
   private resolveStepSettings({ editStepId, changes }: SavedStepEdit): SavedStepEdit {
@@ -1149,8 +1156,11 @@ export class EngineDocument {
       if (hole?.untilBody !== undefined && (!target?.shape || hole.untilBody === body)) {
         throw new Error('Choose a different body to stop drilling at.')
       }
-      next = project.addFaceFeature(shape, { kind: step.faceOperation, body: bodies[body].name, face: step.face,
+      const made = project.addFaceFeature(shape, { kind: step.faceOperation, body: bodies[body].name, face: step.face,
         inputs: step.settings, position: hole?.position, target: target?.shape ? { name: target.name, shape: target.shape } : undefined })
+      // A previewed hole rates its places (`{joints}`).
+      if (made.note) stepNote = made.note
+      next = made
     }
     else next = project.pushPull(bodies[body].name, shape, step.face, step.distance)
     return { bodies: bodies.map((b, i) => i === body ? { ...b, shape: next.shape } : b), project: next.project, stepNote }

@@ -3,13 +3,13 @@
 import { MAX_SPOTS, type JointNote } from '@/shared/engine-protocol'
 
 export type Spots = [number, number][]
-type Face = Pick<JointNote, 'extent' | 'footprint'>
+type Face = Pick<JointNote, 'extent' | 'middle' | 'footprint'>
 
 const rounded = (value: number) => Math.round(value * 100) / 100 || 0
 /** The middle of the area where the parts meet. Positions are saved from the middle of the second part's face, which
  * needn't be there: the parts may only share a corner of it. */
-export const middleOf = ({ extent }: Pick<JointNote, 'extent'>): [number, number] =>
-  [rounded((extent[0] + extent[2]) / 2), rounded((extent[1] + extent[3]) / 2)]
+export const middleOf = ({ extent, middle }: Pick<JointNote, 'extent' | 'middle'>): [number, number] =>
+  middle ?? [rounded((extent[0] + extent[2]) / 2), rounded((extent[1] + extent[3]) / 2)]
 /** The same place: a rating belongs to a joint only while it is where it was rated. */
 export const sameSpot = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6
 
@@ -32,7 +32,7 @@ function freeSpot(spots: Spots, from: [number, number], { extent, footprint }: F
 
 /** A dragged joint catches on the shared area's middle line, or in line with another joint or that joint's mirror
  * image across it, within `reach` mm along each of the face's two directions. */
-export function snapSpot(spot: [number, number], others: Spots, reach: [number, number], face: Pick<JointNote, 'extent'>): [number, number] {
+export function snapSpot(spot: [number, number], others: Spots, reach: [number, number], face: Pick<JointNote, 'extent' | 'middle'>): [number, number] {
   const middle = middleOf(face)
   const catches = (axis: 0 | 1) => {
     const lines = [middle[axis], ...others.flatMap((other) => [other[axis], rounded(2 * middle[axis] - other[axis])])]
@@ -49,7 +49,7 @@ export const removeSpot = (spots: Spots, index: number): Spots => spots.filter((
 
 /** Each joint's mirror image across the shared area's middle line (`axis` 0 flips u, 1 flips v), where there isn't
  * one. */
-export function mirrorSpots(spots: Spots, axis: 0 | 1, face: Pick<JointNote, 'extent'>): Spots {
+export function mirrorSpots(spots: Spots, axis: 0 | 1, face: Pick<JointNote, 'extent' | 'middle'>): Spots {
   const middle = middleOf(face)[axis]
   const flipped = (value: number) => rounded(2 * middle - value)
   const all = [...spots]

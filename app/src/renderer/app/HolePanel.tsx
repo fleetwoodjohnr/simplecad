@@ -1,5 +1,7 @@
-import { useState } from 'react'
-import type { BodyInfo, HoleSettings, ThreadSettings } from '@/shared/engine-protocol'
+import { useEffect, useRef, useState } from 'react'
+import type { BodyInfo, HoleSettings, JointNote, ThreadSettings } from '@/shared/engine-protocol'
+import { anyUnfit, JointPositions } from './JointPositions'
+import type { Spots } from './jointSpots'
 import fits from '../../../../data/fits.json'
 import metric from '../../../../data/threads/iso_metric.json'
 import printed from '../../../../data/threads/printed.json'
@@ -71,11 +73,12 @@ function ExpressionField({ label, value, onChange, placeholder, first }: {
   </label>
 }
 
-/** Apply and Cancel; the result previews by itself whenever `live` (the settings and where) changes. */
-function FaceActions({ enabled, live, onPreview, onCancel }: { enabled: boolean; live: string; onPreview: () => void; onCancel: () => void }) {
+/** Apply and Cancel; the result previews by itself whenever `live` (the settings and where) changes. `blocked`: it
+ * previews, but Apply waits (a hole that can't be drilled). */
+function FaceActions({ enabled, blocked, live, onPreview, onCancel }: { enabled: boolean; blocked?: boolean; live: string; onPreview: () => void; onCancel: () => void }) {
   useLivePreview(live, enabled, onPreview)
   return <div className="panel-actions flex gap-2">
-    <Btn type="submit" size="sm" variant="primary" disabled={!enabled}>Apply</Btn>
+    <Btn type="submit" size="sm" variant="primary" disabled={!enabled || blocked}>Apply</Btn>
     <Btn type="button" size="sm" onClick={onCancel}>Cancel</Btn>
   </div>
 }
@@ -90,8 +93,13 @@ interface FacePanelProps {
   onCancel: () => void
 }
 
-export function HolePanel({ bodies, body, preset, initial, selected, at, busy, onChange, onCancel, onPreview, onApply }: FacePanelProps & {
+export function HolePanel({ bodies, body, preset, initial, selected, at, busy, spots, note, onSpots, onChange, onCancel, onPreview, onApply }: FacePanelProps & {
   bodies: BodyInfo[]; body?: number
+  /** The holes' places, when moved from where the face's middle (or the saved step) puts them ([]: back to the middle). */
+  spots?: Spots
+  /** The preview's rating of the places. */
+  note?: JointNote
+  onSpots: (spots: Spots | undefined) => void
   /** Settings to start from (a threaded hole that matches a thread), under any saved ones. */
   initial?: Partial<HoleSettings>
   onPreview: (settings: HoleSettings, untilBody?: number) => void
@@ -105,12 +113,23 @@ export function HolePanel({ bodies, body, preset, initial, selected, at, busy, o
   const until = settings.depth_mode === 'to_object' ? target : undefined
   const enabled = selected && !!settings.diameter.trim() &&
     (settings.depth_mode !== 'to_object' || !!preset || (until !== undefined && until !== body))
-  const submit = (run: typeof onApply) => { if (enabled && !busy) run(settings, until) }
+  const placed = spots?.length ? spots : undefined
+  const sent: HoleSettings = spots ? { ...settings, positions: JSON.stringify(spots) } : settings
+  const unfit = !!note && anyUnfit(note, placed)
+  const submit = (run: typeof onApply) => { if (enabled && !busy) run(sent, until) }
+  // A dragged hole is rated as it moves, not only once it rests.
+  const latest = useRef(() => {})
+  latest.current = () => { if (spots) submit(onPreview) }
+  useEffect(() => latest.current(), [JSON.stringify(spots)])
   return <form aria-label="Hole" className="shrink-0 text-xs"
-    onSubmit={(event) => { event.preventDefault(); submit(onApply) }}>
+    onSubmit={(event) => { event.preventDefault(); if (!unfit) submit(onApply) }}>
     <fieldset disabled={busy} className="grid gap-2">
       {!selected && <p>Select a flat face.</p>}
       {field('diameter', 'Diameter', undefined, true)}
+      {selected && note && <JointPositions noun="hole" note={note} spots={placed ?? note.spots.map((spot) => spot.uv)}
+        byHand={placed ? placed.length > 1 || placed[0].some((value) => value !== 0) : !spots && note.byHand} busy={busy}
+        // Back to the middle: a new hole goes where it first would; a saved one is set there.
+        onChange={(next) => { onSpots(next ?? (preset ? [] : undefined)); onChange() }} />}
       <label className="grid gap-1">Depth mode
         <select className={inputCls} value={settings.depth_mode}
           onChange={(event) => values({ depth_mode: event.target.value as HoleSettings['depth_mode'] })}>
@@ -148,7 +167,7 @@ export function HolePanel({ bodies, body, preset, initial, selected, at, busy, o
         {field('thread_length', 'Threaded length')}
       </>}
       </More>
-      <FaceActions enabled={enabled && !busy} live={JSON.stringify([settings, until, at])} onCancel={onCancel} onPreview={() => submit(onPreview)} />
+      <FaceActions enabled={enabled && !busy} blocked={unfit} live={JSON.stringify([sent, until, at])} onCancel={onCancel} onPreview={() => submit(onPreview)} />
     </fieldset>
   </form>
 }

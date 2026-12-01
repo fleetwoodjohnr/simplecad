@@ -120,6 +120,8 @@ export function App() {
   /** The joints placed by hand, in the open Clip tool and in History's edit of a joint ([] there: automatic). */
   const [clipSpots, setClipSpots] = useState<Spots>()
   const [stepSpots, setStepSpots] = useState<Spots>()
+  /** The Hole tool's places, once moved. */
+  const [holeSpots, setHoleSpots] = useState<Spots>()
   const spotDrag = useRef<{ before?: Spots; from: Spots } | undefined>(undefined)
   const spotDrop = useRef<{ index: number; spots: Spots; before?: Spots } | undefined>(undefined)
   const [clipFits, setClipFits] = useState<Record<string, number>>()
@@ -426,7 +428,8 @@ export function App() {
     if (revision === undefined) return
     const saved = savedFaceRequest(operation)
     if (saved) {
-      if (Object.keys(saved.changes).length) livePreview(() => previewSavedStep(revision, saved))
+      // A hole's edit is previewed even unchanged: that rates its places, whose dots it shows.
+      if (Object.keys(saved.changes).length || faceStep?.kind === 'hole') livePreview(() => previewSavedStep(revision, saved))
     } else if (selected !== undefined) {
       livePreview(() => previewFace(revision, { face: selected, ...operation }))
     }
@@ -1226,9 +1229,12 @@ export function App() {
 
   // Whose joints the dots place: the open Clip tool's, or those of the joint History is editing (rails have none).
   const editedStep = editingMove ? model?.steps.find((step) => step.id === editingMove && !step.undone) : undefined
-  const spotting = clip && clipPicks.length === 2 ? { spots: clipSpots, set: setClipSpots, history: false }
+  const spotting = clip && clipPicks.length === 2 ? { spots: clipSpots, set: setClipSpots, history: false, noun: 'joint', key: clipPicks.join() }
     : editedStep?.kind === 'clip_joint' && editedStep.faceSettings && editedStep.faceSettings.rails === undefined
-      ? { spots: stepSpots, set: setStepSpots, history: true } : undefined
+      ? { spots: stepSpots, set: setStepSpots, history: true, noun: 'joint', key: editedStep.id }
+      // The Hole tool's places, new or a saved step's.
+      : faceTool === 'hole' && (editingFace || selected !== undefined)
+        ? { spots: holeSpots, set: setHoleSpots, history: false, noun: 'hole', key: `hole ${editingFace ?? selected}` } : undefined
   const joints = spotting ? preview?.joints : undefined
   const shownSpots: Spots = !joints ? [] : spotting?.spots?.length ? spotting.spots : joints.spots.map((spot) => spot.uv)
   /** A dropped dot whose rating says it won't fit goes back where it was, and says why. */
@@ -1244,6 +1250,7 @@ export function App() {
   useEffect(() => settleDrop(), [joints])
   useEffect(() => { setClipSpots(undefined); spotDrop.current = undefined }, [clipPicks])
   useEffect(() => { setStepSpots(undefined); spotDrop.current = undefined }, [editingMove])
+  useEffect(() => { setHoleSpots(undefined); spotDrop.current = undefined }, [selected, faceTool, editingFace])
 
   // 0.2.0's handles on the model: a clicked edge's round (letting go applies), and Split's plane (it sets the position).
   const lengthText = (mm: number) => `${format.format(displayLength(mm, unit))} ${unit}`
@@ -1299,11 +1306,11 @@ export function App() {
     shownSpots.forEach((uv, i) => {
       const rated = joints.spots[i]
       modelHandles.push({
-        key: `joint-${i}`, label: `Drag joint ${i + 1}`,
+        key: `${spotting.noun}-${i}`, label: `Drag ${spotting.noun} ${i + 1}`,
         at: [joints.origin.map((c, k) => c + uv[0] * joints.u[k] + uv[1] * joints.v[k]) as Vec3],
         across: [joints.u, joints.v],
         tone: rated && sameSpot(rated.uv, uv) ? rated.status : undefined,
-        reading: (moved) => `Joint ${i + 1} moved ${lengthText(moved)}`,
+        reading: (moved) => `${spotting.noun === 'hole' ? 'Hole' : 'Joint'} ${i + 1} moved ${lengthText(moved)}`,
         onAcross: (du, dv, commit, reach) => {
           // The first move places every joint where the automatic layout had it, so only this one moves.
           spotDrag.current ??= { before: spotting.spots, from: shownSpots }
@@ -1771,6 +1778,7 @@ export function App() {
               onApply={(edit) => mutate(() => createShape(revision, edit), true)} />}
             {faceTool && <FaceToolPanels tool={faceTool} editing={editingFace} busy={busy} model={model} selected={selected}
               holePosition={holePosition} body={movingBody} preset={faceStep?.faceSettings} saved={!!faceStep} holeInitial={holeInitial}
+              holeSpots={holeSpots} holeNote={spotting?.noun === 'hole' ? joints : undefined} onHoleSpots={setHoleSpots}
               onChange={keepPreview} onCancel={cancelFaceTool} onPreview={showFacePreview} onApply={commitFace} />}
             {model && repairStep && missingInput && <RepairForm bodies={model.bodies} faces={model.shape.faces} step={repairStep.name}
               missing={missingInput} more={moreMissing} busy={busy} selected={selected} body={repairBody} onBody={setRepairBody}
@@ -1890,7 +1898,7 @@ export function App() {
               setSelectedEdge(edges.length ? { edges, point } : undefined)
             } : undefined}
             handles={modelHandles.length ? modelHandles : undefined}
-            keepClear={spotting && joints ? (spotting.history ? editingMove : clipPicks.join()) : undefined}
+            keepClear={spotting && joints ? spotting.key : undefined}
             plane={splitPlane && { centre: splitPlane.centre, normal: splitPlane.normal, size: splitPlane.size }}
             onOpenBody={idle && ready ? openPart : undefined}
             chosen={combining && transformBody !== undefined ? [transformBody] : connected ? [connected[0]] : chosenBodies}

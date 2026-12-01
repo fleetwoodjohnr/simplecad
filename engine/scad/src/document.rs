@@ -653,10 +653,16 @@ impl Model {
             updated["inputs"]["style"].as_str(),
             Some("dovetail" | "t_rail" | "tongue_groove")
         );
-        if updated["type"] == "clip_joint" && !rails {
-            if let Some(text) = changes.remove("anchors") {
+        // A joint's spots, or a hole's places on its face.
+        let spot_key = match updated["type"].as_str() {
+            Some("clip_joint") if !rails => Some("anchors"),
+            Some("hole") => Some("positions"),
+            _ => None,
+        };
+        if let Some(key) = spot_key {
+            if let Some(text) = changes.remove(key) {
                 let list = serde_json::from_str(&text)
-                    .map_err(|_| "A clip anchor could not be read.".to_string())?;
+                    .map_err(|_| "A position on the face could not be read.".to_string())?;
                 placed = Some(read_anchors(&list)?);
             }
             for key in ["spots", "apart"] {
@@ -697,10 +703,23 @@ impl Model {
         for key in asked {
             inputs.insert(key.into(), json!(true));
         }
-        if let Some(placed) = placed {
-            let placement = if placed.is_empty() { "auto" } else { "manual" };
-            inputs.insert("placement".into(), json!(placement));
-            inputs.insert("anchors".into(), json!(placed));
+        match placed {
+            // No places left: a hole goes back to the middle of its face, a joint is laid out again.
+            Some(placed) if spot_key == Some("positions") => {
+                let placed = if placed.is_empty() {
+                    vec![[0.0, 0.0]]
+                } else {
+                    placed
+                };
+                inputs.remove("position");
+                inputs.insert("positions".into(), json!(placed));
+            }
+            Some(placed) => {
+                let placement = if placed.is_empty() { "auto" } else { "manual" };
+                inputs.insert("placement".into(), json!(placement));
+                inputs.insert("anchors".into(), json!(placed));
+            }
+            None => {}
         }
         if updated["type"] == "clip_joint"
             && updated["inputs"]["clip_version"] == 2
@@ -3248,7 +3267,7 @@ fn arrangement_picks(feature: &Value, settings: &mut HashMap<String, String>) {
 /// `DependencyGraph.dependents`: `ids` and every step downstream of them.
 /// Hand-placed joint spots: up to 64 pairs of numbers on the target face, measured from its centre.
 fn read_anchors(value: &Value) -> Result<Vec<[f64; 2]>, String> {
-    let error = || "A clip anchor could not be read.".to_string();
+    let error = || "A position on the face could not be read.".to_string();
     let list = value
         .as_array()
         .filter(|list| list.len() <= 64)

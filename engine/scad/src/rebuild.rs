@@ -714,9 +714,21 @@ pub fn create_face_feature(
     model: &mut Model,
     picked: crate::align::PickedFace<'_>,
     kind: &str,
-    mut inputs: Value,
+    inputs: Value,
     target: Option<FaceTarget<'_>>,
 ) -> Result<occt::UniquePtr<occt::Shape>, String> {
+    create_noted_face_feature(model, picked, kind, inputs, target).map(|(shape, _)| shape)
+}
+
+/// `create_face_feature`, with what the step reported for its preview: a hole's rated places. A hole asked for without
+/// a place goes in the middle of the face, or, when that's empty, where it was clicked (`click`).
+pub fn create_noted_face_feature(
+    model: &mut Model,
+    picked: crate::align::PickedFace<'_>,
+    kind: &str,
+    mut inputs: Value,
+    target: Option<FaceTarget<'_>>,
+) -> Result<(occt::UniquePtr<occt::Shape>, Option<Value>), String> {
     let label = match kind {
         "text" => "Text",
         "face_texture" => "Face Texture",
@@ -742,6 +754,23 @@ pub fn create_face_feature(
         inputs["delta"] = json!((delta * 1000.0).round() / 1000.0);
     }
     let kernel = |error: occt::Exception| error.what().to_owned();
+    if kind == "hole"
+        && let Some(fields) = inputs.as_object_mut()
+    {
+        let click = fields.remove("click").and_then(|click| {
+            let values: Vec<f64> = click.as_array()?.iter().filter_map(Value::as_f64).collect();
+            <[f64; 3]>::try_from(values).ok()
+        });
+        // A curved face has no frame; drilling it says so.
+        if !fields.contains_key("positions")
+            && !fields.contains_key("position")
+            && let Ok(frame) = crate::align::face_frame(picked.shape, picked.index)
+        {
+            let face = occt::sub_face(picked.shape, picked.index).map_err(kernel)?;
+            let place = crate::hole_places::first_place(&face, &frame, click)?;
+            fields.insert("positions".into(), json!([place]));
+        }
+    }
     let mark = occt::face_fingerprint(picked.shape, picked.index).map_err(kernel)?;
     let face = model.face_ref(picked.name, picked.index, json!({
         "kind": "face", "geometry": mark.geometry, "measure": mark.measure, "center": mark.center,
@@ -819,6 +848,7 @@ pub fn create_face_feature(
     } else {
         None
     };
+    let note = ctx.note.take();
     let message = ctx.into_message();
     if let Some((designation, internal)) = thread_metadata {
         feature["inputs"]["designation"] = json!(designation);
@@ -833,8 +863,12 @@ pub fn create_face_feature(
             }
         }
     }
+    // Asking how the places rate is only ever a preview's.
+    if let Some(fields) = feature["inputs"].as_object_mut() {
+        fields.remove("spots");
+    }
     model.record_body_feature(picked.name, feature, label, Made::Brep(brep), &message)?;
-    Ok(geometry)
+    Ok((geometry, note))
 }
 
 fn move_geometry(
@@ -1413,8 +1447,8 @@ fn edge_finish(ctx: &Context) -> Result<Shape, StepError> {
 
 fn drill(ctx: &Context) -> Result<Shape, StepError> {
     let shape = ctx.shape("body")?;
-    let (source, face) = ctx.face("face")?;
-    let face = occt::sub_face(&source, face).map_err(kernel)?;
+    let (source, index) = ctx.face("face")?;
+    let face = occt::sub_face(&source, index).map_err(kernel)?;
     let plane = occt::plane_frame(&face).map_err(kernel)?;
     if !plane.planar {
         return Err(failed(
@@ -1436,51 +1470,7 @@ fn drill(ctx: &Context) -> Result<Shape, StepError> {
     let diameter = thread
         .as_ref()
         .map_or(diameter, |thread| diameter.max(thread.bore_diameter()));
-    let position = if let Some(values) = ctx
-        .input("position")
-        .and_then(Value::as_array)
-        .filter(|v| !v.is_empty())
-    {
-        let values: Vec<_> = values.iter().filter_map(Value::as_f64).collect();
-        <[f64; 3]>::try_from(values)
-            .map_err(|_| failed("The drill point needs three coordinates."))?
-    } else {
-        plane.center
-    };
     let inward = plane.normal.map(|n| -n);
-    let bounds = occt::bounds(&shape).map_err(kernel)?;
-    let span = (0..3)
-        .map(|i| (bounds[i + 3] - bounds[i]).powi(2))
-        .sum::<f64>()
-        .sqrt()
-        + 10.0;
-    let depth = match ctx
-        .input("depth_mode")
-        .and_then(Value::as_str)
-        .unwrap_or("through")
-    {
-        "through" => span,
-        "to_object" => {
-            let name = ctx.input("until").map(alias).unwrap_or_default();
-            if let Some(target) = ctx.bodies.get(&name) {
-                let hit = occt::first_ray_hit(target, &position, &inward).map_err(kernel)?;
-                if hit > 0.0 {
-                    hit
-                } else {
-                    ctx.set_message(format!(
-                        "The hole never reaches '{name}', so it goes all the way through."
-                    ));
-                    span
-                }
-            } else {
-                ctx.set_message(
-                    "No body was given to stop at, so the hole goes all the way through.".into(),
-                );
-                span
-            }
-        }
-        _ => length("depth", 10.0)?,
-    };
     let (cap, cap_depth, tapered) = match style {
         "counterbore" => (
             length("counterbore_diameter", diameter * 1.8)?,
@@ -1498,20 +1488,117 @@ fn drill(ctx: &Context) -> Result<Shape, StepError> {
     if matches!(style, "counterbore" | "countersink") && (cap <= 0.0 || cap_depth <= 0.0) {
         return Err(failed("The hole's recess needs positive dimensions."));
     }
-    let spec = occt::HoleCut {
-        position,
-        inward,
-        diameter,
-        depth,
-        cap_diameter: cap,
-        cap_depth,
-        tapered,
+    let bounds = occt::bounds(&shape).map_err(kernel)?;
+    let span = (0..3)
+        .map(|i| (bounds[i + 3] - bounds[i]).powi(2))
+        .sum::<f64>()
+        .sqrt()
+        + 10.0;
+    // One hole at `position` in `body`.
+    let hole = |body: &Shape, position: [f64; 3]| -> Result<Shape, StepError> {
+        let depth = match ctx
+            .input("depth_mode")
+            .and_then(Value::as_str)
+            .unwrap_or("through")
+        {
+            "through" => span,
+            "to_object" => {
+                let name = ctx.input("until").map(alias).unwrap_or_default();
+                if let Some(target) = ctx.bodies.get(&name) {
+                    let hit = occt::first_ray_hit(target, &position, &inward).map_err(kernel)?;
+                    if hit > 0.0 {
+                        hit
+                    } else {
+                        ctx.set_message(format!(
+                            "The hole never reaches '{name}', so it goes all the way through."
+                        ));
+                        span
+                    }
+                } else {
+                    ctx.set_message(
+                        "No body was given to stop at, so the hole goes all the way through."
+                            .into(),
+                    );
+                    span
+                }
+            }
+            _ => length("depth", 10.0)?,
+        };
+        let spec = occt::HoleCut {
+            position,
+            inward,
+            diameter,
+            depth,
+            cap_diameter: cap,
+            cap_depth,
+            tapered,
+        };
+        let cut = occt::hole_cut(body, &spec).map_err(kernel)?;
+        match &thread {
+            Some(thread) => thread.drill(ctx, &cut, &spec),
+            None => Ok(Rc::new(cut)),
+        }
     };
-    let cut = occt::hole_cut(&shape, &spec).map_err(kernel)?;
-    match thread {
-        Some(thread) => thread.drill(ctx, &cut, &spec),
-        None => Ok(Rc::new(cut)),
+    let Some(places) = ctx.input("positions").and_then(Value::as_array) else {
+        // As SimpleCAD saved holes before: one, at a point in the model.
+        let position = if let Some(values) = ctx
+            .input("position")
+            .and_then(Value::as_array)
+            .filter(|v| !v.is_empty())
+        {
+            let values: Vec<_> = values.iter().filter_map(Value::as_f64).collect();
+            <[f64; 3]>::try_from(values)
+                .map_err(|_| failed("The drill point needs three coordinates."))?
+        } else {
+            plane.center
+        };
+        return hole(&shape, position);
+    };
+    let places: Vec<[f64; 2]> = places
+        .iter()
+        .map(|place| match place.as_array().map(Vec::as_slice) {
+            Some([u, v]) => u
+                .as_f64()
+                .zip(v.as_f64())
+                .filter(|(u, v)| u.is_finite() && v.is_finite())
+                .map(|(u, v)| [u, v]),
+            _ => None,
+        })
+        .collect::<Option<_>>()
+        .filter(|places: &Vec<_>| !places.is_empty() && places.len() <= crate::hole_places::MOST)
+        .ok_or_else(|| failed("A hole's places couldn't be read."))?;
+    let frame = crate::align::face_frame(&source, index)?;
+    let radius = diameter.max(cap) / 2.0;
+    // A preview rates every place and drills those it can; otherwise one that can't be drilled stops the step.
+    let survey = crate::align::truthy(ctx.input("spots"));
+    let ratings = crate::hole_places::rate(&face, &frame, &places, radius, survey);
+    if !survey && let Some(refused) = ratings.iter().find(|rated| rated.rating == 2) {
+        return Err(failed(refused.why.clone()));
     }
+    if survey {
+        let spots: Vec<Value> = places
+            .iter()
+            .zip(&ratings)
+            .map(|(&[u, v], rated)| {
+                let status = ["ok", "thin", "invalid"][usize::from(rated.rating)];
+                json!({ "uv": [u, v], "at": frame.point(u, v), "along": frame.u,
+                    "status": status, "why": rated.why })
+            })
+            .collect();
+        ctx.set_note(
+            json!({ "joints": { "origin": frame.center, "u": frame.u, "v": frame.v,
+            "normal": frame.normal, "extent": frame.extent, "middle": [0.0, 0.0],
+            "footprint": [2.0 * radius, 2.0 * radius],
+            "byHand": places != [[0.0, 0.0]], "spots": spots } }),
+        );
+    }
+    let mut drilled = shape.clone();
+    for (&[u, v], rated) in places.iter().zip(&ratings) {
+        if rated.rating < 2 {
+            drilled = hole(&drilled, frame.point(u, v))?;
+        }
+    }
+    Ok(drilled)
 }
 
 /// `BooleanFeature`: Join, Cut or Intersect, one target body against one or more tools.
