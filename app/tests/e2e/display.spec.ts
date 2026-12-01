@@ -84,7 +84,10 @@ test('a click goes through an X-ray part to the part inside it, and choosing a s
   const { page } = await launch()
   await nested(page)
   await chooseNothing(page)
-  const inside = await partAt(page, 1)
+  // Box2's own point. partAt's step aside is for a pull handle; on a small screen it lands on Box's top edge, and a
+  // click that near an edge takes the edge.
+  const [aside, y] = await partAt(page, 1)
+  const inside: [number, number] = [aside - 20, y]
   // Solid, the outer box takes the click.
   await page.mouse.click(...inside)
   await expect(part(page, 'Box')).toHaveAttribute('aria-pressed', 'true')
