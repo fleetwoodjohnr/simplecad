@@ -844,6 +844,25 @@ impl Project {
         })
     }
 
+    /// The faces Connect would join `first` and `second` on, as [first's, second's]: the largest touching flat
+    /// faces, or with `threaded` a shaft and a hole on one axis; None when there are none to suggest.
+    #[napi]
+    pub fn connect_faces(
+        &self,
+        first: &Shape,
+        second: &Shape,
+        threaded: bool,
+    ) -> Result<Option<Vec<u32>>> {
+        let found = if threaded {
+            scad::connect::threaded_faces(&first.inner, &second.inner)
+                .map(|pairs| pairs.first().map(|&(a, b)| vec![a, b]))
+        } else {
+            scad::connect::contact_faces(&first.inner, &second.inner)
+                .map(|pairs| pairs.first().map(|pair| vec![pair.a, pair.b]))
+        };
+        found.map_err(Error::from_reason)
+    }
+
     /// The face a new Stack of `parts` onto face `target_face` of `target` sets down.
     #[napi]
     pub fn stack_contact(

@@ -1,6 +1,6 @@
 import { Fragment, type RefObject } from 'react'
 import {
-  AlignStartVertical, ArrowUpFromLine, Bolt, Box, Boxes, CircleDot, Combine, Ellipsis, EyeOff, Grid3x3, Layers, LayoutGrid, Magnet, Move, PenLine,
+  AlignStartVertical, ArrowUpFromLine, Link, Bolt, Box, Boxes, CircleDot, Combine, Ellipsis, EyeOff, Grid3x3, Layers, LayoutGrid, Magnet, Move, PenLine,
   Rotate3d, Ruler, Scaling, Scissors, SquareDashed, SquareMinus, SquareRoundCorner, SquareSlash, Spline, Trash2, Type,
   Ungroup, Paperclip, type LucideIcon
 } from 'lucide-react'
@@ -20,7 +20,7 @@ export const barLabel = (id: BarTool) => id in labels ? labels[id as keyof typeo
 const icons: Partial<Record<BarTool, LucideIcon>> = {
   hole: CircleDot, sketch: PenLine, text: Type, shell: Box, thread: Spline, fillet: SquareRoundCorner, chamfer: SquareSlash,
   measure: Ruler, move: Move, rotate: Rotate3d, scale: Scaling, split: Scissors, hide: EyeOff, delete: Trash2,
-  subtract: SquareMinus, join: Combine, intersect: Layers, group: Boxes, ungroup: Ungroup, stack: Magnet, lineUp: AlignStartVertical, clipJoint: Paperclip,
+  subtract: SquareMinus, join: Combine, intersect: Layers, group: Boxes, ungroup: Ungroup, stack: Magnet, lineUp: AlignStartVertical, connect: Link, clipJoint: Paperclip,
   arrange: LayoutGrid, combine: Combine, faceTexture: Grid3x3, offsetPlane: SquareDashed, threadTogether: Spline, matchingPart: Bolt
 }
 
@@ -31,7 +31,7 @@ const lists: Record<SelectionKind, [BarTool[], BarTool[]]> = {
   // The edge form leads (Round or Bevel, a size, its handle on the edge); the full Fillet and Chamfer panels are behind ⋯.
   edge: [['measure'], ['fillet', 'chamfer']],
   part: [['move', 'rotate', 'scale', 'split', 'measure', 'hide', 'delete'], ['mirror', 'rectangularPattern', 'circularPattern', 'draft']],
-  parts: [['subtract', 'join', 'intersect', 'group', 'stack', 'lineUp', 'clipJoint'], ['arrange', 'hinge', 'threadedConnection', 'sectionReplace', 'hide', 'delete']],
+  parts: [['subtract', 'join', 'intersect', 'group', 'stack', 'lineUp', 'connect'], ['arrange', 'sectionReplace', 'hide', 'delete']],
   manyParts: [['arrange', 'lineUp', 'subtract', 'join', 'group', 'stack'], ['intersect', 'hide', 'delete']],
   group: [['ungroup', 'move', 'rotate', 'hide', 'delete'], ['arrange']],
   // A shaft and a hole clicked on two parts (0.2.0's threaded pair), and a face once the project has a thread.

@@ -42,6 +42,7 @@ export const commands = {
   pushPull: { label: 'Push/Pull' },
   stack: { label: 'Stack & Place' },
   lineUp: { label: 'Align' },
+  connect: { label: 'Connect' },
   arrange: { label: 'Arrange' },
   measure: { label: 'Measure' },
   printCheck: { label: 'Print check' },

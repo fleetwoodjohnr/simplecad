@@ -1,0 +1,278 @@
+//! Connect (brief §6) finds where two parts could join: touching flat faces, or a shaft in a hole.
+
+use scad::connect::{contact_faces, threaded_faces};
+use scad::document::Model;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+fn moved(shape: &occt::Shape, by: [f64; 3]) -> occt::UniquePtr<occt::Shape> {
+    occt::transform_shape(shape, &occt::trsf_translation(&by), true).unwrap()
+}
+
+fn center(shape: &occt::Shape, face: u32) -> [f64; 3] {
+    occt::faces(shape).unwrap()[face as usize].center
+}
+
+type Shown = HashMap<String, scad::rebuild::Shape>;
+
+/// Two boxes made in a model, with their shapes as the window shows them, and their names.
+fn two_boxes(first: Value, second: Value) -> (Model, Shown, Vec<String>) {
+    let mut model = Model::empty();
+    let mut shown = HashMap::new();
+    let mut names = Vec::new();
+    for inputs in [first, second] {
+        let (name, shape) = scad::rebuild::create_primitive(&mut model, "box", inputs).unwrap();
+        let id = model.payload["bodies"].as_array().unwrap().last().unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        shown.insert(id, Rc::new(shape));
+        names.push(name);
+    }
+    (model, shown, names)
+}
+
+fn shown_by_name(model: &Model, shown: &Shown, name: &str) -> scad::rebuild::Shape {
+    let id = model.payload["bodies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|body| body["name"] == name)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    shown[id].clone()
+}
+
+/// A snap tab with the window's defaults on faces `a` and `b` of two boxes made from `first` and `second`, left where
+/// they are.
+fn snap_tab(first: Value, second: Value, a: u32, b: u32) -> Result<(), String> {
+    let (mut model, shown, names) = two_boxes(first, second);
+    let inputs = json!({ "style": "snap_tab", "male": "a", "size": "medium", "retention": "standard",
+        "material": "petg", "clearance": "0.15", "clearance_preset": "snug", "depth_clearance": "0.3",
+        "min_wall": "0.8", "lead_in": "0.4", "count": 0, "spacing": "80", "edge_offset": "1", "seat": false });
+    let report = model.add_clip_joint((&names[0], a), (&names[1], b), inputs, &[], &shown)?;
+    match report.failures.values().next() {
+        Some(error) => Err(error.clone()),
+        None => Ok(()),
+    }
+}
+
+/// A 40 × 30 × 20 box, and a 20 × 20 × 10 one against its right side.
+#[test]
+fn touching_faces_are_found_and_the_pair_takes_a_clip() {
+    let big = occt::make_box(40.0, 30.0, 20.0).unwrap();
+    let small = moved(&occt::make_box(20.0, 20.0, 10.0).unwrap(), [40.0, 5.0, 5.0]);
+    let found = contact_faces(&small, &big).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!((found[0].area - 200.0).abs() < 0.5, "{found:?}");
+    assert!((center(&small, found[0].a)[0] - 40.0).abs() < 1e-6);
+    assert!((center(&big, found[0].b)[0] - 40.0).abs() < 1e-6);
+    // The pair the finder names is one a joint can be cut on, where the parts stand.
+    snap_tab(
+        json!({ "width": "20 mm", "depth": "20 mm", "height": "10 mm", "x": "40 mm", "y": "5 mm", "z": "5 mm" }),
+        json!({ "width": "40 mm", "depth": "30 mm", "height": "20 mm" }),
+        found[0].a,
+        found[0].b,
+    )
+    .unwrap();
+}
+
+/// Apart, back to back or only touching along a sliver: nothing is suggested.
+#[test]
+fn faces_that_do_not_meet_are_not_suggested() {
+    let big = occt::make_box(40.0, 30.0, 20.0).unwrap();
+    let apart = moved(&occt::make_box(20.0, 20.0, 10.0).unwrap(), [41.0, 5.0, 5.0]);
+    assert!(contact_faces(&apart, &big).unwrap().is_empty());
+    // Their faces on x = 40 face the same way, side by side in y: they don't meet.
+    let beside = moved(
+        &occt::make_box(10.0, 10.0, 10.0).unwrap(),
+        [30.0, 40.0, 0.0],
+    );
+    assert!(contact_faces(&beside, &big).unwrap().is_empty());
+    // Touching over 0.02 × 10 mm only.
+    let sliver = moved(
+        &occt::make_box(10.0, 10.0, 10.0).unwrap(),
+        [40.0, 29.98, 0.0],
+    );
+    assert!(contact_faces(&sliver, &big).unwrap().is_empty());
+}
+
+/// Two contacts: the larger first. A face with a hole through it counts only what is there.
+#[test]
+fn the_largest_contact_comes_first_and_holes_do_not_count() {
+    // An L: a base and a wall on its end. A block sits in the corner, touching both.
+    let base = occt::make_box(40.0, 20.0, 5.0).unwrap();
+    let wall = moved(&occt::make_box(5.0, 20.0, 30.0).unwrap(), [0.0, 0.0, 5.0]);
+    let mut both = occt::shapes_new();
+    occt::shapes_push(both.pin_mut(), &wall);
+    let l = occt::combine(0, &base, &both, 0.0).unwrap();
+    let block = moved(&occt::make_box(30.0, 20.0, 10.0).unwrap(), [5.0, 0.0, 5.0]);
+    let found = contact_faces(&block, &l).unwrap();
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(
+        (found[0].area - 600.0).abs() < 0.5 && (found[1].area - 200.0).abs() < 0.5,
+        "{found:?}"
+    );
+    // A hole 10 across through the block's bottom takes its share off the contact.
+    let drill = moved(&occt::make_cylinder(5.0, 20.0).unwrap(), [20.0, 10.0, 0.0]);
+    let mut tools = occt::shapes_new();
+    occt::shapes_push(tools.pin_mut(), &drill);
+    let holed = occt::combine(1, &block, &tools, 0.0).unwrap();
+    let found = contact_faces(&holed, &l).unwrap();
+    let hole = std::f64::consts::PI * 25.0;
+    assert!((found[0].area - (600.0 - hole)).abs() < 1.0, "{found:?}");
+}
+
+#[test]
+fn a_shaft_in_a_hole_on_one_axis_is_found() {
+    let shaft = occt::make_cylinder(10.0, 30.0).unwrap();
+    let tube = moved(
+        &occt::make_tube(16.0, 10.3, 20.0).unwrap(),
+        [0.0, 0.0, 15.0],
+    );
+    let found = threaded_faces(&shaft, &tube).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let (a, b) = found[0];
+    let data = |s: &occt::Shape, f| occt::cylinder_data(&occt::sub_face(s, f).unwrap()).unwrap();
+    assert!(!data(&shaft, a).internal && data(&tube, b).internal);
+    // Either way round.
+    assert_eq!(threaded_faces(&tube, &shaft).unwrap(), vec![(b, a)]);
+    // Off the axis, past the end, or far too big a hole: not suggested.
+    assert!(
+        threaded_faces(&shaft, &moved(&tube, [2.0, 0.0, 0.0]))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        threaded_faces(&shaft, &moved(&tube, [0.0, 0.0, 20.0]))
+            .unwrap()
+            .is_empty()
+    );
+    let wide = moved(
+        &occt::make_tube(20.0, 14.0, 20.0).unwrap(),
+        [0.0, 0.0, 15.0],
+    );
+    assert!(threaded_faces(&shaft, &wide).unwrap().is_empty());
+}
+
+/// Every clip and rail joint Connect offers, with its starting settings, between two blocks sharing a 60 × 30 face:
+/// both parts are cut or grown, and assembled they don't overlap.
+#[test]
+fn every_gallery_clip_changes_both_parts_and_assembles_without_overlap() {
+    let base = json!({ "male": "a", "size": "medium", "retention": "standard", "material": "petg",
+        "clearance": "0.15", "clearance_preset": "snug", "depth_clearance": "0.3", "min_wall": "0.8",
+        "lead_in": "0.4", "count": 0, "spacing": "80", "edge_offset": "1", "seat": false });
+    let rails = json!({ "rails": 2, "insertion": "", "female_mode": "auto", "stop": true, "detent": true,
+        "rail_width": "8", "rail_height": "3", "rail_angle": "15", "rail_length": "0" });
+    // As ConnectPanel's JOINTS give them.
+    for (name, extra) in [
+        ("Snap tab", json!({ "style": "snap_tab" })),
+        (
+            "Retaining clip",
+            json!({ "style": "snap_tab", "retention": "firm", "removal_angle": "60" }),
+        ),
+        ("Tab & slot", json!({ "style": "tab_slot" })),
+        ("Printed connector", json!({ "style": "connector" })),
+        (
+            "Dovetail",
+            json!({ "style": "dovetail", "clearance_preset": "sliding", "clearance": "0.3", "slide": rails }),
+        ),
+        (
+            "T-rail",
+            json!({ "style": "t_rail", "clearance_preset": "sliding", "clearance": "0.3", "slide": rails }),
+        ),
+        (
+            "Tongue & groove",
+            json!({ "style": "tongue_groove", "clearance_preset": "sliding", "clearance": "0.3", "slide": rails }),
+        ),
+    ] {
+        let mut inputs = base.clone();
+        for (key, value) in extra.as_object().unwrap() {
+            inputs[key] = value.clone();
+        }
+        let (mut model, shown, names) = two_boxes(
+            json!({ "width": "20 mm", "depth": "60 mm", "height": "30 mm", "x": "40 mm" }),
+            json!({ "width": "40 mm", "depth": "60 mm", "height": "30 mm" }),
+        );
+        let [a, b] = [&names[0], &names[1]].map(|n| shown_by_name(&model, &shown, n));
+        let pair = contact_faces(&a, &b).unwrap()[0];
+        let before = [occt::volume(&a), occt::volume(&b)];
+        let report = model
+            .add_clip_joint(
+                (&names[0], pair.a),
+                (&names[1], pair.b),
+                inputs,
+                &[],
+                &shown,
+            )
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(report.failures.is_empty(), "{name}: {:?}", report.failures);
+        let after: Vec<Rc<occt::UniquePtr<occt::Shape>>> = names
+            .iter()
+            .map(|n| {
+                report
+                    .bodies
+                    .iter()
+                    .find(|body| &body.name == n)
+                    .unwrap()
+                    .shape
+                    .clone()
+                    .unwrap()
+            })
+            .collect();
+        for (i, shape) in after.iter().enumerate() {
+            assert!(
+                (occt::volume(shape) - before[i]).abs() > 1.0,
+                "{name}: part {i} is unchanged"
+            );
+        }
+        if name == "Retaining clip" {
+            // The steeper ramp reaches the saved step, and the tab it cuts differs from a firm snap tab's.
+            let step = model.payload["features"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap();
+            assert_eq!(step["inputs"]["removal_angle"], "60");
+            let firm = clipped_volume(json!({ "style": "snap_tab", "retention": "firm" }), &base);
+            assert!((occt::volume(&after[0]) - firm).abs() > 1e-3, "{firm}");
+        }
+        let mut other = occt::shapes_new();
+        occt::shapes_push(other.pin_mut(), &after[1]);
+        let overlap = occt::combine(2, &after[0], &other, 0.0)
+            .map(|shape| occt::volume(&shape))
+            .unwrap_or(0.0);
+        assert!(overlap < 0.01, "{name}: {overlap} mm³ overlap");
+    }
+}
+
+/// The first block's volume after joining the gallery's two blocks with `base` and `extra`.
+fn clipped_volume(extra: Value, base: &Value) -> f64 {
+    let mut inputs = base.clone();
+    for (key, value) in extra.as_object().unwrap() {
+        inputs[key] = value.clone();
+    }
+    let (mut model, shown, names) = two_boxes(
+        json!({ "width": "20 mm", "depth": "60 mm", "height": "30 mm", "x": "40 mm" }),
+        json!({ "width": "40 mm", "depth": "60 mm", "height": "30 mm" }),
+    );
+    let [a, b] = [&names[0], &names[1]].map(|n| shown_by_name(&model, &shown, n));
+    let pair = contact_faces(&a, &b).unwrap()[0];
+    let report = model
+        .add_clip_joint(
+            (&names[0], pair.a),
+            (&names[1], pair.b),
+            inputs,
+            &[],
+            &shown,
+        )
+        .unwrap();
+    let body = report
+        .bodies
+        .iter()
+        .find(|body| body.name == names[0])
+        .unwrap();
+    occt::volume(body.shape.as_ref().unwrap())
+}

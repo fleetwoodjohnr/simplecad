@@ -3,7 +3,7 @@ import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Redo2, Search, Trash2, Undo2
 import type { DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { displayLength } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
-import { deletePlan, remove, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
+import { deletePlan, remove, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
 import { Ribbon } from './Ribbon'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
@@ -19,6 +19,7 @@ import { ArrangePanel, type ArrangeRole } from './ArrangePanel'
 import { SectionReplacePanel } from './SectionReplacePanel'
 import { StepSettingsPanel } from './StepSettingsPanel'
 import { LineUpPanel } from './LineUpPanel'
+import { ConnectPanel, type Joint } from './ConnectPanel'
 import { PrintCheckPanel } from './PrintCheckPanel'
 import { FitPanel } from './FitPanel'
 import { HingePanel } from './HingePanel'
@@ -40,7 +41,7 @@ import { MatchingPartPanel } from './MatchingPartPanel'
 import { PreferencesDialog } from './PreferencesDialog'
 import { usePreferences, useTheme } from './preferences'
 import { blocksPull, blocksStack, keptOnRestart, keptOnSelect, leavesIdle, toolOf, type ActiveTool, type ProfileTool, type ToolOf, type ToolType } from './activeTool'
-import { faceLabel, format, pickKey, pointReadings, sketchPlane } from './describe'
+import { faceLabel, format, pickKey, pointReadings, sketchPlane, facesMeet } from './describe'
 import { defaultStack, StackPanel, stackDragOf, stackFace, stackGuidesOf } from './StackTool'
 import { useNudge } from './useNudge'
 import { useShortcuts } from './useShortcuts'
@@ -479,7 +480,8 @@ export function App() {
     setHingeEdge(edge)
     const fixed = edgeBody(edge)
     if (hingeSwing === undefined || hingeSwing === fixed) {
-      setHingeSwing(model?.bodies.findIndex((body, index) => index !== fixed && body.visible && !body.empty))
+      const other = toolOf(tool, 'hinge')?.connect?.find((body) => body !== fixed)
+      setHingeSwing(other ?? model?.bodies.findIndex((body, index) => index !== fixed && body.visible && !body.empty))
     }
   }
   /** In Measure, an edge itself, or the corner at the end of it nearest the click. */
@@ -625,6 +627,13 @@ export function App() {
   // Stack moves the chosen parts, or the part of the chosen face; there must be somewhere else to put them.
   const stackPick = chosenBodies.length ? chosenBodies : movingBody === undefined ? [] : [movingBody]
   const shownParts = new Set(model?.shape.faces.map((face) => face.body))
+  // Connect joins two parts: those of two clicked faces, the two chosen, or the only two shown.
+  const clicked = pickedFaces.map((face) => model?.shape.faces[face]?.body)
+  const twoFaces = pickedFaces.length === 2 && clicked[0] !== undefined && clicked[1] !== undefined && clicked[0] !== clicked[1]
+  const chosenShown = chosenBodies.filter((body) => shownParts.has(body))
+  const connectBodies: [number, number] | undefined = twoFaces ? [clicked[0]!, clicked[1]!]
+    : chosenShown.length === 2 ? [chosenShown[0], chosenShown[1]]
+    : !chosenBodies.length && shownParts.size === 2 ? [...shownParts] as [number, number] : undefined
   const canStack = ready && !blocksStack(tool) && stackPick.some((body) => shownParts.has(body)) &&
     (stackPick.length > 1 ? shownParts.size > 1 : [...shownParts].some((body) => body !== stackPick[0]))
   // A face pattern's preview drags as one: the move, along the face's U, V and normal, goes into its offsets.
@@ -773,6 +782,54 @@ export function App() {
     if (!lineUp) return
     clearPreview()
     setTool(undefined)
+  }
+  const closeConnect = () => {
+    if (tool?.type !== 'connect') return
+    clearPreview()
+    setTool(undefined)
+  }
+  /** Opens the joint chosen in Connect on its two parts, with the faces already clicked, or found where the parts
+   * touch (a shaft in a hole for Threaded). */
+  const chooseJoint = (choice: Joint, bodies: [number, number], picked?: [number, number]) => {
+    if (revision === undefined) return
+    const open = (faces: number[]) => {
+      setSelected(undefined)
+      if (choice.tool === 'hinge') {
+        setHingeEdge(undefined)
+        setHingeSwing(undefined)
+        setTool({ type: 'hinge', entry: bodies, connect: bodies, hingeType: choice.type })
+      } else if (choice.tool === 'thread') {
+        setThreadPicks(faces)
+        setTool({ type: 'threadPair', entry: bodies, connect: bodies })
+      } else {
+        setClipPicks(faces)
+        // Faces that already meet, found or clicked, leave the parts where they are; otherwise the first part is seated
+        // on the second.
+        const met = faces.length === 2 && !!model && facesMeet(model.shape.faces[faces[0]], model.shape.faces[faces[1]])
+        setTool({ type: 'clip', entry: bodies, connect: bodies, preset: { ...choice.inputs, ...(met ? { seat: false } : {}) } })
+        void window.simplecad.readCalibration().then((calibration) => setClipFits(calibration.fits), () => setClipFits(undefined))
+      }
+    }
+    clearPreview()
+    if (picked || choice.tool === 'hinge') {
+      open(picked ?? [])
+      return
+    }
+    // Nothing opens if the user has moved on while the faces were being found.
+    const asked = live.current.token
+    void connectFaces(revision, bodies, choice.tool === 'thread').then((found) => {
+      if (live.current.token !== asked) return
+      open(found ?? [])
+      if (!found) setNotice(choice.tool === 'thread' ? 'No shaft sits in a hole yet: click the shaft, then its hole.'
+        : 'No flat faces of these parts meet closely enough for a joint: click the face on each where they should join.')
+    }, (failure: Error) => setError(failure.message))
+  }
+  const backToJoints = (bodies: [number, number]) => {
+    closeClip()
+    closeHinge()
+    closeThreadPair()
+    setSelected(undefined)
+    setTool({ type: 'connect', bodies })
   }
   const startStack = () => {
     if (!model) return
@@ -963,6 +1020,13 @@ export function App() {
     arrange: { enabled: canTransform && model.bodies.filter((body) => body.visible && !body.empty).length > 1,
       hint: 'Show two or more bodies first', run: () => openArrange() },
     stack: { enabled: canStack && !stack, hint: 'Select the parts to move', run: startStack },
+    connect: { enabled: ready && !blocksStack(tool) && !!connectBodies, hint: 'Choose the two parts to join',
+      run: () => {
+        const bodies = connectBodies!
+        const faces = twoFaces ? [pickedFaces[0], pickedFaces[1]] as [number, number] : undefined
+        select()
+        setTool({ type: 'connect', bodies, faces })
+      } },
     lineUp: { enabled: ready && !lineUp && !blocksStack(tool) && lineUpItems.length > 1, hint: 'Choose two or more parts',
       run: () => { clearPreview(); setDistance(''); setTool({ type: 'lineUp' }) } },
     sketch: { enabled: canUseFaceTool, run: () => void openSketch() },
@@ -1064,7 +1128,6 @@ export function App() {
       : chosenBodies.length === 2 ? ['parts' as const] : chosenBodies.length > 2 ? ['manyParts' as const] : [])
   ]
   const several = ready && idle && !blocked && chosenBodies.length >= 2
-  const twoFaces = pickedFaces.length === 2 && model?.shape.faces[pickedFaces[0]]?.body !== model?.shape.faces[pickedFaces[1]]?.body
   const barActions: BarActions = {
     ...actions,
     subtract: { enabled: several, hint: 'Choose the part to cut, then the cutter', run: () => openCombine('cut') },
@@ -1232,6 +1295,7 @@ export function App() {
     closeSection()
     closeMeasure()
     closeLineUp()
+    closeConnect()
     // Draft, a History step's settings and a repair close too.
     setTool(undefined)
     setRepairing(undefined)
@@ -1356,6 +1420,7 @@ export function App() {
   const jointBodies = !joint ? [] : [...new Set([...(jointPicks.length < 2 ? joint.entry : []), ...jointPicks]
     .filter((b): b is number => b !== undefined && b >= 0))]
   const jointView = joint && jointBodies.length ? { bodies: jointBodies, mode: joint.view ?? 'xray' as const } : undefined
+  const connected = joint?.connect ?? (tool?.type === 'connect' ? tool.bodies : undefined)
   const modes = model ? effectiveModes(model.bodies.map((body) => body.key), views, jointView) : []
 
   /** A point Measure picked. One on a surface or an edge was taken from the on-screen mesh: the engine moves it onto
@@ -1481,10 +1546,13 @@ export function App() {
                 faces: constructPicks.faces, edges: constructPicks.edges,
                 inputs: construction.kind === 'plane_through_points' ? { ...values, points: constructPicks.points } : values }))}
               onEdit={(changes) => mutate(() => editSavedStep(revision, { editStepId: construction.editing!, changes }))} />}
+            {model && tool?.type === 'connect' && <ConnectPanel names={[model.bodies[tool.bodies[0]]?.name ?? '', model.bodies[tool.bodies[1]]?.name ?? '']}
+              busy={busy} onChoose={(choice) => chooseJoint(choice, tool.bodies, choice.tool === 'hinge' ? undefined : tool.faces)} onCancel={closeConnect} />}
+            {joint?.connect && <button type="button" className="justify-self-start text-text-2 underline" disabled={busy} onClick={() => backToJoints(joint.connect!)}>All joint types</button>}
             {model && threadPair && revision !== undefined && (() => {
               const request = (inputs: ThreadedConnectionEdit['threadedConnection']['inputs'], align: boolean) =>
                 ({ threadedConnection: { faces: [threadPicks[0], threadPicks[1]] as [number, number], align, inputs } })
-              return <ThreadedConnectionPanel busy={busy}
+              return <ThreadedConnectionPanel key={tool?.type === 'threadPair' ? String(tool.connect) : ''} busy={busy}
                 picked={threadPicks.map((face) => model.shape.faces[face] ? faceLabel(model.shape.faces[face], model.bodies, unit) : 'Face')}
                 onClear={() => { setThreadPicks([]); setSelected(undefined); clearPreview() }} onChange={keepPreview} onCancel={closeThreadPair}
                 onPreview={(inputs, align) => livePreview(() => previewThreadedConnection(revision, request(inputs, align)))}
@@ -1496,7 +1564,8 @@ export function App() {
             })()}
             {model && clip && revision !== undefined && (() => {
               const request = (inputs: ClipJointEdit['clipJoint']['inputs']) => ({ clipJoint: { faces: [clipPicks[0], clipPicks[1]] as [number, number], inputs } })
-              return <ClipJointPanel busy={busy} fits={clipFits}
+              const open = toolOf(tool, 'clip')
+              return <ClipJointPanel key={JSON.stringify(open?.preset ?? null)} preset={open?.preset} busy={busy} fits={clipFits}
                 picked={clipPicks.map((face) => model.shape.faces[face] ? faceLabel(model.shape.faces[face], model.bodies, unit) : 'Face')}
                 onClear={() => { setClipPicks([]); setSelected(undefined); clearPreview() }} onChange={keepPreview} onCancel={closeClip}
                 onPreview={(inputs) => livePreview(() => previewClipJoint(revision, request(inputs)))}
@@ -1522,7 +1591,7 @@ export function App() {
             {model && hinge && revision !== undefined && (() => {
               const fixed = hingeEdge === undefined ? undefined : edgeBody(hingeEdge)
               const request = (inputs: HingeEdit['hinge']['inputs']) => ({ hinge: { edge: hingeEdge!, swinging: hingeSwing!, inputs } })
-              return <HingePanel busy={busy} edge={fixed === undefined ? undefined : `Along an edge of ${model.bodies[fixed]?.name}, which stays fixed.`}
+              return <HingePanel type={toolOf(tool, 'hinge')?.hingeType} busy={busy} edge={fixed === undefined ? undefined : `Along an edge of ${model.bodies[fixed]?.name}, which stays fixed.`}
                 parts={model.bodies.flatMap((body, index) => body.visible && !body.empty && index !== fixed ? [{ index, name: body.name }] : [])}
                 swinging={hingeSwing === -1 ? undefined : hingeSwing} onSwinging={setHingeSwing} onChange={keepPreview} onClose={closeHinge}
                 onPreview={(inputs) => livePreview(() => previewHinge(revision, request(inputs)))}
@@ -1662,7 +1731,7 @@ export function App() {
               : (measureKind === 'edge' || measureKind === 'vertex') && ready ? pickMeasureEdge
               : (constructionPhase === 'edges' || constructionPhase === 'points') && ready ? pickConstructionEdge : undefined}
             pickedEdges={arrange ? arrange.edges : edgeTool ? edgePicks : hinge ? hingeEdges : measureKind ? measuredEdges : selectedEdge ? selectedEdge.edges : measuredEdges}
-            toolOverlay={toolOpen && (arrange || transformKind || stack || lineUp) ? 'dock' : toolOpen}
+            toolOverlay={toolOpen && (arrange || transformKind || stack || lineUp || tool?.type === 'connect') ? 'dock' : toolOpen}
             overlay={toolOpen ? <section aria-label="Tool" data-tool-panel="" className="grid w-[min(18rem,calc(100vw-16px))] gap-2 overflow-y-auto rounded-xl border border-border bg-elev/95 p-3 text-xs shadow-lg backdrop-blur">{toolPanels}</section>
               : idle && model && (selectedFace || selectedEdge || chosenBodies.length || blocked) ? <div className="grid justify-items-start gap-1.5">
               {blocked && <section aria-label="Part can't change" className="max-w-sm rounded-xl border border-border bg-elev/95 p-2 text-xs shadow-lg backdrop-blur">
@@ -1693,13 +1762,15 @@ export function App() {
             handles={modelHandles.length ? modelHandles : undefined}
             plane={splitPlane && { centre: splitPlane.centre, normal: splitPlane.normal, size: splitPlane.size }}
             onOpenBody={idle && ready ? openPart : undefined}
-            chosen={combining && transformBody !== undefined ? [transformBody] : chosenBodies}
+            chosen={combining && transformBody !== undefined ? [transformBody] : connected ? [connected[0]] : chosenBodies}
             measurePoints={measureKind === 'point' && ready ? { points: measurePoints, format: (mm) => `${format.format(displayLength(mm, unit))} ${unit}`,
               onPick: pickSnap } : undefined}
             snaps={revision === undefined ? undefined : { load: (body) => readSnapPoints(revision, body),
               off: preferences.snapOff, radius: preferences.snapRadius,
               references: model?.steps.flatMap((step) => !step.undone && step.referencePoint ? [step.referencePoint] : []) ?? [] }}
-            roles={combining ? { kept: transformBody, tools: (bodyTool.tools ?? []).filter((tool) => tool !== transformBody), operation: bodyTool.operation ?? 'join' } : undefined}
+            roles={combining ? { kept: transformBody, tools: (bodyTool.tools ?? []).filter((tool) => tool !== transformBody), operation: bodyTool.operation ?? 'join' }
+              // A joint's two parts in two colours: the first tinted, the second drawn green.
+              : connected ? { kept: connected[0], tools: [connected[1]], operation: 'join' } : undefined}
             onSelect={(face, point, adding) => {
               if (!ready || shapePanel || sketchTool) return
               if (matchingPart) {

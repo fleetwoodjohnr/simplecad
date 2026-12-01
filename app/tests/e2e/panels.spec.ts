@@ -12,7 +12,7 @@ const tools: { name: string; face?: string; parts?: string[] }[] = [
   { name: 'Section Replace' }, { name: 'Print check' }, { name: 'Fit & Clearance' },
   { name: 'Hole', face: 'Box · Top' }, { name: 'Shell', face: 'Box · Top' }, { name: 'Text', face: 'Box · Top' },
   { name: 'Face Texture', face: 'Box · Top' }, { name: 'Offset Plane', face: 'Box · Top' }, { name: 'Vent', face: 'Box · Top' },
-  { name: 'Stack & Place', face: 'Box2 · Bottom' }, { name: 'Align', parts: ['Box', 'Box2'] }
+  { name: 'Stack & Place', face: 'Box2 · Bottom' }, { name: 'Align', parts: ['Box', 'Box2'] }, { name: 'Connect', parts: ['Box', 'Box2'] }
 ]
 
 /** What is wrong with the open panel: scroll areas inside it, and main buttons out of reach. */

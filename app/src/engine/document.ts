@@ -99,6 +99,7 @@ export interface Project {
     inputs: FaceOperation['settings']; position?: Vec3; target?: { name: string; shape: Shape } }): { project: Project; shape: Shape }
   place(moving: Shape, target: Shape, request: StackRequest): { project: Project; shape: Shape; note?: string | null }
   stackContact(parts: Shape[], target: Shape, targetFace: number, concentric: boolean): { part: number; face: number }
+  connectFaces(first: Shape, second: Shape, threaded: boolean): number[] | null
   addStack(request: StackRequest, also: string[], shown: { id?: string; name: string; shape: Shape }[]): State
   transform(body: string, shape: Shape, request: Transform): { project: Project; shape: Shape }
   /** The file, with the newest `undone` steps taken back and kept to redo. */
@@ -392,6 +393,21 @@ export class EngineDocument {
     const problems = new Set(note.problems.map((problem) => problem.name))
     const marked = this.shown(state.bodies).flatMap(({ body }) => problems.has(state.bodies[body].name) ? [body] : [])
     return { ...shape, arrangement: { ...note, marked } }
+  }
+
+  /** The display faces Connect would join `bodies` on, or null when none can be told. */
+  connectFaces(revision: number, bodies: [number, number], threaded: boolean): [number, number] | null {
+    this.checkRevision(revision)
+    const current = this.current.bodies
+    const [first, second] = bodies.map((body) => {
+      const shape = current[body]?.shape
+      if (!shape) throw new Error('Choose two parts with geometry to connect.')
+      return shape
+    })
+    const found = this.current.project.connectFaces(first, second, threaded)
+    if (!found) return null
+    const faces = bodies.map((body, i) => this.displayFace({ body, face: found[i] }, current))
+    return faces[0] === undefined || faces[1] === undefined ? null : [faces[0], faces[1]]
   }
 
   /** What deleting `target` would do to the steps that use it, or null when nothing does. Changes nothing. */

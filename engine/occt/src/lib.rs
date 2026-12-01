@@ -274,6 +274,14 @@ pub mod ffi {
         pub boundary_rings: Vec<u32>,
     }
 
+    /// Faces `a` of the first list and `b` of the second that touch, and the area they share.
+    #[derive(Debug, Clone, Copy)]
+    pub struct ContactPair {
+        pub a: u32,
+        pub b: u32,
+        pub area: f64,
+    }
+
     pub struct ClipOutput {
         pub first: UniquePtr<Shape>,
         pub second: UniquePtr<Shape>,
@@ -435,6 +443,8 @@ pub mod ffi {
             boundary: f64,
             depth: f64,
         ) -> Result<UniquePtr<Shape>>;
+        /// Touching flat faces of two parts' face lists, the largest shared area first.
+        fn contact_pairs(first: &Shapes, second: &Shapes) -> Result<Vec<ContactPair>>;
         fn clip_connectors(
             body_a: &Shape,
             body_b: &Shape,

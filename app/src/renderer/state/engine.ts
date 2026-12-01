@@ -205,6 +205,8 @@ export function previewStack(revision: number, edit: StackEdit): Promise<Display
 
 export const applyStack = (revision: number, edit: StackEdit) => send<ModelResult>({ op: 'applyStack', revision, ...edit }).then(accept)
 export const previewLineUp = (revision: number, edit: LineUpEdit) => send<DisplayShape>({ op: 'previewLineUp', revision, ...edit })
+export const connectFaces = (revision: number, bodies: [number, number], threaded: boolean) =>
+  send<[number, number] | null>({ op: 'connectFaces', revision, bodies, threaded })
 export const applyLineUp = (revision: number, edit: LineUpEdit) => send<ModelResult>({ op: 'applyLineUp', revision, ...edit }).then(accept)
 export const createShape = (revision: number, edit: ShapeEdit) => send<ModelResult>({ op: 'createShape', revision, ...edit }).then(accept)
 export const repairInput = (revision: number, edit: ReferenceRepair) => send<ModelResult>({ op: 'repairInput', revision, ...edit }).then(accept)

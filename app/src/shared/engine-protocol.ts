@@ -175,6 +175,8 @@ export interface ClipJointEdit {
     faces: [number, number]
     inputs: {
       style: 'snap_tab' | 'connector' | 'tab_slot' | typeof SLIDE_STYLES[number]; male: 'a' | 'b'
+      /** The snap's pull-off ramp, in degrees; the retention's own when absent. */
+      removal_angle?: string
       size: 'small' | 'medium' | 'large'; retention: 'easy' | 'standard' | 'firm'; material: 'pla' | 'petg'
       clearance: string; clearance_preset: 'snug' | 'sliding' | 'loose' | 'press'; depth_clearance: string; min_wall: string
       lead_in: string; count: number; spacing: string; edge_offset: string; seat: boolean
@@ -410,6 +412,8 @@ export type RendererCommand =
   | ({ op: 'preview' | 'apply'; revision: number } & PullEdit)
   | ({ op: 'previewStack' | 'applyStack'; revision: number } & StackEdit)
   | ({ op: 'previewLineUp' | 'applyLineUp'; revision: number } & LineUpEdit)
+  /** The faces Connect would join two parts on: touching flat faces, or a shaft in a hole. */
+  | { op: 'connectFaces'; revision: number; bodies: [number, number]; threaded: boolean }
   | ({ op: 'previewFace' | 'applyFace'; revision: number } & FaceEdit)
   | { op: 'measure'; revision: number; picks: MeasurePick[] }
   /** Each face: a hole (true), a shaft (false), or not round (null). */
@@ -456,7 +460,7 @@ export type RendererRequest = RendererCommand & { id: number }
 export interface EngineWarning { warning: 'autosave' | 'memory'; message: string }
 
 export type EngineResponse =
-  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | DeletePlan | SnapCandidate[] | Vec3 | null }
+  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | DeletePlan | SnapCandidate[] | Vec3 | [number, number] | null }
   | { id: number; ok: false; error: string }
 
 export const MAX_BODIES = 10_000
@@ -635,13 +639,14 @@ const isClipJoint = (value: unknown): value is ClipJointEdit => {
     ['', '+u', '-u', '+v', '-v'].includes(r.insertion!) && ['auto', 'cut', 'raised'].includes(r.female_mode!) &&
     typeof r.stop === 'boolean' && typeof r.detent === 'boolean' &&
     [r.rail_width, r.rail_height, r.rail_angle, r.rail_length].every(text) && Object.keys(r).length === 9
-  const extra = (i.slide === undefined ? 0 : 1) + (i.slid_apart === undefined ? 0 : 1)
+  const extra = (i.slide === undefined ? 0 : 1) + (i.slid_apart === undefined ? 0 : 1) + (i.removal_angle === undefined ? 0 : 1)
   return ['snap_tab', 'connector', 'tab_slot', ...SLIDE_STYLES].includes(i.style!) && (i.male === 'a' || i.male === 'b') &&
     ['small', 'medium', 'large'].includes(i.size!) && ['easy', 'standard', 'firm'].includes(i.retention!) &&
     ['pla', 'petg'].includes(i.material!) && ['snug', 'sliding', 'loose', 'press'].includes(i.clearance_preset!) &&
     [i.clearance, i.depth_clearance, i.min_wall, i.lead_in, i.spacing, i.edge_offset].every(text) &&
     Number.isInteger(i.count) && i.count! >= 0 && i.count! <= 64 && typeof i.seat === 'boolean' && slideOk &&
-    (i.slid_apart === undefined || (sliding && typeof i.slid_apart === 'boolean')) && Object.keys(i).length === 14 + extra
+    (i.slid_apart === undefined || (sliding && typeof i.slid_apart === 'boolean')) &&
+    (i.removal_angle === undefined || text(i.removal_angle)) && Object.keys(i).length === 14 + extra
 }
 const isHinge = (value: unknown): value is HingeEdit => {
   const hinge = (value as Partial<HingeEdit> | null)?.hinge
@@ -861,6 +866,7 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         ((m.op === 'preview' || m.op === 'apply') && isEdit(m)) ||
         ((m.op === 'previewFace' || m.op === 'applyFace') && isFaceEdit(m)) ||
         ((m.op === 'previewLineUp' || m.op === 'applyLineUp') && isLineUp(m.lineUp)) ||
+        (m.op === 'connectFaces' && isBodyList(m.bodies) && m.bodies.length === 2 && typeof m.threaded === 'boolean') ||
         ((m.op === 'previewStack' || m.op === 'applyStack') && (m.moving === undefined || isIndex(m.moving)) &&
           isBodyList(m.bodies) && m.bodies.length > 0 && isIndex(m.target) && m.moving !== m.target && isStackSettings(m.settings)) ||
         ((m.op === 'applyTransform' || m.op === 'previewTransform') && isTransformEdit(m)) ||

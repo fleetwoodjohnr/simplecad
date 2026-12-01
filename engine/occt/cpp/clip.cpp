@@ -31,6 +31,12 @@ namespace {
 
 using namespace texture;
 constexpr int max_connectors = 64;
+// Faces a joint can be cut on: pointing at each other (normals this close to opposed) and no further apart than
+// this. `contact_pairs` suggests pairs by the same limits `clip_connectors` checks.
+constexpr double facing = -0.9994;
+constexpr double touching = 0.05;
+// The least shared area worth suggesting, about the smallest snap tab's footprint, mm².
+constexpr double smallest_seam = 10.0;
 enum Style : std::uint8_t { printed_connector = 0, snap_tab = 1, tab_slot = 2 };
 
 struct Dimensions {
@@ -613,6 +619,40 @@ Geometry projected(const Layout &layout, const std::vector<gp_Pnt> &corners, con
 
 } // namespace
 
+rust::Vec<ContactPair> contact_pairs(const Shapes &first, const Shapes &second) {
+  const auto planes = [](const Shapes &faces) {
+    std::vector<std::pair<TopoDS_Shape, PlaneFrame>> out;
+    for (const auto &face : faces.list) out.emplace_back(face, plane_frame(Shape(face)));
+    return out;
+  };
+  const auto a = planes(first), b = planes(second);
+  const Layout layout;
+  std::vector<ContactPair> found;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    const auto &[face_a, plane_a] = a[i];
+    if (!plane_a.planar) continue;
+    const gp_Dir normal_a(plane_a.normal[0], plane_a.normal[1], plane_a.normal[2]);
+    for (std::size_t j = 0; j < b.size(); ++j) {
+      const auto &[face_b, plane_b] = b[j];
+      if (!plane_b.planar) continue;
+      const gp_Dir normal_b(plane_b.normal[0], plane_b.normal[1], plane_b.normal[2]);
+      if (normal_a.Dot(normal_b) > facing) continue;
+      const gp_Vec difference(plane_a.center[0] - plane_b.center[0], plane_a.center[1] - plane_b.center[1],
+                              plane_a.center[2] - plane_b.center[2]);
+      if (std::abs(difference.Dot(gp_Vec(normal_b))) > touching) continue;
+      const auto frame_b = BRepAdaptor_Surface(TopoDS::Face(face_b)).Plane().Position();
+      const auto seam = shared_face(layout, Shape(face_a), Shape(face_b), frame_b);
+      if (layout.empty(seam.get())) continue;
+      const double area = layout.area(seam.get());
+      if (area >= smallest_seam) found.push_back({static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(j), area});
+    }
+  }
+  std::stable_sort(found.begin(), found.end(), [](const ContactPair &x, const ContactPair &y) { return x.area > y.area; });
+  rust::Vec<ContactPair> out;
+  for (const auto &pair : found) out.push_back(pair);
+  return out;
+}
+
 ClipOutput clip_connectors(const Shape &body_a, const Shape &body_b,
                            const Shape &face_a, const Shape &face_b,
                            const ClipSpec &clip, const ClipPlacementSpec &placement,
@@ -623,9 +663,9 @@ ClipOutput clip_connectors(const Shape &body_a, const Shape &body_b,
   const gp_Dir normal_a(a.normal[0], a.normal[1], a.normal[2]);
   const gp_Dir normal_b(b.normal[0], b.normal[1], b.normal[2]);
   const double alignment = normal_a.Dot(normal_b);
-  if (alignment > -0.9994) throw std::runtime_error("The two faces are not facing each other.");
+  if (alignment > facing) throw std::runtime_error("The two faces are not facing each other.");
   const gp_Vec difference(a.center[0] - b.center[0], a.center[1] - b.center[1], a.center[2] - b.center[2]);
-  if (std::abs(difference.Dot(gp_Vec(normal_b))) > 0.05) {
+  if (std::abs(difference.Dot(gp_Vec(normal_b))) > touching) {
     throw std::runtime_error("The two faces are apart. Bring the parts together before cutting sockets.");
   }
   const auto frame_b = BRepAdaptor_Surface(TopoDS::Face(face_b.shape)).Plane().Position();

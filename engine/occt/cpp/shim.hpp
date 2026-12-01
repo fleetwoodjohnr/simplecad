@@ -57,6 +57,7 @@ struct TextureRegion;
 struct ClipSpec;
 struct ClipPlacementSpec;
 struct ClipOutput;
+struct ContactPair;
 struct SlideSpec;
 struct SlideOutput;
 struct ArrangeSpec;
@@ -109,6 +110,8 @@ ArrangeOutput arrange_face(const Shapes &items, rust::Slice<const int32_t> suppo
                            const Shapes &edges, const Shapes &others, const ArrangeSpec &spec);
 SlideOutput clip_slides(const Shape &body_a, const Shape &body_b,
                         const Shape &face_a, const Shape &face_b, const SlideSpec &spec);
+/// Touching flat faces of two parts' face lists, with the area they share, the largest first.
+rust::Vec<ContactPair> contact_pairs(const Shapes &first, const Shapes &second);
 ClipOutput clip_connectors(const Shape &body_a, const Shape &body_b,
                            const Shape &face_a, const Shape &face_b,
                            const ClipSpec &clip, const ClipPlacementSpec &placement,

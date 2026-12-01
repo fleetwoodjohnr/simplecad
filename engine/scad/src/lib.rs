@@ -4,6 +4,7 @@ mod advanced;
 pub mod align;
 pub mod calibration;
 mod clip;
+pub mod connect;
 mod construction;
 pub mod document;
 pub mod evaluate;

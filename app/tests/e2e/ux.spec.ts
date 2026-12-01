@@ -889,7 +889,7 @@ test('the bar beside the selection fits what is chosen: a face and its part, two
   await bodies.getByRole('button', { name: 'Box', exact: true }).click()
   await bodies.getByRole('button', { name: 'Box2', exact: true }).click({ modifiers: ['ControlOrMeta'] })
   await expect(first()).toHaveAccessibleName('Subtract')
-  for (const name of ['Join', 'Intersect', 'Group', 'Stack & Place', 'Clip Joint']) await expect(bar.getByRole('button', { name, exact: true })).toBeVisible()
+  for (const name of ['Join', 'Intersect', 'Group', 'Stack & Place', 'Connect']) await expect(bar.getByRole('button', { name, exact: true })).toBeVisible()
   await bodies.getByRole('button', { name: 'Box2', exact: true }).click({ button: 'right' })
   await expect(page.getByRole('menu', { name: 'Box2' }).getByRole('menuitem', { name: 'Subtract' })).toBeVisible()
   await page.keyboard.press('Escape')

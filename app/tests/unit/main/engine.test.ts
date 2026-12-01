@@ -83,6 +83,7 @@ class FakeProject implements Project {
     return { part: 0, face: 0 }
   }
   addStack(): never { throw new Error('Stacks of several parts are covered in the engine and the packaged app.') }
+  connectFaces(_first: Shape, _second: Shape, _threaded: boolean) { return null }
   steps() {
     return this.made.map((name, index) => ({ id: String(index), name, kind: 'push_pull', state: 'ok' }))
   }

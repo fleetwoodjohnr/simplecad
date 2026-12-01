@@ -20,6 +20,14 @@ export function sketchPlane(face: FaceInfo | undefined, point?: Vec3): SketchPla
   return { origin: point ?? face.center, normal, x_axis: projected.map((component) => component / length) as Vec3 }
 }
 
+/** Two flat faces lying against each other: facing opposite ways, in planes no further apart than a joint allows
+ * (the engine's own limits in `clip.cpp`). */
+export function facesMeet(a: FaceInfo, b: FaceInfo) {
+  const dot = (u: Vec3, v: Vec3) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+  return a.planar && b.planar && dot(a.normal, b.normal) <= -0.9994 &&
+    Math.abs(dot([a.center[0] - b.center[0], a.center[1] - b.center[1], a.center[2] - b.center[2]], b.normal)) <= 0.05
+}
+
 export function faceLabel(face: FaceInfo, bodies: BodyInfo[], unit: DisplayUnit) {
   const several = bodies.filter((b) => b.visible && !b.empty).length > 1
   return `${several ? `${bodies[face.body].name} · ` : ''}${sideName(face)} · ${format.format(displayLength(face.area, unit, 2))} ${unit}²`

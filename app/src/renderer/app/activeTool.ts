@@ -1,6 +1,6 @@
 // The one tool open in the view, with what it was opened with; its picks (faces, edges, points) are kept apart.
 // Print Check, Fit & Clearance, the sketch editor, a repair and the dialogs are not tools: they can be open beside one.
-import type { FaceOperation, Transform, Vec3 } from '@/shared/engine-protocol'
+import type { FaceOperation, Transform, Vec3, ClipJointEdit, HINGE_TYPES } from '@/shared/engine-protocol'
 import type { SketchSolidEdit } from '@/shared/sketch'
 import type { ViewMode } from '../viewport/display'
 import type { ArrangeRole } from './ArrangePanel'
@@ -29,6 +29,8 @@ export interface ArrangeState {
   repicked: { target?: true; contacts?: true; edges?: true }
 }
 
+type HingeType = typeof HINGE_TYPES[number]
+
 export type ActiveTool =
   /** The parts being moved, and the face to set down if the user picked one; without it, it is chosen. */
   | { type: 'stack'; bodies: number[]; contact?: number }
@@ -42,11 +44,14 @@ export type ActiveTool =
   | { type: 'body'; kind: BodyOperation; editing?: string; tools?: number[]; operation?: string }
   | { type: 'edgeFinish'; kind: EdgeFinish; editing?: string }
   /** A joint tool: the parts chosen as it opened, and how it draws those it joins (X-ray unless told otherwise). */
-  | { type: 'hinge'; entry: number[]; view?: ViewMode }
-  | { type: 'clip'; entry: number[]; view?: ViewMode }
+  /** `connect`: opened from Connect, which these two parts go back to. */
+  | { type: 'hinge'; entry: number[]; view?: ViewMode; connect?: [number, number]; hingeType?: HingeType }
+  | { type: 'clip'; entry: number[]; view?: ViewMode; connect?: [number, number]; preset?: Partial<ClipJointEdit['clipJoint']['inputs']> }
   /** The faces to taper, all of one body. */
   | { type: 'draft'; picks: number[] }
-  | { type: 'threadPair'; entry: number[]; view?: ViewMode }
+  | { type: 'threadPair'; entry: number[]; view?: ViewMode; connect?: [number, number] }
+  /** Choosing a joint for two parts, the first carrying the male side; `faces` already clicked on them. */
+  | { type: 'connect'; bodies: [number, number]; faces?: [number, number] }
   | { type: 'construction'; kind: Construction; editing?: string; axisFrom: AxisFrom }
   | ({ type: 'arrange' } & ArrangeState)
   /** Section Replace, or the saved step History is editing. */

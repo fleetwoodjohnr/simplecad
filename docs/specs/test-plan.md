@@ -10,7 +10,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 3 | One codebase, clean structure, one version source | a Python app beside the Electron app; a second version number at 0.4.4 | partial: `App.tsx` still holds several tool panels, and the final audit remains |
 | 4 | Copy, cut, paste, duplicate | missing | open |
 | 5 | Stack and Align as 0.2.0 | target-face dropdown; no line-up Align | done (`stack.rs`, `stack.spec.ts`, `align.spec.ts`, `lineUp.test.ts`); picking two particular edges to join isn't offered |
-| 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | open |
+| 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | partial: one Connect tool over the existing joints, faces found, two-colour X-ray (`connect.rs`, `connect.spec.ts`). Open: peg and screw joints, placing and editing each connector, per-connector checks |
 | 7 | Contextual panels sized to content | fixed width, leftover height caps | done: `panels.spec.ts`. The remaining tool panels still live in `App.tsx` until Stack, Align and Connect are rebuilt |
 | 8 | Edit, replace and remove face textures | parameters editable only | open |
 | 9 | No history limit | 100 edits per session | partial: limit removed and growth cut; crash recovery still replays every edit; the 3,000-operation run and the window Undo timing are still to do |
@@ -43,10 +43,10 @@ ARM64 for Linux and Windows is **not supported**: it is neither built nor valida
 | Copy/paste complex objects | independent, geometry and appearance kept | | open |
 | Stack onto an object | contact faces determined or picked in the view | `stack.rs` (10), `stack.spec.ts` (3) | done |
 | Align several objects | 0.2.0-style flow | `align.spec.ts` (5), `lineUp.test.ts` (8), `line_up.rs` (2) | done |
-| Activate Connect | participants go X-ray | | open |
-| Preview a connector | placement and receiving geometry visible | | open |
-| Confirm a connector | valid matching geometry | | open |
-| Cancel a connector | geometry and view settings unchanged | | open |
+| Activate Connect | participants go X-ray | `connect.spec.ts` (both parts X-ray, one colour each) | done |
+| Preview a connector | placement and receiving geometry visible | `connect.spec.ts` | done for the existing joints |
+| Confirm a connector | valid matching geometry | `connect.rs` (every clip and rail: both parts change, no overlap); hinge and thread tests as before | done for the existing joints |
+| Cancel a connector | geometry and view settings unchanged | `connect.spec.ts` | done |
 | Edit a connector | features regenerate | | open |
 | Several connectors | placement and spacing correct | | open |
 | Resize panels | nothing clipped or wasted | `panels.spec.ts` (31 tools at 800×600, 1600×1000 and 200%; once at 3840×2160) | done |
@@ -719,6 +719,10 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   tests passed first time. The Linux packages stage got HTTP 618 downloading `nfpm`; rerunning only that stage
   passed. Nothing was published: the latest release is still 0.6.0, with no 0.7 tags. **This completes group A's
   dry run.**
+- **46603345871** (`378d51b`: Stack and Align): the Windows, macOS arm64 and Ubuntu builds and the Linux window
+  tests passed, Align's included. macOS Intel failed the snap-point speed check at 718 ms against its 500 ms limit.
+  The limit is now 3 s (`f485522`; the slow method it guards against took 13 s on a fast machine). Because of that
+  failure, the later Intel checks and the Linux packages didn't run. The next dry run covers them.
 
 ### Phase 4, Stack, 2026-12-01
 
@@ -794,4 +798,30 @@ It checks each Move's distance in History exactly (-60, not -59.9999999). Select
 Local gate: 167 engine tests, typecheck, 85 unit tests, 175/175 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged. The bar keeps Arrange first for three or more parts, with Align
 next.
+
+### Phase 4, Connect (first part: the existing joints), 2026-12-01
+
+**Now:** choose two parts, or click a face on each, or have only two shown; then Connect. A gallery lists each joint
+with a drawing and a line on it: Snap tab (a cantilever snap), Retaining clip (a snap with a firm hold and a 60°
+catch), Tab & slot (it also interlocks, so there's no separate Interlocking entry), Printed connector; Dovetail,
+T-rail and Tongue & groove; Pin joint, Print-in-place, Snap-on and Living hinges; Threaded.
+- **Faces found:** for clips and rails, the largest flat faces that touch, face to face; for Threaded, a shaft in a
+  hole on one axis. The finder uses the same overlap code and limits as joining. Only touching parts: joining seats
+  the first part by centring it, so what parts apart would share isn't known first. Otherwise it says why, and the
+  faces are clicked as before. Hinges are still placed by clicking an edge.
+- Faces that meet, whether found or clicked before Connect, leave the parts where they are (`describe.test.ts`);
+  otherwise the first part is seated on the second, as before. Both parts show X-ray in two colours (Wire and Solid switch there too), and
+  Cancel restores the view. All joint types goes back to the gallery.
+- Each choice opens the existing tool with its settings, so saved steps are unchanged. The old Clip Joint, Hinge and
+  Threaded Connection commands still open from search; the bar offers Connect.
+- Clipping two clicked faces takes 5 actions rather than 4 (`clicks.spec.ts`), as Connect asks which joint (§6.1).
+
+Screenshots at 800×600 and 1600×1000 light, and 800×600 dark. `connect.rs` also checks that the retaining clip's
+60° ramp reaches the saved step and changes the tab.
+
+Still to do: clearance measured for each type, peg and hole (press fit), screw, hook and slot, handles and several
+connectors, per-connector checks, assembled/separated previews, and editing connector positions.
+
+Local gate: 172 engine tests, typecheck, 86 unit tests, 179/179 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` 15/15 PASS, originals unchanged.
 

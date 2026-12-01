@@ -18,6 +18,8 @@ const living: [keyof Inputs, string][] = [['length', 'Length (mm, 0 = whole edge
   ['flex_length', 'Bending length (mm)']]
 
 interface Props {
+  /** The hinge chosen in Connect. */
+  type?: Inputs['type']
   busy: boolean
   /** The picked edge, as words, or undefined before one is picked. */
   edge?: string
@@ -32,8 +34,8 @@ interface Props {
 }
 
 /** Knuckles, a pin and a stop between a fixed part and the part that swings, from one edge of the fixed part. */
-export function HingePanel({ busy, edge, parts, swinging, onSwinging, onChange, onPreview, onApply, onClose }: Props) {
-  const [inputs, setInputs] = useState(defaultHinge)
+export function HingePanel({ type, busy, edge, parts, swinging, onSwinging, onChange, onPreview, onApply, onClose }: Props) {
+  const [inputs, setInputs] = useState<Inputs>(() => ({ ...defaultHinge, ...(type ? { type } : {}) }))
   const set = (change: Partial<Inputs>) => { setInputs((current) => ({ ...current, ...change })); onChange() }
   const fields = inputs.type === 'living' ? living : turning
   const ready = edge !== undefined && swinging !== undefined && fields.every(([key]) => String(inputs[key] ?? '').trim())
