@@ -178,6 +178,14 @@ export async function handleAt(handle: Locator): Promise<[number, number]> {
   return [box.x + box.width / 2, box.y + box.height / 2]
 }
 
+/** With Stack open: where to put the parts, chosen from the keyboard's face list. */
+export async function stackOnto(page: Page, face: string | RegExp) {
+  const faces = page.getByLabel('Planar face')
+  await faces.focus()
+  await faces.selectOption({ label: (await faces.locator('option', { hasText: face }).first().innerText()).trim() })
+  await faces.blur()
+}
+
 /** Opens a tool through command search, as 0.6.0's short ribbon leaves most of them (S, or the search button). */
 export async function command(page: Page, label: string) {
   await page.getByRole('button', { name: 'Command search' }).click()

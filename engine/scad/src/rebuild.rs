@@ -186,6 +186,17 @@ impl Context<'_> {
         }
     }
 
+    pub(crate) fn add_body(&mut self, name: &str, shape: Shape) {
+        self.bodies.insert(name.into(), shape);
+    }
+
+    /// A body bound to the step by name, as steps that write several read them.
+    pub(crate) fn named_body(&self, name: &str) -> Result<Shape, StepError> {
+        self.bodies.get(name).cloned().ok_or_else(|| {
+            lost(format!("The body '{name}' this feature needs is not available. It may have been deleted. Re-select the body."))
+        })
+    }
+
     pub(crate) fn input(&self, key: &str) -> Option<&Value> {
         self.feature["inputs"].get(key)
     }
@@ -1241,10 +1252,7 @@ fn execute(
                 let resized = occt::resize_round(&body, face, delta).map_err(kernel)?;
                 Ok(BTreeMap::from([(body_name()?, Rc::new(resized))]))
             }
-            "align" => {
-                let (name, placed) = crate::align::execute(ctx)?;
-                Ok(BTreeMap::from([(name, placed)]))
-            }
+            "align" => crate::align::execute(ctx),
             "arrange" => crate::advanced::arrange_row(ctx),
             "hole" => Ok(BTreeMap::from([(body_name()?, drill(ctx)?)])),
             "thread" | "matching_thread" => Ok(BTreeMap::from([(

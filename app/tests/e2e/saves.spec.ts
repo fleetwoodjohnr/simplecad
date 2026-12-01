@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
-import { addBox, edgePoints, expect, handleAt, launch, partAt, scratchDir, test } from './helpers'
+import { addBox, edgePoints, expect, handleAt, launch, partAt, scratchDir, test, stackOnto } from './helpers'
 
 async function saveAs(app: ElectronApplication, page: Page, name: string) {
   const target = path.join(scratchDir('simplecad-saves-'), name)
@@ -166,7 +166,7 @@ test('a part placed on a face and dragged there saves as an Align step', { tag: 
   await page.getByRole('button', { name: 'Command search' }).click()
   await page.getByLabel('Search commands').fill('Stack & Place')
   await page.getByRole('dialog', { name: 'Command search' }).getByRole('button', { name: /^Stack & Place/ }).first().click()
-  await page.getByLabel('Target face').selectOption({ label: (await page.getByLabel('Target face').locator('option', { hasText: /^Box · Top/ }).innerText()).trim() })
+  await stackOnto(page, /^Box · Top/)
   // The handles are taken down while the preview is redrawn, so wait until they hold still.
   let handles = ''
   await expect.poll(async () => {

@@ -30,7 +30,8 @@ export interface ArrangeState {
 }
 
 export type ActiveTool =
-  | { type: 'stack' }
+  /** The parts being moved, and the face to set down if the user picked one; without it, it is chosen. */
+  | { type: 'stack'; bodies: number[]; contact?: number }
   /** Create shape, or the saved shape History is editing. */
   | { type: 'shape'; editing?: string }
   | { type: 'face'; op: FaceOperation['faceOperation']; editing?: string }

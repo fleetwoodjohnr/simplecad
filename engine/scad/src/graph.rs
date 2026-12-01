@@ -199,6 +199,12 @@ fn declared_outputs(kind: &str, name: &str, inputs: &Value) -> Vec<String> {
                 .collect()
         }
         "arrange" | "move_many" => list("bodies"),
+        // A stack of several parts also moves those in `also`.
+        "align" => get("body")
+            .map(alias)
+            .into_iter()
+            .chain(list("also"))
+            .collect(),
         "section_replace" => vec![get("target").map(alias).unwrap_or_default()],
         "matching_bolt" | "matching_nut" => named(),
         _ => match get("body") {

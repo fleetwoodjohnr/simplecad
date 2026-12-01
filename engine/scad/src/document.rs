@@ -1674,6 +1674,77 @@ impl Model {
         Ok(reference)
     }
 
+    /// Stack of several parts as one step: face `moving` is set down on face `target`, and the `also` parts move
+    /// with it, keeping their places. The step is an `align` with `also` in its inputs, which older steps don't have.
+    pub fn add_stack(
+        &mut self,
+        moving: (&str, u32),
+        also: &[String],
+        target: (&str, u32),
+        mut inputs: Value,
+        original: &[u8],
+        shown: &HashMap<String, crate::rebuild::Shape>,
+    ) -> Result<crate::rebuild::Report, String> {
+        let moved: Vec<&str> = std::iter::once(moving.0)
+            .chain(also.iter().map(String::as_str))
+            .collect();
+        let apart: HashSet<&str> = moved.iter().copied().collect();
+        if apart.len() != moved.len() || apart.contains(target.0) {
+            return Err("Stack parts onto a different part.".into());
+        }
+        let mut bindings = Map::new();
+        let mut objects = Map::new();
+        let mut shapes = HashMap::new();
+        for name in moved.iter().copied().chain([target.0]) {
+            let (producer, object) = self.editable(name)?;
+            let shape = shown
+                .get(&object)
+                .ok_or_else(|| format!("\"{name}\" has no shape to stack."))?;
+            shapes.insert(name, shape.clone());
+            bindings.insert(
+                name.to_owned(),
+                json!({ "feature_id": producer, "object_id": object }),
+            );
+            if name != target.0 {
+                objects.insert(name.to_owned(), json!(object));
+            }
+        }
+        let first = crate::align::PickedFace {
+            name: moving.0,
+            shape: &shapes[moving.0],
+            index: moving.1,
+        };
+        let onto = crate::align::PickedFace {
+            name: target.0,
+            shape: &shapes[target.0],
+            index: target.1,
+        };
+        crate::align::stack_inputs(self, &first, &onto, &mut inputs)?;
+        inputs["also"] = also
+            .iter()
+            .map(|name| json!({ "__body__": name }))
+            .collect();
+        let others: Vec<(&str, &occt::Shape)> = also
+            .iter()
+            .map(|name| (name.as_str(), &*shapes[name.as_str()]))
+            .map(|(name, shape)| (name, &**shape))
+            .collect();
+        let (_, placement) = crate::align::solve_new(&inputs, &first, &others, &onto)?;
+        let mut candidate = self.clone();
+        let name = candidate.unique_name("Align");
+        let id = new_feature_id();
+        let feature = json!({
+            "id": id, "type": "align", "name": name, "outputs": moved,
+            "output_ids": objects, "inputs": inputs, "bindings": bindings, "dropped": [], "suppressed": false,
+        });
+        let mut report = self.add_rebuilt_recipe(candidate, feature, "Align", original, shown)?;
+        // The guides on the target face, for the window; only for the step just added.
+        if let Some(note) = placement.note {
+            report.notes = [(id, json!({ "placement": note }))].into_iter().collect();
+        }
+        Ok(report)
+    }
+
     /// SimpleCAD 0.4's Threaded connection: a shaft (round face `a` or `b`) and its mating hole on another part,
     /// threaded together as one step. `inputs` holds the designation (empty for the closest standard size), the
     /// clearance preset, the profile form and the threaded length (0 for full engagement).

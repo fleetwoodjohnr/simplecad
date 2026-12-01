@@ -56,6 +56,11 @@ export interface Shape {
 /** A body at one point in the history. `shape` is null when the file had no readable geometry for it. */
 export interface Body { name: string; shape: Shape | null; id?: string; visible?: boolean }
 /** The saved project at one point in the history (the addon's `Project`). */
+type StackRequest = Omit<StackSettings, 'view'> & {
+  movingName: string; movingFace: number; targetName: string; targetFace: number
+  viewDirection?: number[]; viewUp?: number[]
+}
+
 export interface Project {
   sketchDraft(id: string): string
   solveSketch(recipe: string): SketchSolution
@@ -89,10 +94,9 @@ export interface Project {
   pushPull(body: string, shape: Shape, face: number, distance: number): { project: Project; shape: Shape }
   addFaceFeature(shape: Shape, request: { kind: FaceOperation['faceOperation']; body: string; face: number
     inputs: FaceOperation['settings']; position?: Vec3; target?: { name: string; shape: Shape } }): { project: Project; shape: Shape }
-  place(moving: Shape, target: Shape, request: Omit<StackSettings, 'view'> & {
-    movingName: string; movingFace: number; targetName: string; targetFace: number
-    viewDirection?: number[]; viewUp?: number[]
-  }): { project: Project; shape: Shape; note?: string | null }
+  place(moving: Shape, target: Shape, request: StackRequest): { project: Project; shape: Shape; note?: string | null }
+  stackContact(parts: Shape[], target: Shape, targetFace: number, concentric: boolean): { part: number; face: number }
+  addStack(request: StackRequest, also: string[], shown: { id?: string; name: string; shape: Shape }[]): State
   transform(body: string, shape: Shape, request: Transform): { project: Project; shape: Shape }
   /** The file, with the newest `undone` steps taken back and kept to redo. */
   save(undone: number): Uint8Array
@@ -371,7 +375,8 @@ export class EngineDocument {
       'sketchSolid' in edit ? { sketchSolid: edit.sketchSolid } :
       'shapeKind' in edit ? { shapeKind: edit.shapeKind, values: edit.values } : this.resolve(edit)
     const state = this.prepare(step)
-    const shape = this.show(state.bodies)
+    const shown = this.show(state.bodies)
+    const shape = 'moving' in step ? { ...shown, contact: this.displayFace(step.moving, state.bodies) } : shown
     if (!state.stepNote) return shape
     const parsed = JSON.parse(state.stepNote) as Omit<ArrangementNote, 'marked'> | { placement: PlacementNote }
     if ('placement' in parsed) return { ...shape, placement: parsed.placement }
@@ -796,10 +801,34 @@ export class EngineDocument {
         case 'matching_thread': return { ...pick, faceOperation: 'matching_thread', settings: edit.settings }
       }
     }
-    const moving = this.pick(edit.moving)
     const target = this.pick(edit.target)
-    if (moving.body === target.body) throw new Error('Pick a face on each of two different parts.')
-    return { moving, target, settings: edit.settings }
+    if (edit.bodies.includes(target.body)) throw new Error('Pick a face on a part that is not being moved.')
+    // The face to set down is settled here, so the recorded step names it and replays the same way.
+    const moving = edit.moving === undefined ? this.contact(edit.bodies, target, edit.settings.operation) : this.pick(edit.moving)
+    if (!edit.bodies.includes(moving.body)) throw new Error('Pick a face on one of the parts being moved.')
+    const also = edit.bodies.filter((body) => body !== moving.body)
+    return { moving, target, settings: edit.settings, ...(also.length ? { also } : {}) }
+  }
+
+  private contact(moving: number[], target: FacePick, operation: StackSettings['operation']): FacePick {
+    const { bodies, project } = this.current
+    const shapes = [...moving, target.body].map((body) => {
+      const shape = bodies[body]?.shape
+      if (!shape) throw new Error('Choose parts with geometry to stack.')
+      return shape
+    })
+    const found = project.stackContact(shapes.slice(0, -1), shapes.at(-1)!, target.face, operation === 'concentric')
+    return { body: moving[found.part], face: found.face }
+  }
+
+  /** The display face a body's own face is, in the combined buffers of `bodies`. */
+  private displayFace(pick: FacePick, bodies: Body[]) {
+    let before = 0
+    for (const { body, shape } of this.shown(bodies)) {
+      if (body === pick.body) return before + pick.face
+      before += this.display(shape).faces.length
+    }
+    return undefined
   }
 
   /** A display edge, as its body and that body's own edge index (the order the engine fingerprints them). */
@@ -1005,6 +1034,13 @@ export class EngineDocument {
     const body = 'target' in step ? step.moving.body : step.body
     const shape = bodies[body]?.shape
     if (!shape) throw new Error('That body has no geometry to edit.')
+    if ('target' in step && step.also?.length) {
+      const also = step.also.map((index) => {
+        if (!bodies[index]?.shape) throw new Error('Choose parts with geometry to stack.')
+        return bodies[index].name
+      })
+      return this.rebuiltState(project.addStack(this.stackRequest(bodies, step), also, this.shapes(bodies)))
+    }
     let next
     let stepNote: string | undefined
     if ('target' in step) {
@@ -1090,11 +1126,17 @@ export class EngineDocument {
   private place(project: Project, bodies: Body[], shape: Shape, step: StackStep) {
     const target = bodies[step.target.body]
     if (!target?.shape) throw new Error('The target body has no geometry to place against.')
+    return project.place(shape, target.shape, this.stackRequest(bodies, step))
+  }
+
+  private stackRequest(bodies: Body[], step: StackStep): StackRequest {
+    const target = bodies[step.target.body]
+    if (!target) throw new Error('The target body is gone.')
     const { view, ...settings } = step.settings
-    return project.place(shape, target.shape, {
+    return {
       ...settings, movingName: bodies[step.moving.body].name, movingFace: step.moving.face,
       targetName: target.name, targetFace: step.target.face, viewDirection: view?.direction, viewUp: view?.up
-    })
+    }
   }
 
   /** Let go of the states far from the shown one. */

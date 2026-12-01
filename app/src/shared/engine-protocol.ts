@@ -36,6 +36,8 @@ export interface DisplayShape extends MeshData {
   arrangement?: ArrangementNote
   /** Stack & Place by face edges: what its drag and guides are drawn from. */
   placement?: PlacementNote
+  /** A Stack preview's face being set down, as a display face. */
+  contact?: number
 }
 
 /** The target face's frame (its centre, normal and in-face axes u and v) with its extent along each from the centre,
@@ -250,7 +252,8 @@ export interface StackSettings {
   verticalGap: number
   view?: ViewFrame
 }
-export interface StackEdit { moving: number; target: number; settings: StackSettings }
+/** Stack `bodies` onto display face `target`. `moving` is the display face to set down; without one it is chosen. */
+export interface StackEdit { moving?: number; bodies: number[]; target: number; settings: StackSettings }
 export interface TextSettings {
   text: string
   font_family: 'sans-serif' | 'serif' | 'monospace'
@@ -327,7 +330,8 @@ export const isMeshFormat = (format: unknown): format is MeshFormat =>
   format === 'stl' || format === 'obj' || format === '3mf'
 export const isExportFormat = (format: unknown): format is ExportFormat =>
   format === 'step' || isMeshFormat(format)
-export type StackStep = { moving: FacePick; target: FacePick; settings: StackSettings }
+/** A recorded Stack; `also` are the other parts that move with `moving`'s (none before 0.7.0). */
+export type StackStep = { moving: FacePick; target: FacePick; settings: StackSettings; also?: number[] }
 /** `hidden`: the bodies hidden when the step was made, by index. Faces and edges picked by their number on screen
  * are numbered over the bodies shown then. */
 export type Step = { hidden?: number[]; made?: string[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
@@ -673,7 +677,8 @@ function isStep(value: unknown): value is Step {
   if (isEdit(value) || isFaceEdit(value)) return isPick(value)
   if (!value || typeof value !== 'object') return false
   const step = value as Partial<StackStep>
-  return isPick(step.moving) && isPick(step.target) && step.moving.body !== step.target.body && isStackSettings(step.settings)
+  return isPick(step.moving) && isPick(step.target) && step.moving.body !== step.target.body && isStackSettings(step.settings) &&
+    (step.also === undefined || (isBodyList(step.also) && !step.also.includes(step.moving.body) && !step.also.includes(step.target.body)))
 }
 
 function isFaceEdit(value: unknown): value is FaceEdit {
@@ -775,6 +780,9 @@ function isStackSettings(value: unknown): value is StackSettings {
     (s.view === undefined || isViewFrame(s.view))
 }
 
+const isBodyList = (value: unknown): value is number[] => Array.isArray(value) && value.length <= MAX_BODIES &&
+  value.every((body) => isIndex(body) && body < MAX_BODIES) && new Set(value).size === value.length
+
 function isViewFrame(value: unknown): value is ViewFrame {
   if (!value || typeof value !== 'object') return false
   const view = value as Partial<ViewFrame>
@@ -825,8 +833,8 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         (m.op === 'show' && isIndex(m.body) && (m.body as number) < MAX_BODIES && typeof m.visible === 'boolean') ||
         ((m.op === 'preview' || m.op === 'apply') && isEdit(m)) ||
         ((m.op === 'previewFace' || m.op === 'applyFace') && isFaceEdit(m)) ||
-        ((m.op === 'previewStack' || m.op === 'applyStack') && isIndex(m.moving) && isIndex(m.target) &&
-          m.moving !== m.target && isStackSettings(m.settings)) ||
+        ((m.op === 'previewStack' || m.op === 'applyStack') && (m.moving === undefined || isIndex(m.moving)) &&
+          isBodyList(m.bodies) && m.bodies.length > 0 && isIndex(m.target) && m.moving !== m.target && isStackSettings(m.settings)) ||
         ((m.op === 'applyTransform' || m.op === 'previewTransform') && isTransformEdit(m)) ||
         ((m.op === 'applyBodyOperation' || m.op === 'previewBodyOperation') && isBodyOperation(m)) ||
         ((m.op === 'applyEdgeFinish' || m.op === 'previewEdgeFinish') && isEdgeFinish(m)) ||

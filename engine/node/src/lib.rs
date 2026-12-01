@@ -447,6 +447,13 @@ pub struct Placed {
 }
 
 #[napi(object, object_from_js = false)]
+pub struct StackContact {
+    /// Which of the parts given, and its face.
+    pub part: u32,
+    pub face: u32,
+}
+
+#[napi(object, object_from_js = false)]
 pub struct CreatedShape {
     pub project: Project,
     pub name: String,
@@ -519,6 +526,26 @@ pub struct FaceFeatureRequest<'a> {
 /// A distance as the Pull tool stores it: the number as typed (`50.75`, `5`).
 fn expression(distance: f64) -> String {
     format!("{distance}")
+}
+
+/// A new placement's settings as the Align step saves them, without the faces.
+fn stack_inputs(edit: &StackRequest) -> serde_json::Value {
+    let mut inputs = serde_json::json!({
+        "operation": edit.operation, "offset": expression(edit.offset),
+        "rotation": expression(edit.rotation), "flip": edit.flip,
+    });
+    if edit.operation != "concentric" {
+        inputs["placement_mode"] = serde_json::json!("edge_gap");
+        inputs["horizontal"] = serde_json::json!(edit.horizontal);
+        inputs["vertical"] = serde_json::json!(edit.vertical);
+        inputs["horizontal_gap"] = serde_json::json!(expression(edit.horizontal_gap));
+        inputs["vertical_gap"] = serde_json::json!(expression(edit.vertical_gap));
+        if let (Some(direction), Some(up)) = (&edit.view_direction, &edit.view_up) {
+            inputs["view_direction"] = serde_json::json!(direction);
+            inputs["view_up"] = serde_json::json!(up);
+        }
+    }
+    inputs
 }
 
 fn bounds_for<'a>(shapes: impl IntoIterator<Item = &'a ffi::Shape>) -> Result<[f64; 6]> {
@@ -782,21 +809,7 @@ impl Project {
     pub fn place(&self, moving: &Shape, target: &Shape, edit: StackRequest) -> Result<Placed> {
         use scad::align::PickedFace;
         let mut model = self.model.clone();
-        let mut inputs = serde_json::json!({
-            "operation": edit.operation, "offset": expression(edit.offset),
-            "rotation": expression(edit.rotation), "flip": edit.flip,
-        });
-        if edit.operation != "concentric" {
-            inputs["placement_mode"] = serde_json::json!("edge_gap");
-            inputs["horizontal"] = serde_json::json!(edit.horizontal);
-            inputs["vertical"] = serde_json::json!(edit.vertical);
-            inputs["horizontal_gap"] = serde_json::json!(expression(edit.horizontal_gap));
-            inputs["vertical_gap"] = serde_json::json!(expression(edit.vertical_gap));
-            if let (Some(direction), Some(up)) = (edit.view_direction, edit.view_up) {
-                inputs["view_direction"] = serde_json::json!(direction);
-                inputs["view_up"] = serde_json::json!(up);
-            }
-        }
+        let inputs = stack_inputs(&edit);
         let (placed, note) = scad::align::place(
             &mut model,
             PickedFace {
@@ -821,6 +834,46 @@ impl Project {
             shape: Shape::new(placed),
             note: note.map(|note| note.to_string()),
         })
+    }
+
+    /// The face a new Stack of `parts` onto face `target_face` of `target` sets down.
+    #[napi]
+    pub fn stack_contact(
+        &self,
+        parts: Vec<ClassInstance<Shape>>,
+        target: &Shape,
+        target_face: u32,
+        concentric: bool,
+    ) -> Result<StackContact> {
+        let shapes: Vec<&occt::Shape> = parts.iter().map(|part| &**part.inner).collect();
+        let (part, face) = scad::align::contact(&shapes, (&target.inner, target_face), concentric)
+            .map_err(Error::from_reason)?;
+        Ok(StackContact {
+            part: part as u32,
+            face,
+        })
+    }
+
+    /// A Stack of several parts as one step: `edit`'s moving face is set down and the `also` parts move with it.
+    #[napi]
+    pub fn add_stack(
+        &self,
+        edit: StackRequest,
+        also: Vec<String>,
+        shown: Vec<ShownBody>,
+    ) -> Result<OpenedProject> {
+        let mut model = self.model.clone();
+        let report = model
+            .add_stack(
+                (&edit.moving_name, edit.moving_face),
+                &also,
+                (&edit.target_name, edit.target_face),
+                stack_inputs(&edit),
+                &self.original,
+                &self.shown_shapes(shown),
+            )
+            .map_err(Error::from_reason)?;
+        Ok(self.rebuilt_model(model, report))
     }
 
     #[napi]

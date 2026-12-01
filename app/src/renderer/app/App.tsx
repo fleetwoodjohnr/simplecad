@@ -40,7 +40,7 @@ import { PreferencesDialog } from './PreferencesDialog'
 import { usePreferences, useTheme } from './preferences'
 import { blocksPull, blocksStack, keptOnRestart, keptOnSelect, leavesIdle, toolOf, type ActiveTool, type ProfileTool, type ToolOf, type ToolType } from './activeTool'
 import { faceLabel, format, pickKey, pointReadings, sketchPlane } from './describe'
-import { defaultStack, StackPanel, stackDragOf, stackGuidesOf } from './StackTool'
+import { defaultStack, StackPanel, stackDragOf, stackFace, stackGuidesOf } from './StackTool'
 import { useNudge } from './useNudge'
 import { useShortcuts } from './useShortcuts'
 import { useProjectFiles } from './useProjectFiles'
@@ -71,7 +71,8 @@ export function App() {
   const [holePosition, setHolePosition] = useState<Vec3>()
   /** The open tool and what it was opened with; its picks are kept apart. */
   const [tool, setTool] = useState<ActiveTool>()
-  const stack = tool?.type === 'stack'
+  const stackTool = toolOf(tool, 'stack')
+  const stack = !!stackTool
   const shapePanel = tool?.type === 'shape'
   const editingShape = toolOf(tool, 'shape')?.editing
   const faceTool = toolOf(tool, 'face')?.op
@@ -251,10 +252,11 @@ export function App() {
   const revision = model?.revision
   const asking = deleteAsk && deleteAsk.revision === revision ? deleteAsk : undefined
   const placement = useMemo<StackEdit | undefined>(() =>
-    stack && selected !== undefined && target !== undefined
-      ? { moving: selected, target, settings: { ...stackSettings, view: targetView } }
+    stackTool && target !== undefined
+      ? { bodies: stackTool.bodies, ...(stackTool.contact === undefined ? {} : { moving: stackTool.contact }), target,
+          settings: { ...stackSettings, view: targetView } }
       : undefined,
-  [stack, selected, target, stackSettings, targetView])
+  [stackTool, target, stackSettings, targetView])
   useEffect(() => {
     if (toolEngaged) return
     setPreview(undefined)
@@ -616,7 +618,11 @@ export function App() {
   const canRedo = !!model?.canRedo && !busy
   const ready = !!model && !busy
   const movingBody = selected === undefined ? undefined : model?.shape.faces[selected]?.body
-  const canStack = ready && !blocksStack(tool) && movingBody !== undefined && model.shape.faces.some((face) => face.body !== movingBody)
+  // Stack moves the chosen parts, or the part of the chosen face; there must be somewhere else to put them.
+  const stackPick = chosenBodies.length ? chosenBodies : movingBody === undefined ? [] : [movingBody]
+  const shownParts = new Set(model?.shape.faces.map((face) => face.body))
+  const canStack = ready && !blocksStack(tool) && stackPick.some((body) => shownParts.has(body)) &&
+    (stackPick.length > 1 ? shownParts.size > 1 : [...shownParts].some((body) => body !== stackPick[0]))
   // A face pattern's preview drags as one: the move, along the face's U, V and normal, goes into its offsets.
   const arrangeNote = arrange && !arrange.role ? preview?.arrangement : undefined
   const arrangeDrag: TransformView | undefined = arrangeNote && model ? {
@@ -737,18 +743,37 @@ export function App() {
     } : undefined
   const placeNote = stack ? preview?.placement : undefined
   const stackGuides = placeNote && stackGuidesOf(placeNote, stackSettings, unit)
-  const stackDrag: TransformView | undefined = placeNote && movingBody !== undefined && model
-    ? stackDragOf(placeNote, movingBody, model.bodies.map((body) => body.name), ready, unit, setStackSettings) : undefined
+  const stackDrag: TransformView | undefined = placeNote && stackTool && model
+    ? stackDragOf(placeNote, stackTool.bodies, model.bodies.map((body) => body.name), ready, unit, setStackSettings) : undefined
   const keepStep = (step: StepInfo) => {
     if (revision !== undefined) mutate(() => keepLastGood(revision, { keepStepId: step.id }))
   }
   // Flat faces move along their normal; round ones along their radius (typed, as they have no single normal).
   const canPullFace = idle && ready && !!selectedFace && !blocked && chosenBodies.length <= 1
   const startStack = () => {
+    if (!model) return
+    let moving = stackPick.filter((body) => shownParts.has(body))
+    // With every shown part chosen, the rest go onto the last one chosen (0.2.0's first, then target).
+    const onto = moving.length > 1 && moving.length === shownParts.size ? moving.at(-1) : undefined
+    if (onto !== undefined) moving = moving.slice(0, -1)
     setStackSettings(defaultStack)
     setDistance('')
     setPreview(undefined)
-    setTool({ type: 'stack' })
+    setTarget(undefined)
+    setTargetView(undefined)
+    setTool({ type: 'stack', bodies: moving })
+    if (onto !== undefined) {
+      const face = stackFace(model.shape.faces, onto, moving)
+      if (face !== undefined) pickTarget(face)
+    }
+  }
+  /** While Stack is open, a face of a moving part is the one to set down; any other is where to put them. */
+  const pickStackFace = (face: number) => {
+    if (!stackTool || !model) return
+    if (stackTool.bodies.includes(model.shape.faces[face].body)) {
+      setPreview(undefined)
+      setTool({ ...stackTool, contact: face })
+    } else if (face !== target) pickTarget(face)
   }
   /** The Bodies list: each group with the bodies not already shown under an earlier group, then the rest. */
   const bodyTree = useMemo(() => {
@@ -831,6 +856,13 @@ export function App() {
   }
   /** A plain click chooses a body, or its whole group; Ctrl- or Shift-click adds or removes one. */
   const chooseBody = (body: number, adding: boolean) => {
+    if (stackTool && model) {
+      if (stackTool.bodies.includes(body)) return
+      const face = stackFace(model.shape.faces, body, stackTool.bodies)
+      if (face !== undefined) pickTarget(face)
+      else setError(`${model.bodies[body].name} has no flat face. Click a round face of it and choose Concentric under More.`)
+      return
+    }
     const group = model?.groups.find(({ members }) => members.includes(body))?.members
     setChosenBodies((chosen) => adding ? chosen.includes(body) ? chosen.filter((b) => b !== body) : [...chosen, body]
       : group ?? (chosen.length === 1 && chosen[0] === body ? [] : [body]))
@@ -901,7 +933,7 @@ export function App() {
     pushPull: { enabled: canPullFace, hint: 'Select a face', run: () => requestAnimationFrame(() => distanceField.current?.focus()) },
     arrange: { enabled: canTransform && model.bodies.filter((body) => body.visible && !body.empty).length > 1,
       hint: 'Show two or more bodies first', run: () => openArrange() },
-    stack: { enabled: canStack && !stack, hint: 'Select a face on the part to move', run: startStack },
+    stack: { enabled: canStack && !stack, hint: 'Select the parts to move', run: startStack },
     sketch: { enabled: canUseFaceTool, run: () => void openSketch() },
     offsetPlane: { enabled: canUseFaceTool, run: () => openFaceTool('offset_plane') },
     shell: { enabled: canUseFaceTool, run: () => openFaceTool('shell') },
@@ -1318,8 +1350,10 @@ export function App() {
               onRemove={(key) => key.startsWith('point:') ? setMeasurePoints((points) => points.filter((_, i) => `point:${i}` !== key))
                 : setMeasurePicks((picks) => picks.filter((pick) => pickKey(pick) !== key))}
               onClose={closeMeasure} />}
-            {stack && model && <StackPanel faces={model.shape.faces} movingBody={movingBody} label={(face) => faceLabel(face, model.bodies, unit)}
-              target={target} onTarget={pickTarget} settings={stackSettings} onSettings={setStackSettings} busy={busy} canPlace={canPlace}
+            {stackTool && model && <StackPanel faces={model.shape.faces} names={model.bodies.map((body) => body.name)} moving={stackTool.bodies}
+              target={target} onTarget={pickTarget} contact={preview?.contact ?? stackTool.contact} chosen={stackTool.contact !== undefined}
+              onAutomatic={() => { setPreview(undefined); setTool({ type: 'stack', bodies: stackTool.bodies }) }}
+              settings={stackSettings} onSettings={setStackSettings} busy={busy} canPlace={canPlace}
               onPlace={() => { if (canPlace) mutate(() => applyStack(revision, placement)) }}
               onCancel={() => { cancelPlacement(); setError('') }} />}
             {model && transformKind && revision !== undefined && <TransformPanel key={transformKind}
@@ -1551,12 +1585,12 @@ export function App() {
         <div className="flex min-h-0 flex-1">
           <Viewport
             hint={model && !model.bodies.length && !preview ? 'Add a shape, draw a sketch or import a model to begin.' : undefined}
-            shape={model?.shape} shown={preview} selected={selected} frame={frame}
+            shape={model?.shape} shown={preview} selected={stackTool ? preview?.contact ?? stackTool.contact : selected} frame={frame}
             modes={modes} xrayOpacity={views.opacity}
             corner={modes.includes('xray') || jointView ? <ViewCorner views={views} onChange={setViews} xray={modes.includes('xray')}
               joint={jointView && joint ? { mode: jointView.mode, onChange: (view) => updateTool(joint.type, () => ({ view })) } : undefined} /> : undefined}
             readViewFrame={readViewFrame}
-            placingBody={stack ? movingBody : undefined}
+            placingBodies={stackTool?.bodies}
             transform={transformKind && transformBody !== undefined && revision !== undefined ? {
               kind: transformKind, body: transformBody, enabled: ready, snap: transformSnap, pivot: transformPivot,
               formatLength: (mm) => `${format.format(displayLength(mm, unit))} ${unit}`, magnets: model?.bodies.map((body) => body.name),
@@ -1681,9 +1715,7 @@ export function App() {
                   setTransformBody(model.shape.faces[face]?.body)
                 }
               } else if (!stack) clickPart(face, point, !!adding)
-              else if (face !== undefined && face !== target && model.shape.faces[face]?.body !== movingBody) {
-                pickTarget(face)
-              }
+              else if (face !== undefined) pickStackFace(face)
             }}
             onDrag={(next, commit) => {
               setDistance(String(next))
@@ -1715,11 +1747,13 @@ export function App() {
             {/* Faces are picked in the view; this list is the keyboard's way, shown only while it has the focus. */}
             <label className="sr-only grid gap-1 text-xs text-text-2 focus-within:not-sr-only">
               Planar face
-              <select value={selected ?? ''} disabled={!ready || stack || !!transformKind} className={`${inputCls} w-full`}
+              <select value={(stack ? target : selected) ?? ''} disabled={!ready || !!transformKind} className={`${inputCls} w-full`}
                 onFocus={() => setFaceListOpen(true)} onPointerDown={() => setFaceListOpen(true)} onBlur={() => setFaceListOpen(false)}
                 onChange={(e) => {
                   const face = e.target.value === '' ? undefined : Number(e.target.value)
-                  if (arrange?.role === 'target' || arrange?.role === 'contact') {
+                  if (stack) {
+                    if (face !== undefined) pickStackFace(face)
+                  } else if (arrange?.role === 'target' || arrange?.role === 'contact') {
                     if (face !== undefined) pickArrangeFace(face)
                   } else if (section) {
                     if (face !== undefined && !section.editing) pickSectionFace(face)

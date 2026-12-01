@@ -78,6 +78,10 @@ class FakeProject implements Project {
     const name = `${request.movingName} ${request.movingFace} to ${request.targetName} ${request.targetFace}`
     return { project: new FakeProject([...this.made, name]), shape: moving }
   }
+  stackContact(_parts: Shape[], _target: Shape, _targetFace: number, _concentric: boolean) {
+    return { part: 0, face: 0 }
+  }
+  addStack(): never { throw new Error('Stacks of several parts are covered in the engine and the packaged app.') }
   steps() {
     return this.made.map((name, index) => ({ id: String(index), name, kind: 'push_pull', state: 'ok' }))
   }
@@ -223,8 +227,9 @@ describe('EngineDocument', () => {
     let model = doc.open(new Uint8Array(1), 'Atlas.scad3', doc.model().revision)
     model = doc.apply({ face: 0, distance: 3 }, model.revision)
     model = doc.step(-1, model.revision)
+    // No moving face: the engine chooses it, and the recorded step names it.
     const edit = {
-      moving: 0, target: 2, settings: {
+      bodies: [0] as number[], target: 2, settings: {
         operation: 'stack', horizontal: 'center', vertical: 'center',
         horizontalGap: 0, verticalGap: 0, offset: 0, rotation: 0, flip: false
       }

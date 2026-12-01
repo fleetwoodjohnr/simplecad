@@ -5,6 +5,11 @@ import type { SketchPlane } from '@/shared/sketch'
 
 export const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, useGrouping: false })
 const labels = [['Left', 'Right'], ['Front', 'Back'], ['Bottom', 'Top']]
+/** The side a face is on: Left, Right, Front, Back, Bottom, Top, Slanted, or Curved. */
+export function sideName(face: FaceInfo) {
+  const axis = face.normal.findIndex((n) => Math.abs(n) > 0.9999)
+  return !face.planar ? 'Curved' : axis < 0 ? 'Slanted' : labels[axis][Number(face.normal[axis] > 0)]
+}
 export function sketchPlane(face: FaceInfo | undefined, point?: Vec3): SketchPlane | undefined {
   if (!face?.planar) return
   const normal = face.normal
@@ -16,10 +21,8 @@ export function sketchPlane(face: FaceInfo | undefined, point?: Vec3): SketchPla
 }
 
 export function faceLabel(face: FaceInfo, bodies: BodyInfo[], unit: DisplayUnit) {
-  const axis = face.normal.findIndex((n) => Math.abs(n) > 0.9999)
-  const side = !face.planar ? 'Curved' : axis < 0 ? 'Slanted' : labels[axis][Number(face.normal[axis] > 0)]
   const several = bodies.filter((b) => b.visible && !b.empty).length > 1
-  return `${several ? `${bodies[face.body].name} · ` : ''}${side} · ${format.format(displayLength(face.area, unit, 2))} ${unit}²`
+  return `${several ? `${bodies[face.body].name} · ` : ''}${sideName(face)} · ${format.format(displayLength(face.area, unit, 2))} ${unit}²`
 }
 
 export function pickKey(pick: MeasurePick) {

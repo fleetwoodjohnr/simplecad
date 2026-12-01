@@ -36,7 +36,9 @@ interface Props {
   shape?: DisplayShape
   shown?: DisplayShape
   selected?: number
-  placingBody?: number
+  /** The parts a Stack is moving: their ghosts stay where they were, and clicks there pick them only when nothing
+   * else is under the pointer. */
+  placingBodies?: number[]
   transform?: TransformView
   /** How each body is drawn, by index (`display.ts`); bodies it does not list are drawn the default way. */
   modes: ViewMode[]
@@ -640,7 +642,7 @@ export function Viewport(props: Props) {
     }
 
     sync.current = () => {
-      const { shape, shown, selected, modes, placingBody, transform: tool } = current.current
+      const { shape, shown, selected, modes, placingBodies, transform: tool } = current.current
       const next = shown ?? shape
       if (displayed !== next) {
         hovered = undefined
@@ -655,22 +657,22 @@ export function Viewport(props: Props) {
         edges.geometry = next ? edgeGeometry(next) : new BufferGeometry()
         displayed = next
       }
-      const ghostBody = shown ? placingBody ?? tool?.body : undefined
+      const ghostBodies = shown ? placingBodies ?? (tool?.body === undefined ? undefined : [tool.body]) : undefined
       const roles = current.current.roles
-      const pickShape = ghostBody !== undefined || roles ? shape : undefined
+      const pickShape = ghostBodies || roles ? shape : undefined
       if (pickShape !== committedShape) {
         committed.geometry.dispose()
         committed.geometry = pickShape ? surfaceGeometry(pickShape) : new BufferGeometry()
         committedShape = pickShape
       }
-      const range = pickShape?.ranges.find(({ body: index }) => index === ghostBody)
-      const key = range ? `${range.indices}:${committed.geometry.id}` : ''
+      const ghostRanges = pickShape?.ranges.filter(({ body: index }) => ghostBodies?.includes(index)) ?? []
+      const key = ghostRanges.length ? `${ghostRanges.map(({ indices }) => indices).join('|')}:${committed.geometry.id}` : ''
       if (key !== ghostKey) {
         ghost.geometry.dispose()
-        ghost.geometry = range ? indexedGeometry(committed.geometry, pickShape!.indices.subarray(...range.indices)) : new BufferGeometry()
+        ghost.geometry = ghostRanges.length ? indexedGeometry(committed.geometry, indicesOf(pickShape!, ghostRanges)) : new BufferGeometry()
         ghostKey = key
       }
-      ghost.visible = !!range
+      ghost.visible = !!ghostRanges.length
       const toolRanges = roles && pickShape ? pickShape.ranges.filter(({ body: index }) => roles.tools.includes(index)) : []
       const toolKey = toolRanges.length ? `${roles!.operation}:${toolRanges.map(({ indices }) => indices).join('|')}:${committed.geometry.id}` : ''
       if (toolKey !== toolGhostKey) {
@@ -686,7 +688,7 @@ export function Viewport(props: Props) {
       canvas.dataset.roles = roles ? JSON.stringify({ kept: roles.kept ?? null, tools: roles.tools, operation: roles.operation }) : ''
       // A live drag (transform.ts) owns the flag while it lasts.
       if (!canvas.dataset.ghost || canvas.dataset.ghost === 'preview') {
-        canvas.dataset.ghost = range ? 'preview' : ''
+        canvas.dataset.ghost = ghostRanges.length ? 'preview' : ''
       }
       if (current.current.outline !== outlineRings) {
         outlineRings = current.current.outline
@@ -828,18 +830,22 @@ export function Viewport(props: Props) {
     let lastHits: { face: number }[] = []
     /** The model face under a window point, or undefined. */
     const faceAt = (x: number, y: number) => {
-      const { shape, placingBody } = current.current
+      const { shape, placingBodies } = current.current
       if (!shape || (displayed !== shape && committedShape !== shape)) return
       const rect = canvas.getBoundingClientRect()
       camera.updateMatrixWorld()
       ray.setFromCamera(new Vector2((x - rect.left) / rect.width * 2 - 1, 1 - (y - rect.top) / rect.height * 2), camera)
       const hits: { face: number; point: Vector3 }[] = []
-      lastHits = hits
+      const moving: { face: number; point: Vector3 }[] = []
       for (const hit of ray.intersectObject(displayed === shape ? body : committed)) {
         if (hit.faceIndex == null) continue
         const face = faceAtTriangle(shape.faceTriStart, hit.faceIndex)
-        if (face !== undefined && shape.faces[face]?.body !== placingBody) hits.push({ face, point: hit.point })
+        if (face === undefined) continue
+        ;(placingBodies?.includes(shape.faces[face]?.body) ? moving : hits).push({ face, point: hit.point })
       }
+      // Where to put them comes first; a click on a moving part alone picks the face to set down.
+      if (!hits.length) hits.push(...moving)
+      lastHits = hits
       // A click goes through see-through parts to a solid one behind them.
       return hits.length ? hits[pickThrough(hits.map((hit) => shape.faces[hit.face].body), current.current.modes)] : undefined
     }
@@ -1008,7 +1014,7 @@ export function Viewport(props: Props) {
     }
   }, [])
 
-  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, props.placingBody, props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, props.toolOverlay])
+  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, String(props.placingBodies), props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, props.toolOverlay])
 
   /** The handle rides along the face normal with the drag, carrying the distance beside it. */
   const follow = (distance?: number) => {

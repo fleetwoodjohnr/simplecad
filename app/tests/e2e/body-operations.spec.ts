@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { edgePoints, errors, expect, launch, scratchDir, test, command, searchCommand, more } from './helpers'
+import { edgePoints, errors, expect, launch, scratchDir, test, command, searchCommand, more, stackOnto } from './helpers'
 
 test('patterns a body, edits the count from History in one step, and keeps it through restart and reopen', async () => {
   const scratch = await mkdtemp(path.join(os.tmpdir(), 'simplecad-pattern-'))
@@ -431,7 +431,7 @@ test('edits a saved Pull and a saved placement from History', async () => {
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await faces.selectOption({ label: (await faces.locator('option', { hasText: /^Cylinder · Bottom/ }).innerText()).trim() })
   await command(page, 'Stack & Place')
-  await page.getByLabel('Target face').selectOption({ label: (await page.getByLabel('Target face').locator('option', { hasText: /^Box · Top/ }).innerText()).trim() })
+  await stackOnto(page, /^Box · Top/)
   const place = page.getByRole('button', { name: 'Place', exact: true })
   await expect(place).toBeEnabled()
   await place.click()
@@ -811,7 +811,7 @@ test('Stack & Place shows its gaps on the face and drags the part, catching flus
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await faces.selectOption({ label: (await faces.locator('option', { hasText: /^Cylinder · Bottom/ }).innerText()).trim() })
   await command(page, 'Stack & Place')
-  await page.getByLabel('Target face').selectOption({ label: (await page.getByLabel('Target face').locator('option', { hasText: /^Box · Top/ }).innerText()).trim() })
+  await stackOnto(page, /^Box · Top/)
   await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
   const labels = page.getByTestId('guide-labels').locator('span')
   await expect(labels).toHaveText([/^Centre 0 mm$/, /^Centre 0 mm$/])

@@ -9,7 +9,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 |---|---|---|---|
 | 3 | One codebase, clean structure, one version source | a Python app beside the Electron app; a second version number at 0.4.4 | partial: `App.tsx` still holds several tool panels, and the final audit remains |
 | 4 | Copy, cut, paste, duplicate | missing | open |
-| 5 | Stack and Align as 0.2.0 | target-face dropdown; no line-up Align | open |
+| 5 | Stack and Align as 0.2.0 | target-face dropdown; no line-up Align | Stack done (`stack.rs`, `stack.spec.ts`); Align open |
 | 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | open |
 | 7 | Contextual panels sized to content | fixed width, leftover height caps | done: `panels.spec.ts`. The remaining tool panels still live in `App.tsx` until Stack, Align and Connect are rebuilt |
 | 8 | Edit, replace and remove face textures | parameters editable only | open |
@@ -41,7 +41,7 @@ ARM64 for Linux and Windows is **not supported**: it is neither built nor valida
 | Versions | synchronized | `release.test.ts` | done |
 | Clean checkout build | builds from canonical source | fresh clone: `npm ci`, engine, app build, 61 vitest, 109 cargo (2026-11-29, Linux) | done |
 | Copy/paste complex objects | independent, geometry and appearance kept | | open |
-| Stack onto an object | contact faces determined or picked in the view | | open |
+| Stack onto an object | contact faces determined or picked in the view | `stack.rs` (10), `stack.spec.ts` (3) | done |
 | Align several objects | 0.2.0-style flow | | open |
 | Activate Connect | participants go X-ray | | open |
 | Preview a connector | placement and receiving geometry visible | | open |
@@ -703,4 +703,50 @@ It now waits for the counts (40/40 on repeat).
 
 Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` on all 15 projects, originals unchanged.
+
+### GitHub release dry runs after group A, 2026-12-01
+
+- **46579196406** (`b68c8e1`): the audit failed on `cross-spawn` GHSA-ghv9-86vm-4v8m, published that day. It's used
+  only by `electron-builder`. 7.1.2 was compared file by file with 7.0.6, then taken (`e05373b`). The macOS Intel
+  runner couldn't resolve github.com.
+- **46579990083** and **46584593284**: `display.spec.ts` failed on macOS arm64 and Windows only. The second run
+  included `a1b867e`, which fixed a real race in the add-box helper, but that wasn't the cause; its commit message is
+  wrong about this. **Cause:** on their smaller screens, the test's click, 20 px to the side of the inner box's
+  anchor, fell on the outer box's top edge, which a click takes before the face (as designed). Reproduced with
+  `SIMPLECAD_WINDOW` at 800×600, 1024×600 and 1024×728. The test now clicks the anchor itself and passes at six
+  sizes.
+
+### Phase 4, Stack, 2026-12-01
+
+**Before:** Stack needed the face to set down to be clicked first, and the target chosen from a dropdown. It moved one
+part only.
+
+**Now:** choose the parts (the Bodies list or the view; Ctrl-click for more), Stack & Place, then click the face to
+stack onto. Choosing a part instead takes its top, and Top, Left, Front, Bottom, Right and Back choose another side.
+The keyboard face list does the same. With every part chosen, the others go onto the last one chosen.
+- **The face set down** is chosen for you: of the faces already facing the target, the lowest one, so the part
+  doesn't turn and nothing goes into the target. With none facing it, the first part's largest flat face turns to
+  meet it. Concentric takes the round shaft or hole that fits best. A click on a moving part, or choosing one of its
+  faces in the list, sets that face down instead, and Choose for me undoes that. A part with no flat face says to use
+  Concentric.
+- **Several parts** move as one rigid group in one History step, centred together. If a part reaches below the face
+  set down, the group is lifted so that nothing goes into the target. They follow the target when it rebuilds. I read
+  §5's "grouped objects" as: every part chosen moves as one group.
+- **Settings** (Placement, Horizontal and Vertical with their gaps, Offset, Rotation, Flip) are under More…. The
+  face guides and drag stay. 0.2.0's anchor grids aren't offered: side or centre placement with gaps covers them.
+- **Saved steps:** a one-part stack saves the same Align step as before. Several parts add `also` to it, which
+  older steps don't have.
+
+Tests: `stack.rs` (10: face choice for the top, side, underside and a cylinder; the lowest face of a group; a sphere
+refused; a group rigid, centred, above the target, undone at once, following a taller target and kept when the
+target is deleted; a turned group). The turned-group test fails without the lift: a part ended 16 mm inside the
+target. `stack.spec.ts` covers no dropdown, the view, list and keyboard picks, overriding the contact face by
+clicking the moving part, two parts at once and Undo/Redo. Screenshots at 1440×900 light and 800×600 dark.
+Deleting either part of a stacked group asks first, and nothing is left broken. Keep leaves the other part where it
+is. Deleting the Stack step with it returns the other part to where it was, and the dialog says it changes. A saved
+group stack reopens, rebuilds from scratch to the same places, and its Offset moves both parts. The turned-largest-face
+fallback and the concentric face choice are tested too. Offset in `engine.spec.ts` is now under More….
+
+Local gate: 164 engine tests, typecheck, 77 unit tests, 170/170 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` 15/15 PASS, originals unchanged.
 
