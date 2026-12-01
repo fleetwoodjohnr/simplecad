@@ -1556,6 +1556,8 @@ CylinderData cylinder_data(const Shape &face_shape) {
   out.radius = cylinder.Radius();
   out.length = std::abs(vmax - vmin);
   out.direction = {direction.X(), direction.Y(), direction.Z()};
+  const gp_Dir zero = cylinder.Position().XDirection();
+  out.x_direction = {zero.X(), zero.Y(), zero.Z()};
   out.origin = {location.X() + direction.X() * vmin, location.Y() + direction.Y() * vmin,
                 location.Z() + direction.Z() * vmin};
   BRepLProp_SLProps props(BRepAdaptor_Surface(face), (umin + umax) / 2.0, (vmin + vmax) / 2.0, 1, 1e-6);

@@ -761,15 +761,17 @@ pub fn create_noted_face_feature(
             let values: Vec<f64> = click.as_array()?.iter().filter_map(Value::as_f64).collect();
             <[f64; 3]>::try_from(values).ok()
         });
-        if !fields.contains_key("positions")
-            && !fields.contains_key("position")
-            && !fields.contains_key("curved")
-        {
+        if !fields.contains_key("positions") && !fields.contains_key("position") {
             let face = occt::sub_face(picked.shape, picked.index).map_err(kernel)?;
             if let Ok(frame) = crate::align::face_frame(picked.shape, picked.index) {
-                let place = crate::hole_places::first_place(&face, &frame, click)?;
-                fields.insert("positions".into(), json!([place]));
-            } else if let Some(side) = crate::hole_places::RoundFace::of(&face) {
+                if !fields.contains_key("curved") {
+                    let place = crate::hole_places::first_place(&face, &frame, click)?;
+                    fields.insert("positions".into(), json!([place]));
+                }
+            } else if let Some(side) = crate::hole_places::RoundFace::of(
+                &face,
+                fields.get("far_end").and_then(Value::as_bool),
+            ) {
                 // Where it was clicked, or the middle of the side, aimed at the axis.
                 let (around, along) =
                     click.map_or((0.0, side.length / 2.0), |point| side.place(point));
@@ -777,6 +779,7 @@ pub fn create_noted_face_feature(
                 let tidy =
                     |value: f64| crate::align::format_g((value * 1000.0).round() / 1000.0 + 0.0);
                 fields.insert("curved".into(), json!(true));
+                fields.insert("far_end".into(), json!(side.far_end));
                 fields
                     .entry("around")
                     .or_insert_with(|| json!(tidy(around)));
@@ -1472,7 +1475,10 @@ fn drill(ctx: &Context) -> Result<Shape, StepError> {
     let plane = occt::plane_frame(&face).map_err(kernel)?;
     // A hole on a cylinder's side is marked so: saved steps on other faces were refused, and still are.
     let round = (!plane.planar && crate::align::truthy(ctx.input("curved")))
-        .then(|| crate::hole_places::RoundFace::of(&face))
+        .then(|| {
+            let far_end = ctx.input("far_end").and_then(Value::as_bool);
+            crate::hole_places::RoundFace::of(&face, far_end)
+        })
         .flatten();
     if !plane.planar && round.is_none() {
         return Err(failed(

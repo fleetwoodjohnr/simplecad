@@ -39,6 +39,7 @@ fn nominal_axis(radius: f64, length: f64, internal: bool) -> CylinderData {
         length,
         direction: UP,
         origin: [0.; 3],
+        x_direction: [1., 0., 0.],
     }
 }
 

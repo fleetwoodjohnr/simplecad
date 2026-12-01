@@ -7,7 +7,7 @@ import { TexturePanel } from './TexturePanel'
 
 /** The panel of the open face tool, new or a saved step History is editing. */
 export function FaceToolPanels({ tool, editing, busy, model, selected, holePosition, body, preset, saved, holeInitial, holeSpots,
-  holeNote, holeTargets, onHoleSpots, holeRound, holePlace, onHolePlace, onChange, onCancel, onPreview, onApply }: {
+  holeNote, holeTargets, onHoleSpots, holeRound, holePlace, onHolePlace, onCylinder, onChange, onCancel, onPreview, onApply }: {
   tool: FaceOperation['faceOperation']
   /** The saved step being edited, and its settings. */
   editing?: string
@@ -29,6 +29,8 @@ export function FaceToolPanels({ tool, editing, busy, model, selected, holePosit
   holeRound?: RoundNote
   holePlace?: RoundPlace
   onHolePlace: (place: RoundPlace) => void
+  /** The clicked curved face is a cylinder. */
+  onCylinder: boolean
   onChange: () => void
   onCancel: () => void
   onPreview: (operation: FaceOperation) => void
@@ -63,8 +65,8 @@ export function FaceToolPanels({ tool, editing, busy, model, selected, holePosit
       onApply={(settings) => onApply({ faceOperation: 'face_texture', settings })} />}
     {model && tool === 'hole' && <HolePanel key={editing ?? 'new'} busy={busy} at={JSON.stringify([selected, holePosition])}
       bodies={model.bodies} body={body} preset={preset} initial={holeInitial} spots={holeSpots} note={holeNote} targets={holeTargets} onSpots={onHoleSpots}
-      selected={saved || selected !== undefined}
-      curved={saved ? preset?.around !== undefined || preset?.along !== undefined : selected !== undefined && !model.shape.faces[selected]?.planar}
+      selected={saved || (selected !== undefined && (!!model.shape.faces[selected]?.planar || onCylinder))}
+      curved={saved ? preset?.around !== undefined || preset?.along !== undefined : onCylinder}
       round={holeRound} place={holePlace} onPlace={onHolePlace}
       onChange={onChange} onCancel={onCancel}
       onPreview={(settings, untilBody) => onPreview({ faceOperation: 'hole', settings, untilBody, position: holePosition })}

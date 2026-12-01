@@ -109,9 +109,9 @@ pub(crate) fn rate(
     ratings
 }
 
-/// A cylinder's side, for holes aimed at its axis: places are an angle about the axis and a distance along it from
-/// the face's lower end (for a level axis, the end toward -X, or -Y). The angle starts at +X for an upright cylinder,
-/// and at the top for one lying down.
+/// A cylinder's side, for holes aimed at its axis: places are an angle about the axis, from the surface's own zero
+/// (so it turns with the part), and a distance along it from one end. A new hole counts from the end that is then the
+/// lower one (for a level axis, the one toward -X, or -Y); the step keeps which end that was (`far_end`).
 pub(crate) struct RoundFace {
     origin: [f64; 3],
     pub(crate) axis: [f64; 3],
@@ -119,12 +119,15 @@ pub(crate) struct RoundFace {
     y: [f64; 3],
     pub(crate) radius: f64,
     pub(crate) length: f64,
+    /// Distances count from the end the surface's own axis finishes at, not the one it starts at.
+    pub(crate) far_end: bool,
     /// A bore, drilled outward into the wall around it.
     pub(crate) internal: bool,
 }
 
 impl RoundFace {
-    pub(crate) fn of(face: &occt::Shape) -> Option<Self> {
+    /// `far_end` as a saved step keeps it; a new hole counts from whichever end is lower now.
+    pub(crate) fn of(face: &occt::Shape, far_end: Option<bool>) -> Option<Self> {
         let data = occt::cylinder_data(face)
             .ok()
             .filter(|data| data.cylindrical)?;
@@ -133,20 +136,21 @@ impl RoundFace {
         let mut axis = unit(data.direction);
         let mut origin = data.origin;
         // The kernel's own axis may point either way (a drilled bore's points down).
-        let decides = [axis[2], axis[0], axis[1]]
-            .into_iter()
-            .find(|part| part.abs() > 1e-6);
-        if decides.is_some_and(|part| part < 0.0) {
+        let far_end = far_end.unwrap_or_else(|| {
+            let decides = [axis[2], axis[0], axis[1]]
+                .into_iter()
+                .find(|part| part.abs() > 1e-6);
+            decides.is_some_and(|part| part < 0.0)
+        });
+        if far_end {
             origin = std::array::from_fn(|i| origin[i] + axis[i] * data.length);
             axis = axis.map(|part| -part);
         }
-        let start = if axis[2].abs() >= 0.9 {
-            [1.0, 0.0, 0.0]
-        } else {
-            [0.0, 0.0, 1.0]
-        };
-        let lean = dot(start, axis);
-        let x = unit(std::array::from_fn(|i| start[i] - lean * axis[i]));
+        // Square to the axis already, but for rounding.
+        let lean = dot(data.x_direction, axis);
+        let x = unit(std::array::from_fn(|i| {
+            data.x_direction[i] - lean * axis[i]
+        }));
         let y = [
             axis[1] * x[2] - axis[2] * x[1],
             axis[2] * x[0] - axis[0] * x[2],
@@ -159,6 +163,7 @@ impl RoundFace {
             y,
             radius: data.radius,
             length: data.length,
+            far_end,
             internal: data.internal,
         })
     }

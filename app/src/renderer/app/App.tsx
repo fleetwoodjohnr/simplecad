@@ -707,6 +707,18 @@ export function App() {
     }, () => {})
     return () => { active = false }
   }, [roundPair])
+  // Whether the chosen curved face is a cylinder, which a hole can go in the side of (not a ball or a cone).
+  const [cylinderFace, setCylinderFace] = useState<string>()
+  const curvedPick = selected !== undefined && revision !== undefined && model && !model.shape.faces[selected]?.planar
+    ? `${revision}:${selected}` : undefined
+  useEffect(() => {
+    if (!curvedPick || revision === undefined || selected === undefined) return
+    let active = true
+    // A face that can't be asked about isn't offered for a hole.
+    void roundFaces(revision, [selected]).then(([kind]) => { if (active && kind !== null) setCylinderFace(curvedPick) }, () => {})
+    return () => { active = false }
+  }, [curvedPick])
+  const onCylinder = !!curvedPick && cylinderFace === curvedPick
   /** A threaded hole's settings from the thread it matches, for the Hole tool opened by Matching Part on a flat face. */
   const [holeInitial, setHoleInitial] = useState<Partial<HoleSettings>>()
   const closeMatching = () => { closeTool('matchingPart'); clearPreview() }
@@ -1187,6 +1199,7 @@ export function App() {
     ...(roundPair && threadable === roundPair ? ['threadPair' as const] : []),
     ...(selectedEdge ? ['edge' as const] : []),
     ...(selectedFace && chosenBodies.length <= 1 ? [selectedFace.planar ? 'face' as const : 'curvedFace' as const] : []),
+    ...(onCylinder && chosenBodies.length <= 1 ? ['roundSide' as const] : []),
     ...(matchable.length && selectedFace && chosenBodies.length <= 1 ? ['matchable' as const] : []),
     ...(chosenGroup ? ['group' as const] : chosenBodies.length === 1 ? ['part' as const]
       : chosenBodies.length === 2 ? ['parts' as const] : chosenBodies.length > 2 ? ['manyParts' as const] : [])
@@ -1259,7 +1272,7 @@ export function App() {
     savedSpots.current = { key: spotting.key, spots: joints.spots.map((spot) => spot.uv) }
   }
   const onFace = useMemo(() => joints ? faceTargets(joints, placeCandidates) : [],
-    [placeCandidates, JSON.stringify(joints && [joints.origin, joints.u, joints.v, joints.normal])])
+    [placeCandidates, JSON.stringify(joints && [joints.origin, joints.u, joints.v, joints.normal, joints.extent])])
   const ownSpots = editingSaved && savedSpots.current?.key === spotting?.key ? savedSpots.current?.spots ?? [] : []
   const spotTargets = onFace.filter(({ kind, uv }) => !preferences.snapOff.includes(kind) &&
     ownSpots.every((spot) => Math.hypot(uv[0] - spot[0], uv[1] - spot[1]) > Math.max(...joints?.footprint ?? [0]) / 2 + 0.05))
@@ -1827,7 +1840,7 @@ export function App() {
             {faceTool && <FaceToolPanels tool={faceTool} editing={editingFace} busy={busy} model={model} selected={selected}
               holePosition={holePosition} body={movingBody} preset={faceStep?.faceSettings} saved={!!faceStep} holeInitial={holeInitial}
               holeSpots={holeSpots} holeNote={spotting?.noun === 'hole' ? joints : undefined} holeTargets={spotTargets} onHoleSpots={setHoleSpots}
-              holeRound={roundHole} holePlace={holePlace} onHolePlace={setHolePlace}
+              holeRound={roundHole} holePlace={holePlace} onHolePlace={setHolePlace} onCylinder={onCylinder}
               onChange={keepPreview} onCancel={cancelFaceTool} onPreview={showFacePreview} onApply={commitFace} />}
             {model && repairStep && missingInput && <RepairForm bodies={model.bodies} faces={model.shape.faces} step={repairStep.name}
               missing={missingInput} more={moreMissing} busy={busy} selected={selected} body={repairBody} onBody={setRepairBody}

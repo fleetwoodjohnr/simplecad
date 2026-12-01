@@ -408,6 +408,8 @@ pub mod ffi {
         pub length: f64,
         /// A hole rather than a shaft.
         pub internal: bool,
+        /// The surface's own zero direction around the axis, which turns with the part.
+        pub x_direction: [f64; 3],
     }
 
     pub struct SketchPlane {

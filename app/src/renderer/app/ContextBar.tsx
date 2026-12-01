@@ -10,7 +10,7 @@ import { commands, type CommandActions, type CommandId } from './commands'
 /** What the bar can offer: the commands, and what is done straight to the chosen parts. */
 export type BarTool = CommandId | 'subtract' | 'join' | 'intersect' | 'group' | 'ungroup' | 'hide' | 'threadTogether'
 export type BarActions = CommandActions & Record<Exclude<BarTool, CommandId>, CommandActions[CommandId]>
-export type SelectionKind = 'face' | 'curvedFace' | 'edge' | 'part' | 'parts' | 'manyParts' | 'group' | 'threadPair' | 'matchable'
+export type SelectionKind = 'face' | 'curvedFace' | 'roundSide' | 'edge' | 'part' | 'parts' | 'manyParts' | 'group' | 'threadPair' | 'matchable'
 
 const labels: Record<Exclude<BarTool, CommandId>, string> = {
   subtract: 'Subtract', join: 'Join', intersect: 'Intersect', group: 'Group', ungroup: 'Ungroup', hide: 'Hide',
@@ -27,7 +27,9 @@ const icons: Partial<Record<BarTool, LucideIcon>> = {
 // Each selection's tools, as 0.2.0 ordered them: the likeliest first on the bar, the rest behind ⋯.
 const lists: Record<SelectionKind, [BarTool[], BarTool[]]> = {
   face: [['hole', 'sketch', 'text', 'shell'], ['vent', 'faceTexture', 'offsetPlane', 'stack', 'measure']],
-  curvedFace: [['thread', 'hole', 'shell'], ['faceTexture', 'stack', 'measure']],
+  curvedFace: [['thread', 'shell'], ['faceTexture', 'stack', 'measure']],
+  // A cylinder, which a hole can be drilled into the side of.
+  roundSide: [['hole'], []],
   // The edge form leads (Round or Bevel, a size, its handle on the edge); the full Fillet and Chamfer panels are behind ⋯.
   edge: [['measure'], ['fillet', 'chamfer']],
   part: [['move', 'rotate', 'scale', 'split', 'measure', 'hide', 'delete'], ['mirror', 'rectangularPattern', 'circularPattern', 'draft']],

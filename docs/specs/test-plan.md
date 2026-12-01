@@ -1033,14 +1033,21 @@ PASS, originals unchanged.
 ### Item 11: round sides, snapping and measuring from elsewhere, 2026-12-01
 
 **Round sides.** A hole on a cylinder's side, outside or inside a bore, goes where it was clicked, aimed at the axis.
-The panel shows its angle and its distance along the side from the lower end (a bore drilled from the top counts from
-its bottom too); both can be typed, and the dot slides along the axis. History's Edit changes both. Such steps are
-marked `curved`, so no saved step rebuilds differently. Too wide for the side is refused; past or near an end warns;
+The panel shows its angle and its distance along the side from the end that was lower when it was made (a bore drilled
+from the top counts from its bottom too); both can be typed, and the dot slides along the axis. History's Edit changes
+both. Such steps are marked `curved`, so no saved step rebuilds differently. Too wide for the side is refused; past or near an end warns;
 off the face is refused. A countersink in a bore keeps its width at the wall and its angle, though the drill has to
-start inside the bore. The Hole tool is now offered on a selected round face.
+start inside the bore. The Hole tool is now offered on a selected cylinder (not on balls or cones: opened there by other means, it says to
+pick a flat face or a round side, and Apply waits).
+
+**Turning with the part.** A first version measured a round side's angle from the world's X or Z, so a hole stayed put
+when an earlier Rotate turned the part under it (tests failed; flat-face places already turned with it). The angle now
+counts from the cylinder's own zero, and the step keeps which end the distance counts from (`far_end`), so turning the
+part, upside down included, carries the hole along.
 
 **Snapping and measuring.** A dragged hole (and a dragged joint) catches on any visible part's circle centres, corners
-and edge middles that lie on the face, following the snap-type switches; Shift still places freely. A saved hole's own
+and edge middles that lie on the face (not far off it, in the same plane), following the snap-type switches; Shift
+still places freely. A saved hole's own
 rim is no target while it is edited. "Measure from" sets where a hole's typed U and V count from: the face's middle,
 the face's lower sides (on a rectangle, its distances from two edges), or any of up to 60 of those points. It changes
 only the numbers shown, and isn't saved.
@@ -1051,17 +1058,19 @@ hole or joint whose dot was outside the view stayed outside it, and moving the v
 the other side.
 
 Tests: `holes.rs` (round side and bore directions, History moving along, too wide, ends and past the end, the lower
-end, the countersink's angle, recessed and threaded styles, a preview with nothing to drill), `jointSpots.test.ts`
+end, the countersink's angle, recessed and threaded styles, a preview with nothing to drill, flat and round holes
+turning with the part), `jointSpots.test.ts`
 (which points count, point snapping, Shift), `holes.spec.ts` (a hole on a round side through dragging, History and
-Undo; snapping to an edge's middle, each "Measure from", no catch on its own rim, and the view brought back to a
-hole); `holes.spec.ts` and `connect.spec.ts` at 1024×728 and 800×600 too. Screenshots in both themes.
+Undo; snapping to an edge's middle, each "Measure from", no catch on its own rim, the view brought back to a
+hole, and no Hole on a ball); `holes.spec.ts` and `connect.spec.ts` at 1024×728 and 800×600 too. Screenshots in both themes.
 
 Limits: a round side takes one hole per step, its angle is typed (the dot slides along only), and it must stay on the
-face that was clicked (some imports split a cylinder into halves). If an earlier step tips the part right over, "the
-lower end" and the angle's start follow the new orientation. Holes go straight in (square to a flat face, toward a
+face that was clicked (some imports split a cylinder into halves). Holes go straight in (square to a flat face, toward a
 round side's axis); tilted holes aren't offered. Round-side ratings check the middle of the hole and the face's ends,
-not slots or openings beside it.
+not slots or openings beside it. The snap points of a part as large as Atlas Box take about 0.6 s to read the first
+time (after the first rated preview, then kept until the model changes).
 
-Local gate: 214 engine tests, typecheck, 100 unit tests, 193/193 packaged window tests with `--fail-on-flaky-tests`,
+Local gate (with the fixes above and the menu fix below): 217 engine tests, typecheck, 100 unit tests, 195/195
+packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged.
 

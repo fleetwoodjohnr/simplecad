@@ -557,3 +557,111 @@ fn round_sides_take_recessed_and_threaded_holes() {
         }
     }
 }
+
+impl Part {
+    /// The part turned by a Rotate step of its own, `angle` degrees about `axis`.
+    fn turned(&self, axis: [f64; 3], angle: f64) -> Part {
+        let mut model = self.model.clone();
+        let inputs = json!({ "axis": axis, "angle": angle, "pivot": [0.0, 0.0, 0.0] });
+        let shape =
+            scad::rebuild::create_transform(&mut model, &self.name, &self.shape, "Rotate", inputs)
+                .unwrap();
+        Part {
+            model,
+            name: self.name.clone(),
+            shape: Rc::new(shape),
+        }
+    }
+
+    /// History's Edit of the Rotate step: the part as it is rebuilt at `angle`.
+    fn turn_again(&self, shown: &Part, angle: &str) -> Part {
+        let mut model = shown.model.clone();
+        let rotate = model
+            .steps()
+            .into_iter()
+            .find(|step| step.name.starts_with("Rotate"))
+            .unwrap();
+        let id = model.payload["bodies"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let on_screen = HashMap::from([(id, shown.shape.clone())]);
+        let report = model
+            .edit_step_settings(
+                &rotate.id,
+                [("angle".to_string(), angle.to_string())].into(),
+                &[],
+                &on_screen,
+            )
+            .unwrap();
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        Part {
+            model,
+            name: self.name.clone(),
+            shape: report.bodies[0].shape.clone().unwrap(),
+        }
+    }
+}
+
+/// A point turned back by `angle` degrees about the Z axis.
+fn unturned([x, y, z]: [f64; 3], angle: f64) -> [f64; 3] {
+    let (sin, cos) = (-angle).to_radians().sin_cos();
+    [x * cos - y * sin, x * sin + y * cos, z]
+}
+
+#[test]
+fn a_hole_on_a_flat_face_turns_with_the_part() {
+    let block = Part::block().turned([0.0, 0.0, 1.0], 30.0);
+    let (drilled, _) = block.drill(json!({ "positions": [[10.0, 4.0]] })).unwrap();
+    let place = |part: &Part, angle: f64| {
+        let (_, point, _) = bores(part)[0];
+        let at = unturned(point, angle);
+        [at[0], at[1]]
+    };
+    let before = place(&drilled, 30.0);
+    let after = place(&block.turn_again(&drilled, "75"), 75.0);
+    assert!(
+        (before[0] - after[0]).hypot(before[1] - after[1]) < 1e-6,
+        "{before:?} {after:?}"
+    );
+}
+
+#[test]
+fn a_hole_in_a_round_side_turns_with_the_part() {
+    let rod = Part::new("cylinder", json!({ "radius": "10 mm", "height": "20 mm" }))
+        .turned([0.0, 0.0, 1.0], 30.0);
+    let (drilled, _) = rod
+        .drill_face(
+            round_face(&rod, 10.0, false),
+            json!({ "click": [0.0, 10.0, 7.0], "diameter": "4 mm" }),
+        )
+        .unwrap();
+    let turned = rod.turn_again(&drilled, "60");
+    // A further 30°: the hole that faced +Y now faces 120° from +X.
+    let (sin, cos) = 120.0_f64.to_radians().sin_cos();
+    assert!(
+        bored(&turned, 2.0, [0.0, 0.0, 7.0], [cos, sin, 0.0]),
+        "{:?}",
+        bores(&turned)
+    );
+}
+
+/// Turned upside down, the hole stays at the same end of the part, which is now the top.
+#[test]
+fn a_hole_in_a_round_side_stays_at_its_end_when_the_part_is_turned_over() {
+    let rod = Part::new("cylinder", json!({ "radius": "10 mm", "height": "20 mm" }))
+        .turned([1.0, 0.0, 0.0], 0.0);
+    let (drilled, _) = rod
+        .drill_face(
+            round_face(&rod, 10.0, false),
+            json!({ "click": [10.0, 0.0, 5.0], "diameter": "4 mm" }),
+        )
+        .unwrap();
+    // Turned over about X through the origin, the rod runs from -20 to 0 and that spot is 15 up from its lower end.
+    let over = rod.turn_again(&drilled, "180");
+    assert!(
+        bored(&over, 2.0, [0.0, 0.0, -5.0], [1.0, 0.0, 0.0]),
+        "{:?}",
+        bores(&over)
+    );
+}

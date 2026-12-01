@@ -147,8 +147,9 @@ export function HolePanel({ bodies, body, preset, initial, selected, at, busy, s
         </p>
         <div className="grid grid-cols-2 gap-2">
           {roundField('around', 'Angle around (°)', round ? String(tidy(round.around)) : '')}
-          {roundField('along', 'Along from the lower end', round ? `${tidy(round.along)} mm` : '')}
+          {roundField('along', 'Distance along', round ? `${tidy(round.along)} mm` : '')}
         </div>
+        <p className="text-text-2">Distance is from the end that was lower when the hole was made. Both turn with the part.</p>
       </>}
       {selected && !curved && note && <JointPositions noun="hole" targets={targets} note={note} spots={placed ?? note.spots.map((spot) => spot.uv)}
         byHand={placed ? placed.length > 1 || placed[0].some((value) => value !== 0) : !spots && note.byHand} busy={busy}

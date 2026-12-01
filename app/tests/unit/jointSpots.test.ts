@@ -63,11 +63,13 @@ describe('placing joints by hand', () => {
 
   it('offers the parts’ corners, edge middles and circle centres that lie on the face, once each', () => {
     // A face at z = 20 whose U runs along +Y and V along −X.
-    const plane = { origin: [10, 5, 20], u: [0, 1, 0], v: [-1, 0, 0], normal: [0, 0, 1] } as const
+    const plane = { origin: [10, 5, 20], u: [0, 1, 0], v: [-1, 0, 0], normal: [0, 0, 1], extent: [-6, -2, 6, 10] } as const
     const targets = faceTargets(plane as never, [
       { kind: 'vertex', point: [0, 0, 20] },
       { kind: 'center', point: [8, 9.1234, 20.004] },
       { kind: 'midpoint', point: [8, 9.1234, 20] },
+      // In the face's plane but well off it: another part's corner.
+      { kind: 'vertex', point: [-40, 5, 20] },
       // Not on the face, or not a point.
       { kind: 'vertex', point: [0, 0, 0] },
       { kind: 'axis', point: [10, 5, 20], end: [10, 5, 0] },

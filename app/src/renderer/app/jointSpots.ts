@@ -13,7 +13,8 @@ const TARGET_KINDS = ['center', 'vertex', 'midpoint'] as const
 
 /** The circle centres, corners and edge middles (from the parts' exact geometry) that lie on the face, one at a place,
  * in that order. */
-export function faceTargets({ origin, u, v, normal }: Pick<JointNote, 'origin' | 'u' | 'v' | 'normal'>, candidates: SnapCandidate[]): FaceTarget[] {
+export function faceTargets({ origin, u, v, normal, extent }: Pick<JointNote, 'origin' | 'u' | 'v' | 'normal' | 'extent'>,
+  candidates: SnapCandidate[]): FaceTarget[] {
   const found = new Map<string, FaceTarget>()
   for (const kind of TARGET_KINDS) {
     for (const candidate of candidates) {
@@ -22,6 +23,8 @@ export function faceTargets({ origin, u, v, normal }: Pick<JointNote, 'origin' |
       const along = (axis: number[]) => Math.round((from[0] * axis[0] + from[1] * axis[1] + from[2] * axis[2]) * 1000) / 1000 || 0
       if (Math.abs(along(normal)) > 0.01) continue
       const uv: [number, number] = [along(u), along(v)]
+      // A millimetre's grace around the face's box.
+      if (uv[0] < extent[0] - 1 || uv[0] > extent[2] + 1 || uv[1] < extent[1] - 1 || uv[1] > extent[3] + 1) continue
       if (!found.has(uv.join())) found.set(uv.join(), { uv, kind })
     }
   }
