@@ -499,7 +499,14 @@ export class EngineDocument {
     const wall = this.current.bodies[pick.body]?.shape?.bore(pick.face)
     if (!wall) return { steps: [], point: [0, 0, 0], direction: [0, 0, 1] }
     const wider = `${Math.round((2 * wall.radius + 0.004) * 1e6) / 1e6} mm`
-    const steps = this.steps().filter((step) => !step.undone && step.kind === 'hole' && step.faceSettings).filter((step) => {
+    // A rebuild each, and a part with a hole step can take seconds: a step whose size is a plain number can only be the
+    // one that made this wall if it is the wall's own (a threaded hole's wall is not its size).
+    const plain = (text?: string) => /^\s*\d+(\.\d+)?\s*(mm)?\s*$/.test(text ?? '') ? parseFloat(text!) : undefined
+    const candidates = this.steps().filter((step) => !step.undone && step.kind === 'hole' && step.faceSettings).filter((step) => {
+      const size = plain(step.faceSettings!.diameter)
+      return size === undefined || step.faceSettings!.style === 'threaded' || Math.abs(size / 2 - wall.radius) < 1e-3
+    })
+    const steps = candidates.filter((step) => {
       try {
         const tried = this.current.project.editStepSettings(step.id, { diameter: wider }, this.shapes(this.current.bodies))
         return tried.bodies.some((body) => body.shape?.hasBore(wall.radius + 0.002, wall.point, wall.direction))

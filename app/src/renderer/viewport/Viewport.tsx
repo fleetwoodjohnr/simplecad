@@ -126,7 +126,7 @@ export function Viewport(props: Props) {
   const handleReading = useRef<HTMLSpanElement>(null)
   /** From model points to the view: where a point shows, and how many millimetres a pixel is at its depth. */
   const view = useRef<{ screen(point: Vec3): Vector2; mmPerPx(point: Vec3): number }>(undefined)
-  const handleDrag = useRef<{ key: string; pointer: number; start: Vector2; perMm?: Vector2; plane?: [Vector2, Vector2]; mmPerPx: number; escape: (e: KeyboardEvent) => void } | null>(null)
+  const handleDrag = useRef<{ key: string; pointer: number; start: Vector2; perMm?: Vector2; plane?: [Vector2, Vector2]; mmPerPx: number; escape: (e: KeyboardEvent) => void; tick?: boolean } | null>(null)
 
   useEffect(() => {
     const el = host.current!
@@ -1118,12 +1118,6 @@ export function Viewport(props: Props) {
     const handle = props.handles?.find((h) => h.key === key)
     const at = handle?.at[index]
     if (e.button !== 0 || !handle || !at || !view.current) return
-    // Ctrl or Cmd with a click ticks the dot (or unticks it) instead of dragging it.
-    if ((e.ctrlKey || e.metaKey) && handle.onTick) {
-      e.preventDefault()
-      handle.onTick()
-      return
-    }
     const perMmAlong = (axis: Vec3) => view.current!.screen(at.map((v, i) => v + axis[i]) as Vec3).sub(view.current!.screen(at))
     const perMm = handle.axis ? perMmAlong(handle.axis) : undefined
     if (perMm && perMm.lengthSq() < 0.01) return
@@ -1141,7 +1135,9 @@ export function Viewport(props: Props) {
       if (button.hasPointerCapture(pointer)) button.releasePointerCapture(pointer)
     }
     window.addEventListener('keydown', escape, true)
-    handleDrag.current = { key, pointer, start: new Vector2(e.clientX, e.clientY), perMm, plane, mmPerPx: view.current.mmPerPx(at), escape }
+    // Ctrl or Cmd with a click that doesn't move ticks the dot (or unticks it); moved, it is the drag it always was.
+    const tick = (e.ctrlKey || e.metaKey) && !!handle.onTick
+    handleDrag.current = { key, pointer, start: new Vector2(e.clientX, e.clientY), perMm, plane, mmPerPx: view.current.mmPerPx(at), escape, tick }
     button.setPointerCapture(pointer)
   }
   const moveHandle = (e: ReactPointerEvent<HTMLButtonElement>, commit: boolean) => {
@@ -1150,6 +1146,15 @@ export function Viewport(props: Props) {
     const delta = new Vector2(e.clientX, e.clientY).sub(active.start)
     // The latest handle: a drag that places something moves its own dot.
     const handle = current.current.handles?.find((h) => h.key === active.key)
+    if (active.tick) {
+      if (delta.length() >= 3) active.tick = false
+      else if (!commit) return
+      else {
+        endHandle()
+        handle?.onTick?.()
+        return
+      }
+    }
     const across = active.plane && [
       delta.cross(active.plane[1]) / active.plane[0].cross(active.plane[1]),
       active.plane[0].cross(delta) / active.plane[0].cross(active.plane[1])

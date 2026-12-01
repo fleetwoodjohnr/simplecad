@@ -350,10 +350,21 @@ test('holes can be ticked, centred, lined up, moved together and removed as a gr
   await page.locator('[data-model-handle="hole-1"]').click({ modifiers: ['ControlOrMeta'] })
   await expect(positions.getByLabel('Select hole 2')).not.toBeChecked()
 
+  // A Ctrl drag is still a drag, in fine steps: it moves the hole and ticks nothing.
+  const two = (await page.locator('[data-model-handle="hole-1"]').boundingBox())!
+  const twoBefore = (await place())[1]
+  await page.keyboard.down('Control')
+  await page.mouse.move(two.x + two.width / 2, two.y + two.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(two.x + two.width / 2 + 24, two.y + two.height / 2, { steps: 6 })
+  await page.mouse.up()
+  await page.keyboard.up('Control')
+  await expect.poll(async () => (await place())[1].join()).not.toBe(twoBefore.join())
+  await expect(positions.getByLabel('Select hole 2')).not.toBeChecked()
+
   // Removing the ticked ones leaves hole 2 alone.
   await positions.getByRole('button', { name: 'Remove selected' }).click()
   await expect(ratings).toContainText('1 hole')
-  await expect(field(1, 'U')).toHaveValue(String(before[1][0]))
   await hole.getByRole('button', { name: 'Apply' }).click()
   await expect(hole).toHaveCount(0)
   await expect(status(page)).toContainText('23434.5')

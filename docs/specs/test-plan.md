@@ -1099,7 +1099,8 @@ Their histories have other steps blocked, as before.
 dot moves all the ticked ones by the same step; Centre moves the group so its box is about the face's middle (it used
 to replace all the holes with one, and a new hole had no Undo inside the panel to get them back); Line up U and Line up
 V give them their average U or V; Space evenly, Copy selected and Remove selected act on them. With none ticked they act
-on all. A dropped group is put back, with the reason, if any of it won't fit.
+on all. A dropped group is put back, with the reason, if any of it won't fit. Ctrl or Cmd ticks on a click that doesn't
+move; a Ctrl drag is still a drag in fine steps.
 
 **Choosing a hole in the model.** Clicking a hole's wall offers "Edit hole" in the selection bar, which opens that
 Hole step in History with the hole's own dot ticked. The window finds the step by trying each Hole step a little wider
@@ -1114,7 +1115,8 @@ this feature was built on can no longer be found" on the fillet, with Keep this 
 
 Tests: `holes.rs` (the old-way hole shown and converted unchanged; its off-face warning; a later step naming itself),
 `jointSpots.test.ts` (centre, line up, space, copy, remove and move as a group), `holes.spec.ts` (the group, and Undo
-through Apply; `fixtures/old-hole.scad3`, a hole saved as 0.6.0 saves it, edited and moved; the walls of two holes each
+through Apply; `fixtures/old-hole.scad3`, a hole saved the old way (written by the current engine as a `position` step; the real
+0.6.0 files are the projects above), edited and moved; the walls of two holes each
 opening their own step, with its dot ticked), at 1024×728 and 800×600 too. Screenshots in both themes.
 
 Found on the way, from the Apple silicon and Intel Macs in dry run 46726499853: a threaded M20 hole takes the engine
