@@ -35,6 +35,7 @@ fn a_printed_connector_joint_cuts_both_parts_and_outputs_separate_clips() {
         key_thickness: 0.0,
         key_length: 0.0,
         bump: 0.0,
+        screw: Default::default(),
     };
     let placement = ClipPlacementSpec {
         count: 2,

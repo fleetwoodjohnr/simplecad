@@ -10,7 +10,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 3 | One codebase, clean structure, one version source | a Python app beside the Electron app; a second version number at 0.4.4 | partial: `App.tsx` still holds several tool panels, and the final audit remains |
 | 4 | Copy, cut, paste, duplicate | missing | open |
 | 5 | Stack and Align as 0.2.0 | target-face dropdown; no line-up Align | done (`stack.rs`, `stack.spec.ts`, `align.spec.ts`, `lineUp.test.ts`); picking two particular edges to join isn't offered |
-| 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | partial: one Connect tool over the existing joints, faces found, two-colour X-ray (`connect.rs`, `connect.spec.ts`). Peg & hole and press fit added. Open: screw joints, placing and editing each connector, per-connector checks |
+| 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | partial: one Connect tool over the existing joints, faces found, two-colour X-ray (`connect.rs`, `connect.spec.ts`). Peg & hole, press fit and screws added. Open: hook & slot, placing and editing each connector, per-connector checks |
 | 7 | Contextual panels sized to content | fixed width, leftover height caps | done: `panels.spec.ts`. The remaining tool panels still live in `App.tsx` until Stack, Align and Connect are rebuilt |
 | 8 | Edit, replace and remove face textures | parameters editable only | open |
 | 9 | No history limit | 100 edits per session | partial: limit removed and growth cut; crash recovery still replays every edit; the 3,000-operation run and the window Undo timing are still to do |
@@ -726,6 +726,8 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
 - **46614759541** (`214656a`: Connect): Windows, Ubuntu and the Linux window tests passed. The macOS Intel thread
   test and the macOS arm64 Align test failed on slow machines: a 4.8–5.0 s cut against a 5 s limit, and a click
   while a restarted engine was still reloading (reproduced by pausing it). Both tests were fixed in `47005da`.
+- **46621158279** (`6de741a`: Peg & hole): every job passed, including both Macs, the Linux window tests and the Linux
+  packages. The release-creating step was skipped, as in every dry run. First fully green run since `5ac2b45`.
 
 ### Phase 4, Stack, 2026-12-01
 
@@ -844,5 +846,25 @@ History editing.
 Screenshots of the gallery at 800×600 in both themes.
 
 Local gate: 174 engine tests, typecheck, 86 unit tests, 180/180 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` 15/15 PASS, originals unchanged.
+
+### Phase 4, Connect: Screws, 2026-12-01
+
+A new clip style, `screw`: through the first part, a clearance hole and (if you like) a recess for the head on its far
+side; into the second, a self-tapping pilot hole. Sizes M2 to M4 for socket head screws (clearance, pilot and recess
+are estimates for a 0.4 mm nozzle, and the panel says so). The thickness under each screw is measured on the part
+itself. A length of 0 takes one screw length for the whole joint: the shortest standard one that goes 1.5 diameters into
+the second part even where the first part is thickest. Every pilot is drilled for that screw. History names
+the screws to buy ("Joined with 1 M3 × 25 screw."). A screw too short, a first part too thin for its recess, or a
+hole too near an edge is refused with the numbers. Screw steps save no snap or fit settings, and their screw settings are editable from History.
+"Joint removable by screws" covers §6.3's removable fastener; threaded fasteners are Threaded and Matching Part.
+
+Tests (`connect.rs`): the volume cut from each part matches the cylinders to within 0.5 mm³, with and without the
+recess; the automatic length; both refusals. On a first part 30 mm thick under one screw and 12 mm under the other,
+one length is named and both pilots fit it (this failed first: each screw took its own length and History named
+only the longest, so a pilot was too shallow for the screw to buy). `protocol.test.ts`: screw settings are taken only on a screw joint.
+`connect.spec.ts`: apply, the History note, editing, with screenshots in both themes.
+
+Local gate: 176 engine tests, typecheck, 87 unit tests, 181/181 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged.
 

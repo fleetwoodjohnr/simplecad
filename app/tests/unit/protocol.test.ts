@@ -15,3 +15,15 @@ it('takes a thread depth, and thread edits recorded before there was one', () =>
   expect(() => checkRendererRequest({ id: 1, revision: 1, op: 'createShape', shapeKind: 'matching_nut',
     values: { designation: 'P30', form: 'printed', left_hand: 'false', clearance: 'normal', tooth_depth: '0.7 mm' } })).not.toThrow()
 })
+
+it('takes a screw joint with its screw settings, and only a screw joint with them', () => {
+  const inputs = { style: 'screw', male: 'a', size: 'medium', retention: 'standard', material: 'petg', clearance: '0.15',
+    clearance_preset: 'snug', depth_clearance: '0.3', min_wall: '0.8', lead_in: '0.4', count: 0, spacing: '80', edge_offset: '1',
+    seat: false, screw: 'M3', screw_length: '0', counterbore: true }
+  const clip = (inputs: object) => ({ id: 1, revision: 1, op: 'applyClipJoint', clipJoint: { faces: [0, 1], inputs } })
+  expect(() => checkRendererRequest(clip(inputs))).not.toThrow()
+  expect(() => checkRendererRequest(clip({ ...inputs, screw: 'M30' }))).toThrow()
+  expect(() => checkRendererRequest(clip({ ...inputs, style: 'peg' }))).toThrow()
+  const { screw: _, screw_length: __, counterbore: ___, ...peg } = inputs
+  expect(() => checkRendererRequest(clip({ ...peg, style: 'peg' }))).not.toThrow()
+})

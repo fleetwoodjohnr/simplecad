@@ -174,7 +174,9 @@ export interface ClipJointEdit {
   clipJoint: {
     faces: [number, number]
     inputs: {
-      style: 'snap_tab' | 'connector' | 'tab_slot' | 'peg' | typeof SLIDE_STYLES[number]; male: 'a' | 'b'
+      style: 'snap_tab' | 'connector' | 'tab_slot' | 'peg' | 'screw' | typeof SLIDE_STYLES[number]; male: 'a' | 'b'
+      /** A screw joint's: the size, the length ('0': the shortest standard one that holds) and a recess for heads. */
+      screw?: typeof SCREW_SIZES[number]; screw_length?: string; counterbore?: boolean
       /** The snap's pull-off ramp, in degrees; the retention's own when absent. */
       removal_angle?: string
       size: 'small' | 'medium' | 'large'; retention: 'easy' | 'standard' | 'firm'; material: 'pla' | 'petg'
@@ -196,6 +198,7 @@ export interface ThreadedConnectionEdit {
     inputs: { designation: string; clearance: ThreadSettings['clearance']; form: ThreadSettings['form']; length: string }
   }
 }
+export const SCREW_SIZES = ['M2', 'M2.5', 'M3', 'M4'] as const
 export const HINGE_TYPES = ['pin', 'knuckle', 'snap', 'living'] as const
 /** SimpleCAD 0.4's settings for a hinge: its type, a named fit or a clearance, and the rest as expressions. */
 export const HINGE_SETTINGS = ['clearance', 'knuckles', 'knuckle_od', 'pin', 'length', 'axial_clearance', 'open_max', 'flex', 'flex_length'] as const
@@ -639,8 +642,11 @@ const isClipJoint = (value: unknown): value is ClipJointEdit => {
     ['', '+u', '-u', '+v', '-v'].includes(r.insertion!) && ['auto', 'cut', 'raised'].includes(r.female_mode!) &&
     typeof r.stop === 'boolean' && typeof r.detent === 'boolean' &&
     [r.rail_width, r.rail_height, r.rail_angle, r.rail_length].every(text) && Object.keys(r).length === 9
-  const extra = (i.slide === undefined ? 0 : 1) + (i.slid_apart === undefined ? 0 : 1) + (i.removal_angle === undefined ? 0 : 1)
-  return ['snap_tab', 'connector', 'tab_slot', 'peg', ...SLIDE_STYLES].includes(i.style!) && (i.male === 'a' || i.male === 'b') &&
+  const screwed = i.style === 'screw'
+  if (screwed !== (i.screw !== undefined) || (screwed && (!SCREW_SIZES.includes(i.screw!) || !text(i.screw_length) || typeof i.counterbore !== 'boolean'))) return false
+  if (!screwed && (i.screw_length !== undefined || i.counterbore !== undefined)) return false
+  const extra = (i.slide === undefined ? 0 : 1) + (i.slid_apart === undefined ? 0 : 1) + (i.removal_angle === undefined ? 0 : 1) + (screwed ? 3 : 0)
+  return ['snap_tab', 'connector', 'tab_slot', 'peg', 'screw', ...SLIDE_STYLES].includes(i.style!) && (i.male === 'a' || i.male === 'b') &&
     ['small', 'medium', 'large'].includes(i.size!) && ['easy', 'standard', 'firm'].includes(i.retention!) &&
     ['pla', 'petg'].includes(i.material!) && ['snug', 'sliding', 'loose', 'press'].includes(i.clearance_preset!) &&
     [i.clearance, i.depth_clearance, i.min_wall, i.lead_in, i.spacing, i.edge_offset].every(text) &&

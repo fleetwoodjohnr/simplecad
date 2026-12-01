@@ -13,12 +13,22 @@ fn kernel(error: occt::Exception) -> StepError {
 }
 
 /// SimpleCAD 0.4's version-2 joint styles this engine builds, with the names its message uses.
-const STYLES: [(&str, &str); 4] = [
+/// Screws for printed parts, socket head: nominal size, clearance hole, self-tapping pilot, and the head's recess
+/// (diameter and depth). Estimates for a 0.4 mm nozzle, to be tried in print.
+const SCREWS: [(&str, [f64; 5]); 4] = [
+    ("M2", [2.0, 2.4, 1.6, 4.4, 2.2]),
+    ("M2.5", [2.5, 2.9, 2.05, 4.9, 2.7]),
+    ("M3", [3.0, 3.4, 2.5, 6.0, 3.0]),
+    ("M4", [4.0, 4.5, 3.3, 7.5, 4.0]),
+];
+
+const STYLES: [(&str, &str); 5] = [
     ("connector", "printed connector"),
     ("snap_tab", "snap tab"),
     ("tab_slot", "tab & slot"),
     // Added in 0.7.0; the others build as they did.
     ("peg", "peg & hole"),
+    ("screw", "screw"),
 ];
 
 /// SimpleCAD 0.4's sliding joints (`slides.py`), with the names its message uses.
@@ -94,6 +104,7 @@ fn key(ctx: &Context<'_>) -> Result<ClipSpec, StepError> {
         key_thickness: length("key_thickness", preset[1])?,
         key_length: length("key_length", preset[2])?,
         bump: length("bump", preset[3] * hold * softer)?,
+        screw: Default::default(),
     };
     if spec.key_width.min(spec.key_thickness).min(spec.key_length) <= 0.0 || spec.bump < 0.0 {
         return Err(failed("Key dimensions must be greater than zero."));
@@ -104,6 +115,55 @@ fn key(ctx: &Context<'_>) -> Result<ClipSpec, StepError> {
         ));
     }
     Ok(spec)
+}
+
+/// Screws through the first part into pilot holes in the second. A length of 0 takes the shortest standard screw
+/// that holds.
+fn screw(ctx: &Context<'_>) -> Result<ClipSpec, StepError> {
+    let size = ctx.input("screw").and_then(Value::as_str).unwrap_or("M3");
+    let [diameter, bore, pilot, head, recess] = SCREWS
+        .iter()
+        .find(|(name, _)| *name == size)
+        .ok_or_else(|| failed(format!("Unknown screw size: {size}")))?
+        .1;
+    let length = ctx.value("screw_length", 0.0, Dimension::Length)?;
+    let min_wall = ctx.value("min_wall", 0.8, Dimension::Length)?;
+    if length < 0.0 {
+        return Err(failed("A screw's length cannot be negative."));
+    }
+    if min_wall < 0.4 {
+        return Err(failed("The minimum wall must be at least 0.4 mm."));
+    }
+    Ok(ClipSpec {
+        arm_width: 0.0,
+        slot: 0.0,
+        thickness: 0.0,
+        engagement: 0.0,
+        bridge: 0.0,
+        barb: 0.0,
+        removal_angle: 0.0,
+        clearance: 0.0,
+        depth_clearance: 0.0,
+        lead_in: 0.0,
+        min_wall,
+        style: 4,
+        key_width: 0.0,
+        key_thickness: 0.0,
+        key_length: 0.0,
+        bump: 0.0,
+        screw: occt::ScrewSpec {
+            diameter,
+            bore,
+            pilot,
+            head,
+            recess: if truthy(ctx.input("counterbore")) {
+                recess
+            } else {
+                0.0
+            },
+            length,
+        },
+    })
 }
 
 /// Peg & hole: a round peg on one part and its hole in the other. The fit sets the hole's size against the peg: a
@@ -164,6 +224,7 @@ fn peg(ctx: &Context<'_>) -> Result<ClipSpec, StepError> {
         key_thickness: 0.0,
         key_length: long,
         bump: 0.0,
+        screw: Default::default(),
     })
 }
 
@@ -217,6 +278,7 @@ fn dimensions(ctx: &Context<'_>, style: u8) -> Result<ClipSpec, StepError> {
         key_thickness: 0.0,
         key_length: 0.0,
         bump: 0.0,
+        screw: Default::default(),
     };
     if [
         spec.arm_width,
@@ -452,6 +514,7 @@ fn legacy_spec(ctx: &Context<'_>) -> Result<ClipSpec, StepError> {
         key_thickness: 0.0,
         key_length: 0.0,
         bump: 0.0,
+        screw: Default::default(),
     };
     if [
         spec.arm_width,
@@ -716,6 +779,7 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<BTreeMap<String, Shape>, StepEr
     let clip = match code {
         2 => key(ctx)?,
         3 => peg(ctx)?,
+        4 => screw(ctx)?,
         _ => dimensions(ctx, code as u8)?,
     };
     let JointParts {
@@ -788,6 +852,14 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<BTreeMap<String, Shape>, StepEr
         outputs.insert(name.into(), Rc::new(connector.shape));
     }
     let suffix = if count == 1 { "" } else { "s" };
-    ctx.set_message(format!("Joined with {count} {}{suffix}.", STYLES[code].1));
+    ctx.set_message(if code == 4 {
+        let size = ctx.input("screw").and_then(Value::as_str).unwrap_or("M3");
+        format!(
+            "Joined with {count} {size} × {} screw{suffix}.",
+            format_g(result.screw_length)
+        )
+    } else {
+        format!("Joined with {count} {}{suffix}.", STYLES[code].1)
+    });
     Ok(outputs)
 }

@@ -104,6 +104,29 @@ test('pegs are placed, and History edits them without a snap\'s settings', { tag
   await expect(errors(page)).toHaveCount(0)
 })
 
+test('screws go through the first part, History names the screws to buy, and editing changes them', { tag: '@viewport' }, async () => {
+  const { page } = await twoParts()
+  await command(page, 'Connect')
+  await joint(page, 'Screws').click()
+  const clip = page.getByRole('form', { name: 'Clip Joint' })
+  await expect(clip.getByLabel('Screw', { exact: true })).toHaveValue('M3')
+  await expect(clip.getByLabel('Recess the heads')).toBeChecked()
+  await expect(clip.getByLabel('Fit')).toHaveCount(0)
+  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
+  await clip.getByRole('button', { name: 'Apply' }).click()
+  // Through 20 mm less a 3 mm recess, the shortest M3 that holds is 25 mm.
+  await expect(history(page).nth(3)).toContainText(/Joined with \d+ M3 × 25 screws?\./)
+  await page.getByRole('button', { name: 'Edit Clip Joint' }).click()
+  const edit = page.getByRole('form', { name: 'Clip Joint', exact: true })
+  await expect(edit.getByLabel('Retention')).toHaveCount(0)
+  await edit.getByLabel('Recess the heads').uncheck()
+  await edit.getByRole('button', { name: 'Apply' }).click()
+  await expect(edit).toBeHidden()
+  // Without the recess, 20 mm and 4.5 more: still 25.
+  await expect(history(page).nth(3)).toContainText('M3 × 25')
+  await expect(errors(page)).toHaveCount(0)
+})
+
 test('parts apart: says so, and the faces are clicked; hinges open ready on the chosen type', { tag: '@viewport' }, async () => {
   const { page } = await twoParts('60')
   await command(page, 'Connect')

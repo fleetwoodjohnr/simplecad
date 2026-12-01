@@ -46,6 +46,11 @@ export const JOINTS: { group: string; joints: Joint[] }[] = [
     { id: 'living', name: 'Living hinge', about: 'One thin strip that bends', tool: 'hinge', type: 'living',
       draw: ['M2 6h14v12H2z', 'M24 6h14v12H24zM16 16h8v2h-8z'] }
   ] },
+  { group: 'Fasteners', joints: [
+    { id: 'screw', name: 'Screws', about: 'Screwed through the first part into pilot holes in the second', tool: 'clip',
+      inputs: { style: 'screw', screw: 'M3', screw_length: '0', counterbore: true },
+      draw: ['M2 2h36v10H22v13h-4V12H2zM14 2h12v4H14z', 'M2 13h15v14h6V13h15v14H2z'] }
+  ] },
   { group: 'Threads', joints: [
     { id: 'thread', name: 'Threaded', about: 'A matched thread on a shaft and its hole', tool: 'thread',
       draw: ['M15 2h10v6l3 2-3 2 3 2-3 2 3 2-3 2v4H15v-4l-3-2 3-2-3-2 3-2-3-2 3-2z', 'M2 6h9l-3 4 3 2-3 2 3 2-3 2 3 4H2zM38 6h-9l3 4-3 2 3 2-3 2 3 2-3 4h9z'] }

@@ -457,3 +457,142 @@ fn peg_and_hole_fit_to_their_clearance() {
         "{found} against {rings}"
     );
 }
+
+/// Screws through the first block (20 thick behind the shared face) into self-tapping pilot holes in the second: the
+/// holes are the sizes the screw needs, and a screw that can't do its job is refused with the numbers.
+#[test]
+fn screws_go_through_the_first_part_into_pilot_holes() {
+    let join = |first_thick: f64, extra: Value| {
+        let mut inputs = json!({ "style": "screw", "male": "a", "size": "medium", "retention": "standard",
+            "material": "petg", "clearance": "0.15", "clearance_preset": "snug", "depth_clearance": "0.3",
+            "min_wall": "0.8", "lead_in": "0.4", "count": 2, "spacing": "80", "edge_offset": "1", "seat": false,
+            "screw": "M3", "screw_length": "25", "counterbore": true });
+        for (key, value) in extra.as_object().unwrap() {
+            inputs[key] = value.clone();
+        }
+        let (mut model, shown, names) = two_boxes(
+            json!({ "width": format!("{first_thick} mm"), "depth": "60 mm", "height": "30 mm", "x": "40 mm" }),
+            json!({ "width": "40 mm", "depth": "60 mm", "height": "30 mm" }),
+        );
+        let [a, b] = [&names[0], &names[1]].map(|n| shown_by_name(&model, &shown, n));
+        let before = [occt::volume(&a), occt::volume(&b)];
+        let pair = contact_faces(&a, &b).unwrap()[0];
+        let report = model.add_clip_joint(
+            (&names[0], pair.a),
+            (&names[1], pair.b),
+            inputs,
+            &[],
+            &shown,
+        )?;
+        let removed: Vec<f64> = names
+            .iter()
+            .zip(before)
+            .map(|(n, was)| {
+                let body = report.bodies.iter().find(|body| &body.name == n).unwrap();
+                was - occt::volume(body.shape.as_ref().unwrap())
+            })
+            .collect();
+        let message = model.steps().pop().unwrap().message.unwrap_or_default();
+        Ok::<_, String>((removed, message))
+    };
+    let circle = |diameter: f64| std::f64::consts::PI * diameter * diameter / 4.0;
+    // M3: a 3.4 mm clearance hole through 20 mm, with a 6 × 3 mm recess for the head on the far side; the 25 mm screw
+    // reaches 25 − 17 = 8 mm into the second part, whose 2.5 mm pilot is 1 mm deeper.
+    let (removed, message) = join(20.0, json!({})).unwrap();
+    assert_eq!(message, "Joined with 2 M3 × 25 screws.");
+    let through = 2.0 * (circle(3.4) * 20.0 + (circle(6.0) - circle(3.4)) * 3.0);
+    let pilot = 2.0 * circle(2.5) * 9.0;
+    assert!(
+        (removed[0] - through).abs() < 0.5,
+        "{removed:?} against {through}"
+    );
+    assert!(
+        (removed[1] - pilot).abs() < 0.5,
+        "{removed:?} against {pilot}"
+    );
+    // Without the recess the screw reaches only 25 − 20 = 5 mm: still enough for an M3.
+    let (removed, _) = join(20.0, json!({ "counterbore": false })).unwrap();
+    assert!(
+        (removed[0] - 2.0 * circle(3.4) * 20.0).abs() < 0.5,
+        "{removed:?}"
+    );
+    assert!(
+        (removed[1] - 2.0 * circle(2.5) * 6.0).abs() < 0.5,
+        "{removed:?}"
+    );
+    // Left at 0, the shortest standard screw that holds: through 17 mm it needs 4.5 more, so 25.
+    let (removed, message) = join(20.0, json!({ "screw_length": "0" })).unwrap();
+    assert_eq!(message, "Joined with 2 M3 × 25 screws.");
+    assert!((removed[1] - pilot).abs() < 0.5, "{removed:?}");
+    // Too short to hold in the second part, or a head recess deeper than the first part allows.
+    let error = join(20.0, json!({ "screw_length": "20" })).unwrap_err();
+    assert!(
+        error.contains("reaches only") && error.contains("longer screw"),
+        "{error}"
+    );
+    let error = join(3.5, json!({})).unwrap_err();
+    assert!(
+        error.contains("too thin") && error.contains("recess"),
+        "{error}"
+    );
+}
+
+/// Left on automatic, one screw length serves the whole joint: it holds under the thickest spot, and the pilot under
+/// each screw is drilled for that same screw, so History can name one length to buy.
+#[test]
+fn one_automatic_screw_length_serves_every_screw() {
+    let (mut model, mut shown, names) = two_boxes(
+        json!({ "width": "30 mm", "depth": "60 mm", "height": "30 mm", "x": "40 mm" }),
+        json!({ "width": "40 mm", "depth": "60 mm", "height": "30 mm" }),
+    );
+    // A second block, used to cut 18 mm off the far side of one half of the first: 30 mm under one screw, 12 under the other.
+    let (cutter, block) = scad::rebuild::create_primitive(
+        &mut model,
+        "box",
+        json!({ "width": "18 mm", "depth": "30 mm", "height": "30 mm", "x": "52 mm" }),
+    )
+    .unwrap();
+    let id = model.payload["bodies"].as_array().unwrap().last().unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    shown.insert(id, Rc::new(block));
+    let report = model
+        .add_body_operation(
+            "boolean",
+            &names[0],
+            json!({ "operation": "cut", "tools": [cutter], "keep_tool": false }),
+            &[],
+            &shown,
+        )
+        .unwrap();
+    for body in &report.bodies {
+        shown.insert(body.id.clone(), body.shape.clone().unwrap());
+    }
+    let [a, b] = [&names[0], &names[1]].map(|n| shown_by_name(&model, &shown, n));
+    let before = occt::volume(&b);
+    let pair = contact_faces(&a, &b).unwrap()[0];
+    let inputs = json!({ "style": "screw", "male": "a", "min_wall": "0.8", "count": 2, "spacing": "80",
+        "edge_offset": "1", "seat": false, "screw": "M3", "screw_length": "0", "counterbore": false });
+    let report = model
+        .add_clip_joint(
+            (&names[0], pair.a),
+            (&names[1], pair.b),
+            inputs,
+            &[],
+            &shown,
+        )
+        .unwrap();
+    let message = model.steps().pop().unwrap().message.unwrap_or_default();
+    // Under 30 mm the shortest M3 reaching 4.5 mm further is 35; the 12 mm side takes that screw too.
+    assert_eq!(message, "Joined with 2 M3 × 35 screws.");
+    let body = report
+        .bodies
+        .iter()
+        .find(|body| body.name == names[1])
+        .unwrap();
+    let removed = before - occt::volume(body.shape.as_ref().unwrap());
+    let pilots =
+        std::f64::consts::PI * 2.5 * 2.5 / 4.0 * ((35.0 - 30.0 + 1.0) + (35.0 - 12.0 + 1.0));
+    assert!((removed - pilots).abs() < 0.5, "{removed} against {pilots}");
+}

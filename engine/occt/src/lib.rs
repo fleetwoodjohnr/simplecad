@@ -135,6 +135,21 @@ pub mod ffi {
         pub outline: Vec<f64>,
     }
 
+    /// A screw's sizes (`style` 4); zero for the other joints.
+    #[derive(Debug, Default, Clone, Copy)]
+    pub struct ScrewSpec {
+        pub diameter: f64,
+        /// The clearance hole through the first part.
+        pub bore: f64,
+        /// The self-tapping pilot hole in the second.
+        pub pilot: f64,
+        /// The recess for the head on the first part's far side: its diameter and depth (0: no recess).
+        pub head: f64,
+        pub recess: f64,
+        /// The screw's length; 0 takes the shortest standard one that holds.
+        pub length: f64,
+    }
+
     pub struct ClipSpec {
         pub arm_width: f64,
         pub slot: f64,
@@ -154,6 +169,7 @@ pub mod ffi {
         pub key_thickness: f64,
         pub key_length: f64,
         pub bump: f64,
+        pub screw: ScrewSpec,
     }
 
     pub struct ClipPlacementSpec {
@@ -288,6 +304,8 @@ pub mod ffi {
         pub connectors: Vec<ImportedBody>,
         /// How many joints were placed (snap tabs and keys make no separate bodies).
         pub placed: u32,
+        /// The one screw length a screw joint was drilled for, mm; 0 for other joints.
+        pub screw_length: f64,
     }
 
     pub struct TextResult {

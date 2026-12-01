@@ -663,7 +663,7 @@ impl Model {
                 continue;
             }
             let value = match key.as_str() {
-                "left_hand" | "resize" | "keep" | "keep_tool" | "flip" | "stop" => {
+                "left_hand" | "resize" | "keep" | "keep_tool" | "flip" | "stop" | "counterbore" => {
                     json!(value == "true")
                 }
                 _ => Value::String(value),
@@ -1822,7 +1822,9 @@ impl Model {
             .ok_or("Choose up to 64 connectors, or 0 to space them out.")?;
         let style = inputs["style"].as_str().unwrap_or("connector").to_owned();
         let sliding = ["dovetail", "t_rail", "tongue_groove"].contains(&style.as_str());
-        if !sliding && !["connector", "snap_tab", "tab_slot", "peg"].contains(&style.as_str()) {
+        if !sliding
+            && !["connector", "snap_tab", "tab_slot", "peg", "screw"].contains(&style.as_str())
+        {
             return Err(
                 "Choose a printed connector, snap tab, tab & slot or sliding joint.".into(),
             );
@@ -1896,6 +1898,20 @@ impl Model {
             // A peg has no snap, so neither of these means anything; History doesn't offer them.
             settings.remove("retention");
             settings.remove("material");
+        }
+        if style == "screw" {
+            // A screw has its own settings; these are the printed joints'.
+            for key in [
+                "retention",
+                "material",
+                "size",
+                "clearance",
+                "clearance_preset",
+                "depth_clearance",
+                "lead_in",
+            ] {
+                settings.remove(key);
+            }
         }
         if sliding {
             // As SimpleCAD 0.4's Joint tool saves rails: no count, anchors, spacing, shift, turn, size or retention.
@@ -3170,6 +3186,10 @@ fn body_edit_fields(kind: &Value) -> Option<&'static [&'static str]> {
             "lead_in",
             "spacing",
             "edge_offset",
+            // A screw joint's.
+            "screw",
+            "screw_length",
+            "counterbore",
             // A sliding joint's rails.
             "rails",
             "rail_width",
