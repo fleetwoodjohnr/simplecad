@@ -43,6 +43,18 @@ operation is tested headless with `cargo test`.
 - The window works with positions of bodies, faces and edges in what is shown; the engine process turns them into
   body names and per-body indices.
 
+## Commands and controls
+
+- `app/src/shared/commands.ts` is the one registry of commands (a label, a default shortcut, whether it works while
+  typing in a field) and of the mouse actions of the 3D view. The window's shortcuts, command search, the toolbar's
+  tooltips and Settings > Controls all read it; nothing else lists keys.
+- `app/src/shared/controls.ts` holds the rules, as pure functions the settings page, the window and the unit tests share:
+  a key press becomes a shortcut by the physical key, a mouse press a binding (`Mod` is Command on a Mac), what cannot be
+  bound, what clashes, how a settings file or a shared profile is read as untrusted, and how a drag is asked of the camera
+  controls (which swap turning and panning under Shift, Ctrl and Command).
+- What a person sets is saved with the other settings (`shortcuts`, `mouse` in `app/src/shared/preferences.ts`) and
+  cleaned by the same functions each time it is loaded.
+
 ## Native libraries
 
 `engine/occt/build-occt.sh` and `build-geos.sh` build pinned OCCT and GEOS. `OCCT_DIR` and `GEOS_DIR` point the
