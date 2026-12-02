@@ -72,7 +72,9 @@ const settled = async (page: Page) => {
   let last = ''
   await expect.poll(async () => {
     const now = (await page.locator('canvas').getAttribute('data-camera')) ?? ''
-    const same = now !== '' && now === last
+    // Not the camera before the first framing, which sits on its target (distance 0) and holds still: that was the Mac failure.
+    const framed = now !== '' && Math.hypot(...await away(page)) > 0
+    const same = framed && now === last
     last = now
     return same
   }, { intervals: [150], timeout: 15_000 }).toBe(true)

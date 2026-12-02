@@ -1527,3 +1527,8 @@ the engine killed, the same parts, volume and step count came back (2.7 s and 5.
 Electron's default menu put Reload (Ctrl+R) and Developer Tools in every window. The app now sets its own menu: none on
 Windows and Linux, and app, Edit and Window roles on a Mac (Cmd+C, V, Z keep working). Test: `ux.spec.ts`, "the application
 menu has no Reload or Developer Tools" (failed before the change, passes after). Not checked on a real Mac or Windows.
+
+**Apple silicon views failure, cause found (run 46882138242, `a9d4e32`).** The log of the failing test said "distance at the
+start 0": the wait for the camera to settle accepted the camera before the first framing, which sits on its target and
+holds still, so every later ratio was 0/0. The camera after Front view was right. The wait now needs a camera with a
+distance above 0 (`views.spec.ts`, `settled`). Passes locally (4/4); the arm64 runner is to confirm.
