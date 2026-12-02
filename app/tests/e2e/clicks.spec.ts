@@ -177,10 +177,12 @@ test('9 join two parts with a clip', { tag: '@viewport' }, async () => {
   await addBox(page, '40')
   await page.getByRole('button', { name: 'Fit view' }).click()
   await page.mouse.click(...await empty(page))
-  const c = counter(page, 'Join two parts with a clip', 4)
+  // Five since Connect: it asks which joint (brief §6.1, step 3).
+  const c = counter(page, 'Join two parts with a clip', 5)
   await c.at(await partAt(page, 0), 'a face')
   await c.at(await partAt(page, 1), 'the other', ['Shift'])
-  await c.click(bar.getByRole('button', { name: 'Clip Joint', exact: true }), 'Clip')
+  await c.click(bar.getByRole('button', { name: 'Connect', exact: true }), 'Connect')
+  await c.click(page.getByRole('region', { name: 'Connect' }).getByRole('button', { name: 'Snap tab', exact: true }), 'Snap tab')
   await expect(page.getByRole('form', { name: 'Clip Joint' }).getByRole('status', { name: 'Joined faces' })).toContainText('meets')
   await c.key('Enter', 'Enter')
   await expect(steps.last()).toHaveText('Clip Joint')
@@ -197,8 +199,9 @@ test("10 change a part's width", { tag: '@viewport' }, async () => {
   expect(c.result.actions).toBeLessThanOrEqual(c.result.target)
 })
 
-test('all ten within 29', { tag: '@viewport' }, async () => {
+// 29 before Connect, which asks which joint to make (brief §6.1, step 3): one more for clipping.
+test('all ten within 30', { tag: '@viewport' }, async () => {
   const total = Object.values(results).reduce((sum, r) => sum + r.actions, 0)
   expect(Object.keys(results)).toHaveLength(10)
-  expect(total).toBeLessThanOrEqual(29)
+  expect(total).toBeLessThanOrEqual(30)
 })

@@ -1,4 +1,4 @@
-//! Rebuilding a model as the Python app's `Rebuilder` does (`simplecad/core/rebuild.py`):
+//! Rebuilding a model as the Python app's `Rebuilder` does (`legacy-python:simplecad/core/rebuild.py`):
 //! demand each final body, take a step's saved result when its signature still
 //! matches, and run only the steps that have none or were edited. A step that
 //! fails keeps the last good geometry for itself and everything after it.
@@ -7,7 +7,7 @@
 //! taken from its saved result; when it would have to run, it fails in words and
 //! nothing downstream of it changes.
 
-use crate::document::Model;
+use crate::document::{Made, Model};
 use crate::evaluate::{Dimension, evaluate, resolve};
 use crate::graph::output_id;
 use crate::project::CACHE_VERSION;
@@ -184,6 +184,17 @@ impl Context<'_> {
             message: Default::default(),
             note: Default::default(),
         }
+    }
+
+    pub(crate) fn add_body(&mut self, name: &str, shape: Shape) {
+        self.bodies.insert(name.into(), shape);
+    }
+
+    /// A body bound to the step by name, as steps that write several read them.
+    pub(crate) fn named_body(&self, name: &str) -> Result<Shape, StepError> {
+        self.bodies.get(name).cloned().ok_or_else(|| {
+            lost(format!("The body '{name}' this feature needs is not available. It may have been deleted. Re-select the body."))
+        })
     }
 
     pub(crate) fn input(&self, key: &str) -> Option<&Value> {
@@ -603,6 +614,7 @@ pub const PORTED: &[&str] = &[
     "path_pattern",
     "embedded_import",
     "import",
+    "kept",
 ];
 
 /// The Shape panel creates the same recipe that the evaluator can rebuild.
@@ -702,9 +714,21 @@ pub fn create_face_feature(
     model: &mut Model,
     picked: crate::align::PickedFace<'_>,
     kind: &str,
-    mut inputs: Value,
+    inputs: Value,
     target: Option<FaceTarget<'_>>,
 ) -> Result<occt::UniquePtr<occt::Shape>, String> {
+    create_noted_face_feature(model, picked, kind, inputs, target).map(|(shape, _)| shape)
+}
+
+/// `create_face_feature`, with what the step reported for its preview: a hole's rated places. A hole asked for without
+/// a place goes in the middle of the face, or, when that's empty, where it was clicked (`click`).
+pub fn create_noted_face_feature(
+    model: &mut Model,
+    picked: crate::align::PickedFace<'_>,
+    kind: &str,
+    mut inputs: Value,
+    target: Option<FaceTarget<'_>>,
+) -> Result<(occt::UniquePtr<occt::Shape>, Option<Value>), String> {
     let label = match kind {
         "text" => "Text",
         "face_texture" => "Face Texture",
@@ -730,6 +754,41 @@ pub fn create_face_feature(
         inputs["delta"] = json!((delta * 1000.0).round() / 1000.0);
     }
     let kernel = |error: occt::Exception| error.what().to_owned();
+    if kind == "hole"
+        && let Some(fields) = inputs.as_object_mut()
+    {
+        let click = fields.remove("click").and_then(|click| {
+            let values: Vec<f64> = click.as_array()?.iter().filter_map(Value::as_f64).collect();
+            <[f64; 3]>::try_from(values).ok()
+        });
+        if !fields.contains_key("positions") && !fields.contains_key("position") {
+            let face = occt::sub_face(picked.shape, picked.index).map_err(kernel)?;
+            if let Ok(frame) = crate::align::face_frame(picked.shape, picked.index) {
+                if !fields.contains_key("curved") {
+                    let place = crate::hole_places::first_place(&face, &frame, click)?;
+                    fields.insert("positions".into(), json!([place]));
+                }
+            } else if let Some(side) = crate::hole_places::RoundFace::of(
+                &face,
+                fields.get("far_end").and_then(Value::as_bool),
+            ) {
+                // Where it was clicked, or the middle of the side, aimed at the axis.
+                let (around, along) =
+                    click.map_or((0.0, side.length / 2.0), |point| side.place(point));
+                // (Adding 0.0 keeps "-0" out of the saved angle.)
+                let tidy =
+                    |value: f64| crate::align::format_g((value * 1000.0).round() / 1000.0 + 0.0);
+                fields.insert("curved".into(), json!(true));
+                fields.insert("far_end".into(), json!(side.far_end));
+                fields
+                    .entry("around")
+                    .or_insert_with(|| json!(tidy(around)));
+                fields
+                    .entry("along")
+                    .or_insert_with(|| json!(format!("{} mm", tidy(along))));
+            }
+        }
+    }
     let mark = occt::face_fingerprint(picked.shape, picked.index).map_err(kernel)?;
     let face = model.face_ref(picked.name, picked.index, json!({
         "kind": "face", "geometry": mark.geometry, "measure": mark.measure, "center": mark.center,
@@ -744,8 +803,43 @@ pub fn create_face_feature(
     } else {
         json!({ "__ref__": face })
     };
+    // A texture can cover other faces of the part too: those asked for (`also`, by number, not saved) are listed with the
+    // first. Only such a step has `faces`; one with a single face is saved as it always was.
+    if kind == "face_texture"
+        && let Some(also) = inputs
+            .as_object_mut()
+            .and_then(|fields| fields.remove("also"))
+    {
+        let count = occt::faces(picked.shape).map_err(kernel)?.len();
+        let mut listed = vec![picked.index];
+        for other in also.as_array().into_iter().flatten() {
+            let other = other
+                .as_u64()
+                .filter(|&other| (other as usize) < count)
+                .ok_or("A face to texture couldn't be read.")? as u32;
+            if !listed.contains(&other) {
+                listed.push(other);
+            }
+        }
+        if listed.len() > 1 {
+            let mut refs = Vec::new();
+            for index in listed {
+                let mark = occt::face_fingerprint(picked.shape, index).map_err(kernel)?;
+                let reference = model.face_ref(picked.name, index, json!({
+                    "kind": "face", "geometry": mark.geometry, "measure": mark.measure, "center": mark.center,
+                    "direction": mark.has_direction.then_some(mark.direction),
+                    "radius": mark.has_radius.then_some(mark.radius), "neighbours": [],
+                }));
+                refs.push(json!({ "__ref__": reference }));
+            }
+            inputs["faces"] = Value::Array(refs);
+        }
+    }
     if let Some(target) = &target {
         inputs["until"] = json!({ "__body__": target.name });
+    }
+    if matches!(kind, "thread" | "matching_thread") {
+        inputs[crate::thread::WALL_CHECK] = json!(true);
     }
     let mut feature = json!({ "type": kind, "inputs": inputs });
     let parameters = model.payload["parameters"]
@@ -771,10 +865,15 @@ pub fn create_face_feature(
     let mut outputs = execute(kind, &ctx, None)
         .ok_or("This face operation is unavailable.")?
         .map_err(|error| error.message)?;
-    let geometry = outputs
-        .remove(picked.name)
-        .and_then(|shape| Rc::try_unwrap(shape).ok())
-        .ok_or("The face operation produced no geometry.")?;
+    let geometry = match outputs.remove(picked.name).map(Rc::try_unwrap) {
+        Some(Ok(shape)) => shape,
+        // A preview with nothing to drill hands back the part it was given, still shared: copy it.
+        Some(Err(given)) => {
+            occt::transform_shape(&given, &occt::trsf_translation(&[0.0; 3]), false)
+                .map_err(kernel)?
+        }
+        None => return Err("The face operation produced no geometry.".into()),
+    };
     let brep = occt::write_brep(&geometry).map_err(kernel)?;
     let threaded_hole =
         kind == "hole" && ctx.input("style").and_then(Value::as_str) == Some("threaded");
@@ -790,12 +889,21 @@ pub fn create_face_feature(
             let shaft = occt::cylinder_data(&face).map_err(kernel)?;
             (shaft.radius * 2.0, shaft.internal)
         };
-        let thread =
-            crate::thread::Thread::read(&ctx, diameter, internal).map_err(|error| error.message)?;
-        Some((thread.designation().to_owned(), internal))
+        let designation = if kind == "thread" {
+            crate::thread::chosen(&ctx)
+                .map_err(|error| error.message)?
+                .to_owned()
+        } else {
+            crate::thread::Thread::read(&ctx, diameter, internal)
+                .map_err(|error| error.message)?
+                .designation()
+                .to_owned()
+        };
+        Some((designation, internal))
     } else {
         None
     };
+    let note = ctx.note.take();
     let message = ctx.into_message();
     if let Some((designation, internal)) = thread_metadata {
         feature["inputs"]["designation"] = json!(designation);
@@ -810,8 +918,12 @@ pub fn create_face_feature(
             }
         }
     }
-    model.record_body_feature(picked.name, feature, label, brep, &message)?;
-    Ok(geometry)
+    // Asking how the places rate is only ever a preview's.
+    if let Some(fields) = feature["inputs"].as_object_mut() {
+        fields.remove("spots");
+    }
+    model.record_body_feature(picked.name, feature, label, Made::Brep(brep), &message)?;
+    Ok((geometry, note))
 }
 
 fn move_geometry(
@@ -892,12 +1004,54 @@ pub fn create_transform(
         note: Default::default(),
     };
     let moved = move_geometry(&ctx, shape).map_err(|error| error.message)?;
-    let brep = occt::write_brep(&moved).map_err(|error| error.what().to_owned())?;
-    model.record_body_feature(body_name, feature, label, brep, "")?;
+    let kernel = |error: occt::Exception| error.what().to_owned();
+    let partner = occt::shape_partner(&moved);
+    let location = occt::shape_location(&moved);
+    // A move shares its input's geometry. Where this model already holds a blob written from that very geometry, the
+    // step is saved as that blob at its new place ("located"), as replaying it would. Writing a copy for every move
+    // grew a large project by 1.5 MB in memory and 150 KB in its file each time.
+    let written = WRITTEN.with(|written| written.borrow().get(&partner));
+    match written.filter(|(sha, _)| model.blobs.contains_key(sha)) {
+        Some((sha, _)) => {
+            let made = Made::Placed {
+                sha,
+                location: location.to_vec(),
+            };
+            model.record_body_feature(body_name, feature, label, made, "")?;
+        }
+        None => {
+            let brep = occt::write_brep(&moved).map_err(kernel)?;
+            let sha = format!("{:x}", Sha256::digest(&brep));
+            // A second handle on the same geometry: keeping it alive keeps its identity from being reused.
+            let held = Rc::new(occt::located(&moved, &location).map_err(kernel)?);
+            model.record_body_feature(body_name, feature, label, Made::Brep(brep), "")?;
+            WRITTEN.with(|written| written.borrow_mut().put(partner, (sha, held)));
+        }
+    }
     Ok(moved)
 }
 
 /// The steps this build can run, by type; `None` for the others.
+/// The shape saved in the project as asset `asset`, which step `feature` builds from.
+fn embedded(store: Option<&mut Store<'_>>, asset: &str, feature: &str) -> Result<Shape, StepError> {
+    let blob = store
+        .and_then(|store| {
+            store
+                .model_blobs
+                .get(asset)
+                .cloned()
+                .or_else(|| store.archive_blob("assets", asset))
+        })
+        .ok_or_else(|| {
+            failed(format!(
+                "The embedded geometry for '{feature}' is missing. Restore the project from a complete .scad3 file."
+            ))
+        })?;
+    occt::read_brep(&blob)
+        .map(Rc::new)
+        .map_err(|_| failed(format!("The embedded geometry for '{feature}' is damaged.")))
+}
+
 fn execute(
     kind: &str,
     ctx: &Context,
@@ -955,17 +1109,25 @@ fn execute(
                 }
                 let asset = ctx.input("asset").and_then(Value::as_str).unwrap_or("");
                 let feature = ctx.feature["name"].as_str().unwrap_or("");
-                let blob = store.and_then(|store| store.model_blobs.get(asset).cloned()
-                    .or_else(|| store.archive_blob("assets", asset))).ok_or_else(|| {
-                    failed(format!("The embedded geometry for '{feature}' is missing. Restore the project from a complete .scad3 file."))
-                })?;
-                let shape = occt::read_brep(&blob).map_err(|_| {
-                    failed(format!("The embedded geometry for '{feature}' is damaged."))
-                })?;
-                Ok(BTreeMap::from([(
-                    name()?,
-                    import_offset(ctx, &Rc::new(shape))?,
-                )]))
+                let shape = embedded(store, asset, feature)?;
+                Ok(BTreeMap::from([(name()?, import_offset(ctx, &shape)?)]))
+            }
+            // What a step built, kept after something it used was deleted (`Model::delete`): one saved shape per part.
+            "kept" => {
+                let feature = ctx.feature["name"].as_str().unwrap_or("");
+                let mut store = store;
+                let assets = ctx.input("assets").and_then(Value::as_object);
+                assets
+                    .into_iter()
+                    .flatten()
+                    .map(|(part, asset)| {
+                        let asset = asset.as_str().unwrap_or("");
+                        Ok((
+                            part.clone(),
+                            embedded(store.as_deref_mut(), asset, feature)?,
+                        ))
+                    })
+                    .collect()
             }
             "box" | "cylinder" | "sphere" | "cone" | "torus" | "tube" | "wedge" => {
                 // `_Primitive._positive`: the input, refused unless above zero.
@@ -1179,10 +1341,7 @@ fn execute(
                 let resized = occt::resize_round(&body, face, delta).map_err(kernel)?;
                 Ok(BTreeMap::from([(body_name()?, Rc::new(resized))]))
             }
-            "align" => {
-                let (name, placed) = crate::align::execute(ctx)?;
-                Ok(BTreeMap::from([(name, placed)]))
-            }
+            "align" => crate::align::execute(ctx),
             "arrange" => crate::advanced::arrange_row(ctx),
             "hole" => Ok(BTreeMap::from([(body_name()?, drill(ctx)?)])),
             "thread" | "matching_thread" => Ok(BTreeMap::from([(
@@ -1343,12 +1502,19 @@ fn edge_finish(ctx: &Context) -> Result<Shape, StepError> {
 
 fn drill(ctx: &Context) -> Result<Shape, StepError> {
     let shape = ctx.shape("body")?;
-    let (source, face) = ctx.face("face")?;
-    let face = occt::sub_face(&source, face).map_err(kernel)?;
+    let (source, index) = ctx.face("face")?;
+    let face = occt::sub_face(&source, index).map_err(kernel)?;
     let plane = occt::plane_frame(&face).map_err(kernel)?;
-    if !plane.planar {
+    // A hole on a cylinder's side is marked so: saved steps on other faces were refused, and still are.
+    let round = (!plane.planar && crate::align::truthy(ctx.input("curved")))
+        .then(|| {
+            let far_end = ctx.input("far_end").and_then(Value::as_bool);
+            crate::hole_places::RoundFace::of(&face, far_end)
+        })
+        .flatten();
+    if !plane.planar && round.is_none() {
         return Err(failed(
-            "Holes are placed on flat faces. Select a planar face to drill into.",
+            "Holes are placed on flat faces and round sides. Select one to drill into.",
         ));
     }
     let length = |key, default| ctx.value(key, default, Dimension::Length);
@@ -1366,51 +1532,7 @@ fn drill(ctx: &Context) -> Result<Shape, StepError> {
     let diameter = thread
         .as_ref()
         .map_or(diameter, |thread| diameter.max(thread.bore_diameter()));
-    let position = if let Some(values) = ctx
-        .input("position")
-        .and_then(Value::as_array)
-        .filter(|v| !v.is_empty())
-    {
-        let values: Vec<_> = values.iter().filter_map(Value::as_f64).collect();
-        <[f64; 3]>::try_from(values)
-            .map_err(|_| failed("The drill point needs three coordinates."))?
-    } else {
-        plane.center
-    };
     let inward = plane.normal.map(|n| -n);
-    let bounds = occt::bounds(&shape).map_err(kernel)?;
-    let span = (0..3)
-        .map(|i| (bounds[i + 3] - bounds[i]).powi(2))
-        .sum::<f64>()
-        .sqrt()
-        + 10.0;
-    let depth = match ctx
-        .input("depth_mode")
-        .and_then(Value::as_str)
-        .unwrap_or("through")
-    {
-        "through" => span,
-        "to_object" => {
-            let name = ctx.input("until").map(alias).unwrap_or_default();
-            if let Some(target) = ctx.bodies.get(&name) {
-                let hit = occt::first_ray_hit(target, &position, &inward).map_err(kernel)?;
-                if hit > 0.0 {
-                    hit
-                } else {
-                    ctx.set_message(format!(
-                        "The hole never reaches '{name}', so it goes all the way through."
-                    ));
-                    span
-                }
-            } else {
-                ctx.set_message(
-                    "No body was given to stop at, so the hole goes all the way through.".into(),
-                );
-                span
-            }
-        }
-        _ => length("depth", 10.0)?,
-    };
     let (cap, cap_depth, tapered) = match style {
         "counterbore" => (
             length("counterbore_diameter", diameter * 1.8)?,
@@ -1428,20 +1550,176 @@ fn drill(ctx: &Context) -> Result<Shape, StepError> {
     if matches!(style, "counterbore" | "countersink") && (cap <= 0.0 || cap_depth <= 0.0) {
         return Err(failed("The hole's recess needs positive dimensions."));
     }
-    let spec = occt::HoleCut {
-        position,
-        inward,
-        diameter,
-        depth,
-        cap_diameter: cap,
-        cap_depth,
-        tapered,
+    let bounds = occt::bounds(&shape).map_err(kernel)?;
+    let span = (0..3)
+        .map(|i| (bounds[i + 3] - bounds[i]).powi(2))
+        .sum::<f64>()
+        .sqrt()
+        + 10.0;
+    // One hole from `position` going `inward` into `body`; the drill starts `back` short of it, for a surface that
+    // curves toward the drill.
+    let hole = |body: &Shape,
+                position: [f64; 3],
+                inward: [f64; 3],
+                back: f64|
+     -> Result<Shape, StepError> {
+        let depth = match ctx
+            .input("depth_mode")
+            .and_then(Value::as_str)
+            .unwrap_or("through")
+        {
+            "through" => span,
+            "to_object" => {
+                let name = ctx.input("until").map(alias).unwrap_or_default();
+                if let Some(target) = ctx.bodies.get(&name) {
+                    let hit = occt::first_ray_hit(target, &position, &inward).map_err(kernel)?;
+                    if hit > 0.0 {
+                        hit
+                    } else {
+                        ctx.set_message(format!(
+                            "The hole never reaches '{name}', so it goes all the way through."
+                        ));
+                        span
+                    }
+                } else {
+                    ctx.set_message(
+                        "No body was given to stop at, so the hole goes all the way through."
+                            .into(),
+                    );
+                    span
+                }
+            }
+            _ => length("depth", 10.0)?,
+        };
+        // A countersink's cone has to start at the surface, or its width there would change.
+        let shift = if tapered { 0.0 } else { back };
+        let behind = |by: f64| std::array::from_fn(|i| position[i] - inward[i] * by);
+        let spec = occt::HoleCut {
+            position: behind(shift),
+            inward,
+            diameter,
+            depth: depth + shift,
+            cap_diameter: cap,
+            cap_depth: if cap > 0.0 {
+                cap_depth + shift
+            } else {
+                cap_depth
+            },
+            tapered,
+        };
+        let mut cut = occt::hole_cut(body, &spec).map_err(kernel)?;
+        if tapered && back > 0.0 {
+            let throat = occt::HoleCut {
+                position: behind(back),
+                inward,
+                diameter: cap,
+                depth: back + 0.001,
+                cap_diameter: 0.0,
+                cap_depth: 0.0,
+                tapered: false,
+            };
+            cut = occt::hole_cut(&cut, &throat).map_err(kernel)?;
+        }
+        match &thread {
+            Some(thread) => thread.drill(ctx, &cut, &spec),
+            None => Ok(Rc::new(cut)),
+        }
     };
-    let cut = occt::hole_cut(&shape, &spec).map_err(kernel)?;
-    match thread {
-        Some(thread) => thread.drill(ctx, &cut, &spec),
-        None => Ok(Rc::new(cut)),
+    let survey = crate::align::truthy(ctx.input("spots"));
+    if let Some(side) = round {
+        let reach = diameter.max(cap) / 2.0;
+        if reach >= side.radius {
+            return Err(failed(format!(
+                "A hole {} mm wide doesn't fit a round side of radius {} mm.",
+                crate::align::format_g(2.0 * reach),
+                crate::align::format_g(side.radius)
+            )));
+        }
+        let around = ctx.value("around", 0.0, Dimension::Angle)?;
+        let along = length("along", side.length / 2.0)?;
+        let at = side.point(around, along);
+        let rated = side.rate(&face, at, along, reach);
+        if survey {
+            let status = ["ok", "thin", "invalid"][usize::from(rated.rating)];
+            ctx.set_note(json!({ "round": { "at": at, "axis": side.axis, "around": around, "along": along,
+                "length": side.length, "radius": side.radius, "status": status, "why": rated.why } }));
+        }
+        if rated.rating == 2 {
+            return if survey {
+                Ok(shape)
+            } else {
+                Err(failed(rated.why))
+            };
+        }
+        // Inside a bore the surface at the hole's edge is nearer the drill than at its middle.
+        let back = if side.internal {
+            side.radius - (side.radius * side.radius - reach * reach).sqrt() + 0.01
+        } else {
+            0.0
+        };
+        return hole(&shape, at, side.inward(around), back);
     }
+    let Some(places) = ctx.input("positions").and_then(Value::as_array) else {
+        // As SimpleCAD saved holes before: one, at a point in the model.
+        let position = if let Some(values) = ctx
+            .input("position")
+            .and_then(Value::as_array)
+            .filter(|v| !v.is_empty())
+        {
+            let values: Vec<_> = values.iter().filter_map(Value::as_f64).collect();
+            <[f64; 3]>::try_from(values)
+                .map_err(|_| failed("The drill point needs three coordinates."))?
+        } else {
+            plane.center
+        };
+        // History asks where it is on its face, so it can be moved there. It is drilled as it always was, so one the
+        // face wouldn't take now (a point since left behind by the face) is only a warning.
+        if survey && let Ok(frame) = crate::align::face_frame(&source, index) {
+            let place = frame.place(position);
+            let mut ratings =
+                crate::hole_places::rate(&face, &frame, &[place], diameter.max(cap) / 2.0, true);
+            ratings[0].rating = ratings[0].rating.min(1);
+            ctx.set_note(crate::hole_places::spots_note(
+                &frame,
+                diameter.max(cap) / 2.0,
+                &[place],
+                &ratings,
+            ));
+        }
+        return hole(&shape, position, inward, 0.0);
+    };
+    let places: Vec<[f64; 2]> = places
+        .iter()
+        .map(|place| match place.as_array().map(Vec::as_slice) {
+            Some([u, v]) => u
+                .as_f64()
+                .zip(v.as_f64())
+                .filter(|(u, v)| u.is_finite() && v.is_finite())
+                .map(|(u, v)| [u, v]),
+            _ => None,
+        })
+        .collect::<Option<_>>()
+        .filter(|places: &Vec<_>| !places.is_empty() && places.len() <= crate::hole_places::MOST)
+        .ok_or_else(|| failed("A hole's places couldn't be read."))?;
+    let frame = crate::align::face_frame(&source, index)?;
+    let radius = diameter.max(cap) / 2.0;
+    // A preview rates every place and drills those it can; otherwise one that can't be drilled stops the step.
+    let ratings = crate::hole_places::rate(&face, &frame, &places, radius, survey);
+    if !survey && let Some(refused) = ratings.iter().find(|rated| rated.rating == 2) {
+        return Err(failed(refused.why.clone()));
+    }
+    if survey {
+        ctx.set_note(crate::hole_places::spots_note(
+            &frame, radius, &places, &ratings,
+        ));
+    }
+    let mut drilled = shape.clone();
+    for (&[u, v], rated) in places.iter().zip(&ratings) {
+        if rated.rating < 2 {
+            drilled = hole(&drilled, frame.point(u, v), inward, 0.0)?;
+        }
+    }
+    Ok(drilled)
 }
 
 /// `BooleanFeature`: Join, Cut or Intersect, one target body against one or more tools.
@@ -1659,11 +1937,40 @@ impl Decoded {
     }
 }
 
+/// The latest `WRITTEN` pairs.
+#[derive(Default)]
+struct Written {
+    pairs: HashMap<u64, (String, Shape)>,
+    order: std::collections::VecDeque<u64>,
+}
+
+impl Written {
+    const LIMIT: usize = 256;
+
+    fn get(&self, partner: &u64) -> Option<(String, Shape)> {
+        self.pairs.get(partner).cloned()
+    }
+
+    fn put(&mut self, partner: u64, pair: (String, Shape)) {
+        if self.pairs.insert(partner, pair).is_none() {
+            self.order.push_back(partner);
+        }
+        while self.order.len() > Self::LIMIT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.pairs.remove(&oldest);
+            }
+        }
+    }
+}
+
 thread_local! {
     static DECODED: std::cell::RefCell<Decoded> = std::cell::RefCell::new(Decoded {
         shapes: HashMap::new(),
         order: Default::default(),
     });
+    /// Geometry a blob was written from, by `occt::shape_partner`, with that blob's sha and a handle on the
+    /// geometry. Only exact pairs go in, so a move can be saved against the blob.
+    static WRITTEN: std::cell::RefCell<Written> = Default::default();
     /// Each step a rebuild could not run, with its signature then and why. Until its
     /// signature changes it fails the same way, so it isn't run again (SimpleCAD 0.4
     /// keeps a failed step's state too): its inputs needn't be read back for it.
@@ -2391,6 +2698,42 @@ pub(crate) fn dependents(order: &[Value], ids: &HashSet<String>) -> HashSet<Stri
     found
 }
 
+/// What step `id` builds as `model` is, by part name: its saved result, or the step run again.
+pub(crate) fn step_outputs(
+    model: &Model,
+    original: &[u8],
+    id: &str,
+) -> Result<BTreeMap<String, Shape>, String> {
+    let unreadable = || "This project's steps could not be read.".to_string();
+    let signatures_now = signatures(&model.payload).ok_or_else(unreadable)?;
+    let order = model.payload["features"]
+        .as_array()
+        .ok_or_else(unreadable)?;
+    let (parameters, _) = resolve(
+        model.payload["parameters"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[]),
+    );
+    let mut rebuilder = setup(
+        order,
+        &model.payload,
+        signatures_now,
+        parameters,
+        &model.blobs,
+        original,
+        &BTreeSet::new(),
+    );
+    if !rebuilder.features.contains_key(id) || !rebuilder.signatures.contains_key(id) {
+        return Err(unreadable());
+    }
+    let outputs = rebuilder.get(id).map_err(|error| error.message)?;
+    Ok(outputs
+        .into_iter()
+        .filter_map(|(name, part)| Some((name, part.shape()?.clone())))
+        .collect())
+}
+
 /// Rebuilds `model`: `shown` holds the bodies as they are now, by object id,
 /// `stale` the steps to run whatever is saved for them (all of them, for a
 /// rebuild from the recipe). The model's bodies, results, geometry and step
@@ -2676,10 +3019,30 @@ pub fn rebuild_with(
         .flatten()
         .filter_map(|b| Some((b["id"].as_str()?.to_string(), b.clone())))
         .collect();
+    // A split's halves are new parts: they start with the look of the part it split, which is still listed here.
+    let features: &[Value] = model.payload["features"]
+        .as_array()
+        .map_or(&[], Vec::as_slice);
+    let split_from = |producer: &str| -> Option<&Value> {
+        let feature = features
+            .iter()
+            .find(|feature| feature["id"] == producer && feature["type"] == "split")?;
+        // Its one input is bound under the part's name.
+        old_bodies.get(feature["bindings"].as_object()?.values().next()?["object_id"].as_str()?)
+    };
     let bodies: Vec<Value> = last
         .iter()
         .map(|(oid, (name, _, producer))| {
-            let mut body = old_bodies.get(oid).cloned().unwrap_or_else(|| json!({ "id": oid, "visible": true, "color": null, "metadata": {} }));
+            let mut body = old_bodies.get(oid).cloned().unwrap_or_else(|| {
+                let mut fresh = json!({ "id": oid, "visible": true, "color": null, "metadata": {} });
+                if let Some(source) = split_from(producer) {
+                    fresh["color"] = source["color"].clone();
+                    if let Some(opacity) = source["metadata"].get("opacity") {
+                        fresh["metadata"]["opacity"] = opacity.clone();
+                    }
+                }
+                fresh
+            });
             body["name"] = json!(name);
             body["producer"] = json!(producer);
             json!({ "id": oid, "name": name, "visible": body["visible"], "color": body["color"], "producer": producer, "metadata": body["metadata"] })

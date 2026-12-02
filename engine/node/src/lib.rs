@@ -53,6 +53,8 @@ pub struct MeshPart {
     pub name: String,
     pub positions: Float32Array,
     pub indices: Uint32Array,
+    pub color: Option<String>,
+    pub opacity: Option<f64>,
 }
 
 #[napi]
@@ -63,6 +65,8 @@ pub fn export_mesh(format: String, parts: Vec<MeshPart>) -> Result<Buffer> {
             name: &part.name,
             positions: &part.positions,
             indices: &part.indices,
+            color: part.color.as_deref(),
+            opacity: part.opacity,
         })
         .collect();
     scad::export::encode(&format, &parts)
@@ -118,6 +122,43 @@ fn anchor(mesh: &ffi::MeshBuffers, face: usize) -> Option<Vec<f64>> {
         .map(|(_, centre)| centre.to_vec())
 }
 
+/// A round hole's wall: its radius, and a point and direction of its axis.
+#[napi(object)]
+pub struct Bore {
+    pub radius: f64,
+    pub point: Vec<f64>,
+    pub direction: Vec<f64>,
+}
+
+/// How a part looks: its colour as `#rrggbb`, and how solid it is (none kept: the default, fully).
+#[napi(object)]
+pub struct Look {
+    pub name: String,
+    pub color: Option<String>,
+    pub opacity: Option<f64>,
+}
+
+/// A change to how parts look. A colour or an opacity given is set; `reset` puts either back to the default.
+#[napi(object, object_to_js = false)]
+pub struct LookChange {
+    pub names: Vec<String>,
+    pub color: Option<String>,
+    pub reset_color: bool,
+    pub opacity: Option<f64>,
+    pub reset_opacity: bool,
+}
+
+/// A point to snap to; an axis or straight edge runs from `point` to `end`.
+#[napi(object)]
+pub struct SnapCandidate {
+    pub kind: String,
+    pub point: Vec<f64>,
+    pub end: Option<Vec<f64>>,
+    pub radius: Option<f64>,
+    pub face: Option<u32>,
+    pub edge: Option<u32>,
+}
+
 #[napi]
 impl Shape {
     /// The same number for the same geometry: a step that leaves a body alone hands back the shape it had, in a
@@ -145,6 +186,67 @@ impl Shape {
         Ok(data.cylindrical.then_some(data.internal))
     }
 
+    /// Face `face` as a round hole's wall: its radius and axis; none for any other face.
+    #[napi]
+    pub fn bore(&self, face: u32) -> Result<Option<Bore>> {
+        let data = ffi::cylinder_data(&*ffi::sub_face(&self.inner, face).map_err(reason)?)
+            .map_err(reason)?;
+        Ok((data.cylindrical && data.internal).then(|| Bore {
+            radius: data.radius,
+            point: data.origin.to_vec(),
+            direction: data.direction.to_vec(),
+        }))
+    }
+
+    /// Whether some round hole of this radius has its axis along `direction` through `point`, to 0.001 mm.
+    #[napi]
+    pub fn has_bore(&self, radius: f64, point: Vec<f64>, direction: Vec<f64>) -> Result<bool> {
+        let invalid = || Error::from_reason("A point and a direction have three coordinates.");
+        let [px, py, pz] = point[..] else {
+            return Err(invalid());
+        };
+        let [dx, dy, dz] = direction[..] else {
+            return Err(invalid());
+        };
+        let [dx, dy, dz] = {
+            let length = (dx * dx + dy * dy + dz * dz).sqrt();
+            [dx / length, dy / length, dz / length]
+        };
+        for face in 0..ffi::faces(&self.inner).map_err(reason)?.len() as u32 {
+            let data = ffi::cylinder_data(&*ffi::sub_face(&self.inner, face).map_err(reason)?)
+                .map_err(reason)?;
+            if !data.cylindrical || !data.internal || (data.radius - radius).abs() > 1e-4 {
+                continue;
+            }
+            let [ax, ay, az] = data.direction;
+            let along = ax * dx + ay * dy + az * dz;
+            // The same line: parallel, and the other's point off it by almost nothing.
+            let off = [
+                data.origin[0] - px,
+                data.origin[1] - py,
+                data.origin[2] - pz,
+            ];
+            let reach = off[0] * dx + off[1] * dy + off[2] * dz;
+            let miss = (0..3)
+                .map(|i| (off[i] - reach * [dx, dy, dz][i]).powi(2))
+                .sum::<f64>();
+            if along.abs() > 1.0 - 1e-6 && miss < 1e-6 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether some face has this centre and area, to 0.0001 mm (and the same part of an area).
+    #[napi]
+    pub fn has_face(&self, center: Vec<f64>, area: f64) -> Result<bool> {
+        Ok(ffi::faces(&self.inner).map_err(reason)?.iter().any(|face| {
+            (0..3)
+                .all(|i| (face.center[i] - center.get(i).copied().unwrap_or(f64::NAN)).abs() < 1e-4)
+                && (face.area - area).abs() <= 1e-4 * area.abs().max(1.0)
+        }))
+    }
+
     /// The optimal bounding box: min x, y, z then max x, y, z.
     #[napi]
     pub fn bounds(&self) -> Result<Vec<f64>> {
@@ -167,6 +269,73 @@ impl Shape {
     #[napi]
     pub fn placement(&self) -> Vec<f64> {
         ffi::shape_location(&self.inner)
+    }
+
+    /// The points this part offers for snapping beside its flat faces' centres (which `display` has), from the exact
+    /// geometry: corners, edge middles, circle, arc and sphere centres, cylinder axes, straight edges, and the
+    /// part's centre.
+    #[napi]
+    pub fn snap_points(&self) -> Result<Vec<SnapCandidate>> {
+        let mut points: Vec<SnapCandidate> = ffi::snap_data(&self.inner)
+            .map_err(reason)?
+            .into_iter()
+            .filter_map(|snap| {
+                let kind = match snap.kind {
+                    ffi::SnapType::Corner => "vertex",
+                    ffi::SnapType::Midpoint => "midpoint",
+                    ffi::SnapType::Center => "center",
+                    ffi::SnapType::Axis => "axis",
+                    ffi::SnapType::Line => "line",
+                    _ => return None,
+                };
+                Some(SnapCandidate {
+                    kind: kind.into(),
+                    point: snap.point.to_vec(),
+                    end: matches!(snap.kind, ffi::SnapType::Axis | ffi::SnapType::Line)
+                        .then(|| snap.end.to_vec()),
+                    radius: (snap.radius > 0.0).then_some(snap.radius),
+                    face: u32::try_from(snap.face).ok(),
+                    edge: u32::try_from(snap.edge).ok(),
+                })
+            })
+            .collect();
+        let center = ffi::volume_center(&self.inner).map_err(reason)?;
+        if center.len() == 3 {
+            points.push(SnapCandidate {
+                kind: "part".into(),
+                point: center,
+                end: None,
+                radius: None,
+                face: None,
+                edge: None,
+            });
+        }
+        Ok(points)
+    }
+
+    /// The point of face `face` (or edge `edge`) nearest `point`, on the exact geometry.
+    #[napi]
+    pub fn closest_point(
+        &self,
+        face: Option<u32>,
+        edge: Option<u32>,
+        point: Vec<f64>,
+    ) -> Result<Vec<f64>> {
+        let part = match (face, edge) {
+            (Some(face), _) => ffi::sub_face(&self.inner, face),
+            (None, Some(edge)) => ffi::sub_edge(&self.inner, edge),
+            (None, None) => return Err(Error::from_reason("Name a face or an edge.")),
+        }
+        .map_err(reason)?;
+        ffi::closest_point(&part, &point).map_err(reason)
+    }
+
+    /// The low and high corner of the geometry itself, exact on round parts however finely they are drawn.
+    #[napi]
+    pub fn extents(&self) -> Result<Vec<f64>> {
+        scad::align::exact_bounds(&self.inner)
+            .map(|found| found.to_vec())
+            .map_err(Error::from_reason)
     }
 
     #[napi]
@@ -223,6 +392,53 @@ pub struct OpenedProject {
     pub project: Option<Project>,
 }
 
+/// What one choice about the steps using a deleted thing does besides the delete (`scad::document::Consequences`).
+#[napi(object)]
+pub struct DeleteConsequences {
+    pub steps: Vec<String>,
+    pub deleted: Vec<String>,
+    pub restored: Vec<String>,
+    pub changed: Vec<String>,
+    pub kept: Vec<String>,
+}
+
+impl From<scad::document::Consequences> for DeleteConsequences {
+    fn from(from: scad::document::Consequences) -> Self {
+        DeleteConsequences {
+            steps: from.steps,
+            deleted: from.deleted,
+            restored: from.restored,
+            changed: from.changed,
+            kept: from.kept,
+        }
+    }
+}
+
+/// The steps that use what is to be deleted, what deleting them too would do, and what keeping their shapes would
+/// (`keep`), or why that cannot be done (`keep_error`). `deleted` and `kept` are the project after each choice, so
+/// taking one rebuilds nothing again.
+#[napi(object, object_from_js = false)]
+pub struct DeletePlan {
+    pub users: Vec<String>,
+    pub delete: DeleteConsequences,
+    pub deleted: OpenedProject,
+    pub keep: Option<DeleteConsequences>,
+    pub kept: Option<OpenedProject>,
+    pub keep_error: Option<String>,
+}
+
+/// Bodies (with a group deleted with them), or one History step.
+fn removal<'a>(
+    bodies: &'a [String],
+    group: Option<&'a str>,
+    step: Option<&'a str>,
+) -> scad::document::Removal<'a> {
+    match step {
+        Some(step) => scad::document::Removal::Step(step),
+        None => scad::document::Removal::Bodies(bodies, group),
+    }
+}
+
 #[napi(object, object_to_js = false)]
 pub struct ShownBody<'a> {
     pub id: Option<String>,
@@ -244,6 +460,13 @@ pub struct Project {
     original: Arc<Vec<u8>>,
     /// The model's step signatures, when a rebuild just worked them out: the next history move starts from them.
     signatures: Option<Arc<BTreeMap<String, String>>>,
+}
+
+/// A copy of chosen parts, as a project to paste, and those copied as solids without their history.
+#[napi(object)]
+pub struct CopiedParts {
+    pub data: Buffer,
+    pub solid: Vec<String>,
 }
 
 /// A face or edge of a named body, by its index in the body's own order.
@@ -287,6 +510,7 @@ pub struct Step {
     pub shape_settings: Option<HashMap<String, String>>,
     pub matching_thread: Option<HashMap<String, String>>,
     pub construction_plane: Option<HashMap<String, Vec<f64>>>,
+    pub reference_point: Option<Vec<f64>>,
 }
 
 #[napi(object, object_from_js = false)]
@@ -318,6 +542,8 @@ pub struct MoreRepair {
 pub struct Pulled {
     pub project: Project,
     pub shape: Shape,
+    /// What the step reported for its preview, as JSON: a hole's rated places.
+    pub note: Option<String>,
 }
 
 /// A part placed on another's face, and (placed by face edges) the note the window drags and draws guides by, as JSON.
@@ -326,6 +552,13 @@ pub struct Placed {
     pub project: Project,
     pub shape: Shape,
     pub note: Option<String>,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct StackContact {
+    /// Which of the parts given, and its face.
+    pub part: u32,
+    pub face: u32,
 }
 
 #[napi(object, object_from_js = false)]
@@ -396,11 +629,33 @@ pub struct FaceFeatureRequest<'a> {
     pub inputs: HashMap<String, String>,
     pub position: Option<Vec<f64>>,
     pub target: Option<ShownBody<'a>>,
+    /// A texture's other faces of the same part.
+    pub also: Option<Vec<u32>>,
 }
 
 /// A distance as the Pull tool stores it: the number as typed (`50.75`, `5`).
 fn expression(distance: f64) -> String {
     format!("{distance}")
+}
+
+/// A new placement's settings as the Align step saves them, without the faces.
+fn stack_inputs(edit: &StackRequest) -> serde_json::Value {
+    let mut inputs = serde_json::json!({
+        "operation": edit.operation, "offset": expression(edit.offset),
+        "rotation": expression(edit.rotation), "flip": edit.flip,
+    });
+    if edit.operation != "concentric" {
+        inputs["placement_mode"] = serde_json::json!("edge_gap");
+        inputs["horizontal"] = serde_json::json!(edit.horizontal);
+        inputs["vertical"] = serde_json::json!(edit.vertical);
+        inputs["horizontal_gap"] = serde_json::json!(expression(edit.horizontal_gap));
+        inputs["vertical_gap"] = serde_json::json!(expression(edit.vertical_gap));
+        if let (Some(direction), Some(up)) = (&edit.view_direction, &edit.view_up) {
+            inputs["view_direction"] = serde_json::json!(direction);
+            inputs["view_up"] = serde_json::json!(up);
+        }
+    }
+    inputs
 }
 
 fn bounds_for<'a>(shapes: impl IntoIterator<Item = &'a ffi::Shape>) -> Result<[f64; 6]> {
@@ -442,29 +697,7 @@ impl Project {
                 "This import would exceed the project's body limit.",
             ));
         }
-        let geometry = source
-            .bodies
-            .iter()
-            .map(|body| {
-                let brep = body.brep.as_deref().ok_or_else(|| {
-                    Error::from_reason(format!(
-                        "\"{}\" has no saved geometry. Repair the source project first.",
-                        body.name
-                    ))
-                })?;
-                let shape = ffi::read_brep(brep)
-                    .and_then(|shape| match &body.location {
-                        Some(matrix) => ffi::located(&shape, matrix),
-                        None => Ok(shape),
-                    })
-                    .map_err(reason)?;
-                Ok(scad::rebuild::Body {
-                    id: body.id.clone(),
-                    name: body.name.clone(),
-                    shape: Some(Rc::new(shape)),
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let geometry = scad::document::parts(&source).map_err(Error::from_reason)?;
         let offset = if visible.is_empty() {
             [0.0; 3]
         } else {
@@ -664,21 +897,7 @@ impl Project {
     pub fn place(&self, moving: &Shape, target: &Shape, edit: StackRequest) -> Result<Placed> {
         use scad::align::PickedFace;
         let mut model = self.model.clone();
-        let mut inputs = serde_json::json!({
-            "operation": edit.operation, "offset": expression(edit.offset),
-            "rotation": expression(edit.rotation), "flip": edit.flip,
-        });
-        if edit.operation != "concentric" {
-            inputs["placement_mode"] = serde_json::json!("edge_gap");
-            inputs["horizontal"] = serde_json::json!(edit.horizontal);
-            inputs["vertical"] = serde_json::json!(edit.vertical);
-            inputs["horizontal_gap"] = serde_json::json!(expression(edit.horizontal_gap));
-            inputs["vertical_gap"] = serde_json::json!(expression(edit.vertical_gap));
-            if let (Some(direction), Some(up)) = (edit.view_direction, edit.view_up) {
-                inputs["view_direction"] = serde_json::json!(direction);
-                inputs["view_up"] = serde_json::json!(up);
-            }
-        }
+        let inputs = stack_inputs(&edit);
         let (placed, note) = scad::align::place(
             &mut model,
             PickedFace {
@@ -703,6 +922,78 @@ impl Project {
             shape: Shape::new(placed),
             note: note.map(|note| note.to_string()),
         })
+    }
+
+    /// The faces Connect would join `first` and `second` on, as [first's, second's]: the largest touching flat
+    /// faces, or with `threaded` a shaft and a hole on one axis; None when there are none to suggest.
+    #[napi]
+    pub fn connect_faces(
+        &self,
+        first: &Shape,
+        second: &Shape,
+        threaded: bool,
+    ) -> Result<Option<Vec<u32>>> {
+        let found = if threaded {
+            scad::connect::threaded_faces(&first.inner, &second.inner)
+                .map(|pairs| pairs.first().map(|&(a, b)| vec![a, b]))
+        } else {
+            scad::connect::contact_faces(&first.inner, &second.inner)
+                .map(|pairs| pairs.first().map(|pair| vec![pair.a, pair.b]))
+        };
+        found.map_err(Error::from_reason)
+    }
+
+    /// The chosen parts and groups with their history, as a project that pasting imports.
+    #[napi]
+    pub fn copy_parts(&self, items: Vec<String>, shown: Vec<ShownBody>) -> Result<CopiedParts> {
+        let copied = self
+            .model
+            .copy_parts(&items, &self.original, &self.shown_shapes(shown))
+            .map_err(Error::from_reason)?;
+        Ok(CopiedParts {
+            data: copied.project.into(),
+            solid: copied.solid,
+        })
+    }
+
+    /// The face a new Stack of `parts` onto face `target_face` of `target` sets down.
+    #[napi]
+    pub fn stack_contact(
+        &self,
+        parts: Vec<ClassInstance<Shape>>,
+        target: &Shape,
+        target_face: u32,
+        concentric: bool,
+    ) -> Result<StackContact> {
+        let shapes: Vec<&occt::Shape> = parts.iter().map(|part| &**part.inner).collect();
+        let (part, face) = scad::align::contact(&shapes, (&target.inner, target_face), concentric)
+            .map_err(Error::from_reason)?;
+        Ok(StackContact {
+            part: part as u32,
+            face,
+        })
+    }
+
+    /// A Stack of several parts as one step: `edit`'s moving face is set down and the `also` parts move with it.
+    #[napi]
+    pub fn add_stack(
+        &self,
+        edit: StackRequest,
+        also: Vec<String>,
+        shown: Vec<ShownBody>,
+    ) -> Result<OpenedProject> {
+        let mut model = self.model.clone();
+        let report = model
+            .add_stack(
+                (&edit.moving_name, edit.moving_face),
+                &also,
+                (&edit.target_name, edit.target_face),
+                stack_inputs(&edit),
+                &self.original,
+                &self.shown_shapes(shown),
+            )
+            .map_err(Error::from_reason)?;
+        Ok(self.rebuilt_model(model, report))
     }
 
     #[napi]
@@ -743,6 +1034,7 @@ impl Project {
                 signatures: None,
             },
             shape: Shape::new(moved),
+            note: None,
         })
     }
 
@@ -853,6 +1145,73 @@ impl Project {
         Ok(self.rebuilt_model(model, report))
     }
 
+    /// What deleting these bodies, or History step `step`, would do to the steps that use them; none when no step
+    /// does. The project is not changed.
+    #[napi]
+    pub fn delete_plan(
+        &self,
+        bodies: Vec<String>,
+        group: Option<String>,
+        step: Option<String>,
+        shown: Vec<ShownBody>,
+    ) -> Result<Option<DeletePlan>> {
+        let plan = self
+            .model
+            .delete_plan(
+                removal(&bodies, group.as_deref(), step.as_deref()),
+                &self.original,
+                &self.shown_shapes(shown),
+            )
+            .map_err(Error::from_reason)?;
+        Ok(plan.map(|plan| {
+            let (keep, kept, keep_error) = match plan.keep {
+                Some(Ok(choice)) => (
+                    Some(choice.does.into()),
+                    Some(self.rebuilt_model(choice.model, choice.report)),
+                    None,
+                ),
+                Some(Err(error)) => (None, None, Some(error)),
+                None => (None, None, None),
+            };
+            DeletePlan {
+                users: plan.users,
+                delete: plan.delete.does.into(),
+                deleted: self.rebuilt_model(plan.delete.model, plan.delete.report),
+                keep,
+                kept,
+                keep_error,
+            }
+        }))
+    }
+
+    /// Deletes as `delete_plan` describes: the steps using what goes are deleted too, or with `keep` what they built
+    /// stays as it is (`Model::delete`).
+    #[napi]
+    pub fn delete_with(
+        &self,
+        bodies: Vec<String>,
+        group: Option<String>,
+        step: Option<String>,
+        keep: bool,
+        shown: Vec<ShownBody>,
+    ) -> Result<OpenedProject> {
+        let mut model = self.model.clone();
+        let dependents = if keep {
+            scad::document::Dependents::Keep
+        } else {
+            scad::document::Dependents::Delete
+        };
+        let report = model
+            .delete(
+                removal(&bodies, group.as_deref(), step.as_deref()),
+                dependents,
+                &self.original,
+                &self.shown_shapes(shown),
+            )
+            .map_err(Error::from_reason)?;
+        Ok(self.rebuilt_model(model, report))
+    }
+
     /// Section Replace: the replacement body's face set into the target's; `inputs` is its settings as JSON.
     #[napi]
     pub fn add_section_replace(
@@ -892,6 +1251,44 @@ impl Project {
     pub fn group(&self, members: Vec<String>) -> Result<Project> {
         let mut model = self.model.clone();
         model.group(&members).map_err(Error::from_reason)?;
+        Ok(Project {
+            model,
+            original: self.original.clone(),
+            signatures: None,
+        })
+    }
+
+    /// How each part looks, where it was set.
+    #[napi]
+    pub fn appearances(&self) -> Vec<Look> {
+        self.model
+            .appearances()
+            .into_iter()
+            .map(|each| Look {
+                name: each.name,
+                color: each.color,
+                opacity: each.opacity,
+            })
+            .collect()
+    }
+
+    /// New colours or opacities for parts, as one step of the history.
+    #[napi]
+    pub fn set_appearance(&self, change: LookChange) -> Result<Project> {
+        let mut model = self.model.clone();
+        let color = if change.reset_color {
+            Some(None)
+        } else {
+            change.color.map(Some)
+        };
+        let opacity = if change.reset_opacity {
+            Some(None)
+        } else {
+            change.opacity.map(Some)
+        };
+        model
+            .set_appearance(&change.names, color, opacity)
+            .map_err(Error::from_reason)?;
         Ok(Project {
             model,
             original: self.original.clone(),
@@ -1048,9 +1445,13 @@ impl Project {
             inputs,
             position,
             target,
+            also,
         } = request;
         let mut model = self.model.clone();
         let mut inputs = serde_json::json!(inputs);
+        if let Some(also) = also.filter(|also| !also.is_empty()) {
+            inputs["also"] = serde_json::json!(also);
+        }
         for key in [
             "counterbore_diameter",
             "counterbore_depth",
@@ -1065,13 +1466,23 @@ impl Project {
                 inputs[flag] = serde_json::json!(value == "true");
             }
         }
+        // A hole's places on the face, and whether a preview asks how they rate.
+        if let Some(text) = inputs["positions"].as_str() {
+            inputs["positions"] = serde_json::from_str(text)
+                .map_err(|_| Error::from_reason("The hole's places couldn't be read."))?;
+        }
+        if let Some(value) = inputs["spots"].as_str() {
+            inputs["spots"] = serde_json::json!(value == "true");
+        }
         if let Some(position) = position {
             if position.len() != 3 || position.iter().any(|value| !value.is_finite()) {
                 return Err(Error::from_reason("Select a position on the face."));
             }
-            inputs["position"] = serde_json::json!(position);
+            // For a hole this is where the face was clicked: it goes in the middle unless the middle is empty.
+            let key = if kind == "hole" { "click" } else { "position" };
+            inputs[key] = serde_json::json!(position);
         }
-        let inner = scad::rebuild::create_face_feature(
+        let (inner, note) = scad::rebuild::create_noted_face_feature(
             &mut model,
             scad::align::PickedFace {
                 name: &body,
@@ -1093,6 +1504,7 @@ impl Project {
                 signatures: None,
             },
             shape: Shape::new(inner),
+            note: note.map(|note| note.to_string()),
         })
     }
 
@@ -1127,7 +1539,39 @@ impl Project {
                 signatures: None,
             },
             shape: Shape::new(pulled),
+            note: None,
         })
+    }
+
+    /// This project with the steps recorded since `earlier`, itself from before them, made one Undo.
+    #[napi]
+    pub fn grouped_since(&self, earlier: &Project, label: String) -> Result<Project> {
+        let mut model = self.model.clone();
+        model
+            .group_since(&earlier.model, &label)
+            .map_err(Error::from_reason)?;
+        Ok(Project {
+            model,
+            original: self.original.clone(),
+            signatures: self.signatures.clone(),
+        })
+    }
+
+    /// The IDs of the steps this model has and `earlier` does not, in order.
+    #[napi]
+    pub fn steps_since(&self, earlier: &Project) -> Vec<String> {
+        let ids = |project: &Project| -> Vec<String> {
+            project.model.payload["features"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|step| step["id"].as_str().map(String::from))
+                .collect()
+        };
+        let known: std::collections::HashSet<String> = ids(earlier).into_iter().collect();
+        let mut made = ids(self);
+        made.retain(|id| !known.contains(id));
+        made
     }
 
     /// Every step of the model, in order, as the History panel lists them.
@@ -1160,6 +1604,7 @@ impl Project {
                 shape_settings: step.shape_settings,
                 matching_thread: step.matching_thread,
                 construction_plane: step.construction_plane,
+                reference_point: step.reference_point,
             })
             .collect()
     }
@@ -1315,6 +1760,22 @@ impl Project {
         let mut model = self.model.clone();
         let report = model
             .edit_step_settings(&step_id, changes, &self.original, &old_shapes)
+            .map_err(Error::from_reason)?;
+        Ok(self.rebuilt_model(model, report))
+    }
+
+    /// Renames a part or group and everything that names it; what was built is kept.
+    #[napi]
+    pub fn rename_body(
+        &self,
+        old: String,
+        new: String,
+        shown: Vec<ShownBody>,
+    ) -> Result<OpenedProject> {
+        let old_shapes = self.shown_shapes(shown);
+        let mut model = self.model.clone();
+        let report = model
+            .rename_body(&old, &new, &self.original, &old_shapes)
             .map_err(Error::from_reason)?;
         Ok(self.rebuilt_model(model, report))
     }
@@ -1534,28 +1995,41 @@ pub fn open_project(data: Buffer) -> Result<OpenedProject> {
     })
 }
 
-/// A new project holding one box, as the Python app's Shape panel makes it.
+/// A new project, with nothing in it.
 #[napi]
 pub fn new_project() -> Result<OpenedProject> {
     scad::rebuild::forget_failures();
-    let shape = ffi::make_box(40.0, 30.0, 20.0).map_err(reason)?;
-    let brep = ffi::write_brep(&shape).map_err(reason)?;
-    let model = scad::document::Model::new_box(brep).map_err(Error::from_reason)?;
     Ok(OpenedProject {
-        bodies: vec![OpenedBody {
-            id: None,
-            name: "Box".into(),
-            visible: true,
-            shape: Some(Shape::new(shape)),
-        }],
+        bodies: vec![],
         notes: vec![],
         step_note: None,
         project: Some(Project {
-            model,
+            model: scad::document::Model::empty(),
             original: Arc::new(Vec::new()),
             signatures: None,
         }),
     })
+}
+
+/// A project holding the 40 × 30 × 20 box SimpleCAD up to 0.6 started with. For tests, which the engine process
+/// gives it to only when started with `SIMPLECAD_STARTER_BOX=1`.
+#[napi]
+pub fn starter_project() -> Result<OpenedProject> {
+    let shape = ffi::make_box(40.0, 30.0, 20.0).map_err(reason)?;
+    let brep = ffi::write_brep(&shape).map_err(reason)?;
+    let mut project = new_project()?;
+    project.bodies = vec![OpenedBody {
+        id: None,
+        name: "Box".into(),
+        visible: true,
+        shape: Some(Shape::new(shape)),
+    }];
+    project.project = Some(Project {
+        model: scad::document::Model::new_box(brep).map_err(Error::from_reason)?,
+        original: Arc::new(Vec::new()),
+        signatures: None,
+    });
+    Ok(project)
 }
 
 /// Crashes the engine process for real, so the isolation can be drilled.

@@ -4,7 +4,7 @@ use crate::align::{format_g, joint_anchors, joint_frame, seat_joint, truthy};
 use crate::evaluate::Dimension;
 use crate::rebuild::{Context, Shape, StepError, alias, failed};
 use occt::{ClipPlacementSpec, ClipSpec, SlideSpec};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -13,10 +13,23 @@ fn kernel(error: occt::Exception) -> StepError {
 }
 
 /// SimpleCAD 0.4's version-2 joint styles this engine builds, with the names its message uses.
-const STYLES: [(&str, &str); 3] = [
+/// Screws for printed parts, socket head: nominal size, clearance hole, self-tapping pilot, and the head's recess
+/// (diameter and depth). Estimates for a 0.4 mm nozzle, to be tried in print.
+const SCREWS: [(&str, [f64; 5]); 4] = [
+    ("M2", [2.0, 2.4, 1.6, 4.4, 2.2]),
+    ("M2.5", [2.5, 2.9, 2.05, 4.9, 2.7]),
+    ("M3", [3.0, 3.4, 2.5, 6.0, 3.0]),
+    ("M4", [4.0, 4.5, 3.3, 7.5, 4.0]),
+];
+
+const STYLES: [(&str, &str); 6] = [
     ("connector", "printed connector"),
     ("snap_tab", "snap tab"),
     ("tab_slot", "tab & slot"),
+    // Added in 0.7.0; the others build as they did.
+    ("peg", "peg & hole"),
+    ("screw", "screw"),
+    ("hook", "hook"),
 ];
 
 /// SimpleCAD 0.4's sliding joints (`slides.py`), with the names its message uses.
@@ -92,6 +105,7 @@ fn key(ctx: &Context<'_>) -> Result<ClipSpec, StepError> {
         key_thickness: length("key_thickness", preset[1])?,
         key_length: length("key_length", preset[2])?,
         bump: length("bump", preset[3] * hold * softer)?,
+        screw: Default::default(),
     };
     if spec.key_width.min(spec.key_thickness).min(spec.key_length) <= 0.0 || spec.bump < 0.0 {
         return Err(failed("Key dimensions must be greater than zero."));
@@ -102,6 +116,181 @@ fn key(ctx: &Context<'_>) -> Result<ClipSpec, StepError> {
         ));
     }
     Ok(spec)
+}
+
+/// Screws through the first part into pilot holes in the second. A length of 0 takes the shortest standard screw
+/// that holds.
+fn screw(ctx: &Context<'_>) -> Result<ClipSpec, StepError> {
+    let size = ctx.input("screw").and_then(Value::as_str).unwrap_or("M3");
+    let [diameter, bore, pilot, head, recess] = SCREWS
+        .iter()
+        .find(|(name, _)| *name == size)
+        .ok_or_else(|| failed(format!("Unknown screw size: {size}")))?
+        .1;
+    let length = ctx.value("screw_length", 0.0, Dimension::Length)?;
+    let min_wall = ctx.value("min_wall", 0.8, Dimension::Length)?;
+    if length < 0.0 {
+        return Err(failed("A screw's length cannot be negative."));
+    }
+    if min_wall < 0.4 {
+        return Err(failed("The minimum wall must be at least 0.4 mm."));
+    }
+    Ok(ClipSpec {
+        arm_width: 0.0,
+        slot: 0.0,
+        thickness: 0.0,
+        engagement: 0.0,
+        bridge: 0.0,
+        barb: 0.0,
+        removal_angle: 0.0,
+        clearance: 0.0,
+        depth_clearance: 0.0,
+        lead_in: 0.0,
+        min_wall,
+        style: 4,
+        key_width: 0.0,
+        key_thickness: 0.0,
+        key_length: 0.0,
+        bump: 0.0,
+        screw: occt::ScrewSpec {
+            diameter,
+            bore,
+            pilot,
+            head,
+            recess: if truthy(ctx.input("counterbore")) {
+                recess
+            } else {
+                0.0
+            },
+            length,
+        },
+    })
+}
+
+/// Hook & slot: an L-shaped hook on one part drops into a slot in the other and slides under its ledge. The sizes
+/// (stem along the slide, width across it, height, lip reach, lip thickness) are estimates for a 0.4 mm nozzle.
+fn hook(ctx: &Context<'_>) -> Result<ClipSpec, StepError> {
+    let length = |key, default| ctx.value(key, default, Dimension::Length);
+    let fit = choice(ctx, "clearance", "snug");
+    let clearance = if matches!(fit.as_str(), "press" | "snug" | "sliding" | "loose") {
+        crate::calibration::fit(&fit).expect("embedded clip clearance")
+    } else {
+        length("clearance", 0.15)?
+    };
+    let (depth_clearance, min_wall) = (length("depth_clearance", 0.3)?, length("min_wall", 0.8)?);
+    let [stem, width, height, lip, lip_thickness] = match choice(ctx, "size", "medium").as_str() {
+        "small" => [2.0, 6.0, 4.0, 1.5, 1.5],
+        "medium" => [3.0, 8.0, 5.0, 2.0, 2.0],
+        "large" => [4.0, 10.0, 7.0, 3.0, 2.5],
+        _ => return Err(failed("Unknown hook size.")),
+    };
+    // A hook has to move to lock, so its fit can't be an interference one.
+    if clearance < 0.05 {
+        return Err(failed(
+            "Hooks have to slide: choose a clearance of at least 0.05 mm.",
+        ));
+    }
+    if min_wall < 0.4 {
+        return Err(failed("The minimum wall must be at least 0.4 mm."));
+    }
+    if depth_clearance < 0.0 {
+        return Err(failed("Depth clearance cannot be negative."));
+    }
+    Ok(ClipSpec {
+        arm_width: 0.0,
+        slot: 0.0,
+        thickness: lip_thickness,
+        engagement: lip,
+        bridge: 0.0,
+        barb: 0.0,
+        removal_angle: 0.0,
+        clearance,
+        depth_clearance,
+        lead_in: 0.0,
+        min_wall,
+        style: 5,
+        key_width: width,
+        key_thickness: stem,
+        key_length: height,
+        bump: 0.0,
+        screw: Default::default(),
+    })
+}
+
+/// "+X", "-Z" and so on; a direction between axes is named by its largest one, as "about +Y".
+fn way(direction: [f64; 3]) -> String {
+    let axis = (0..3)
+        .max_by(|a, b| direction[*a].abs().total_cmp(&direction[*b].abs()))
+        .unwrap_or(0);
+    let sign = if direction[axis] < 0.0 { "-" } else { "+" };
+    let about = if direction[axis].abs() < 0.999 {
+        "about "
+    } else {
+        ""
+    };
+    format!("{about}{sign}{}", ["X", "Y", "Z"][axis])
+}
+
+/// Peg & hole: a round peg on one part and its hole in the other. The fit sets the hole's size against the peg: a
+/// press fit makes it a little smaller. The sizes are estimates for a 0.4 mm nozzle, to be tried in print.
+fn peg(ctx: &Context<'_>) -> Result<ClipSpec, StepError> {
+    let length = |key, default| ctx.value(key, default, Dimension::Length);
+    let fit = choice(ctx, "clearance", "snug");
+    let clearance = if matches!(fit.as_str(), "press" | "snug" | "sliding" | "loose") {
+        crate::calibration::fit(&fit).expect("embedded clip clearance")
+    } else {
+        length("clearance", 0.15)?
+    };
+    let (depth_clearance, lead_in, min_wall) = (
+        length("depth_clearance", 0.3)?,
+        length("lead_in", 0.4)?,
+        length("min_wall", 0.8)?,
+    );
+    let [diameter, long] = match choice(ctx, "size", "medium").as_str() {
+        "small" => [3.0, 4.0],
+        "medium" => [5.0, 6.0],
+        "large" => [8.0, 9.0],
+        _ => return Err(failed("Unknown peg size.")),
+    };
+    let (diameter, long) = (
+        length("peg_diameter", diameter)?,
+        length("peg_length", long)?,
+    );
+    if diameter < 2.0 || long <= 0.0 {
+        return Err(failed(
+            "A peg needs a length, and a diameter of at least 2 mm.",
+        ));
+    }
+    if min_wall < 0.4 {
+        return Err(failed("The minimum wall must be at least 0.4 mm."));
+    }
+    if depth_clearance < 0.0 || lead_in < 0.0 {
+        return Err(failed("Depth clearance and lead-in cannot be negative."));
+    }
+    if clearance < -0.2 {
+        return Err(failed(
+            "That clearance is tighter than any printer can press together.",
+        ));
+    }
+    Ok(ClipSpec {
+        arm_width: 0.0,
+        slot: 0.0,
+        thickness: 0.0,
+        engagement: 0.0,
+        bridge: 0.0,
+        barb: 0.0,
+        removal_angle: 0.0,
+        clearance,
+        depth_clearance,
+        lead_in,
+        min_wall,
+        style: 3,
+        key_width: diameter,
+        key_thickness: 0.0,
+        key_length: long,
+        bump: 0.0,
+        screw: Default::default(),
+    })
 }
 
 fn dimensions(ctx: &Context<'_>, style: u8) -> Result<ClipSpec, StepError> {
@@ -154,6 +343,7 @@ fn dimensions(ctx: &Context<'_>, style: u8) -> Result<ClipSpec, StepError> {
         key_thickness: 0.0,
         key_length: 0.0,
         bump: 0.0,
+        screw: Default::default(),
     };
     if [
         spec.arm_width,
@@ -266,6 +456,7 @@ fn rail_spec(ctx: &Context<'_>, style: u8) -> Result<SlideSpec, StepError> {
         female_mode,
         male_on_a: ctx.input("male").and_then(Value::as_str) != Some("b"),
         seated: truthy(ctx.input("seat")),
+        parallel_flanks: truthy(ctx.input("parallel_flanks")),
     };
     if spec.clearance <= 0.0 {
         return Err(failed(format!(
@@ -389,6 +580,7 @@ fn legacy_spec(ctx: &Context<'_>) -> Result<ClipSpec, StepError> {
         key_thickness: 0.0,
         key_length: 0.0,
         bump: 0.0,
+        screw: Default::default(),
     };
     if [
         spec.arm_width,
@@ -650,10 +842,12 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<BTreeMap<String, Shape>, StepEr
     if name_a.is_empty() || name_b.is_empty() || name_a == name_b {
         return Err(failed("Joining needs faces on two different parts."));
     }
-    let clip = if code == 2 {
-        key(ctx)?
-    } else {
-        dimensions(ctx, code as u8)?
+    let clip = match code {
+        2 => key(ctx)?,
+        3 => peg(ctx)?,
+        4 => screw(ctx)?,
+        5 => hook(ctx)?,
+        _ => dimensions(ctx, code as u8)?,
     };
     let JointParts {
         body_a,
@@ -695,10 +889,17 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<BTreeMap<String, Shape>, StepEr
         spacing: length("spacing", 80.0)?,
         edge_offset: length("edge_offset", 1.0)?,
         shift: length("shift", 0.0)?,
-        rotation: ctx.value("rotation", 0.0, Dimension::Angle)?,
+        // Hooks face the one way they are turned to; the others follow the seam.
+        rotation: ctx.value(
+            if code == 5 { "turn" } else { "rotation" },
+            0.0,
+            Dimension::Angle,
+        )?,
         male_on_a: ctx.input("male").and_then(Value::as_str) != Some("b"),
+        // A preview's question: how does each spot rate? (`spots` is never saved.)
+        survey: truthy(ctx.input("spots")),
     };
-    let result = occt::clip_connectors(
+    let mut result = occt::clip_connectors(
         &body_a, &body_b, &face_a, &face_b, &clip, &settings, &anchors,
     )
     .map_err(kernel)?;
@@ -707,6 +908,59 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<BTreeMap<String, Shape>, StepEr
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
+    let frame = joint_frame((&owner_b, index_b))?;
+    let [centre, u, v, normal] = [0, 3, 6, 9].map(|at| [frame[at], frame[at + 1], frame[at + 2]]);
+    if settings.survey {
+        let spots: Vec<Value> = result
+            .spots
+            .iter()
+            .map(|spot| {
+                let along = |axis: [f64; 3]| {
+                    (0..3)
+                        .map(|i| (spot.at[i] - centre[i]) * axis[i])
+                        .sum::<f64>()
+                };
+                let status = ["ok", "thin", "invalid"][usize::from(spot.rating.min(2))];
+                json!({ "uv": [along(u), along(v)], "at": spot.at, "along": spot.along,
+                    "status": status, "why": spot.why.clone() })
+            })
+            .collect();
+        // How far the area the faces share reaches along the face's two directions: where a new joint can go.
+        let mut extent = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for corner in result.seam.as_chunks::<3>().0 {
+            for (i, axis) in [u, v].into_iter().enumerate() {
+                let along: f64 = (0..3).map(|k| (corner[k] - centre[k]) * axis[k]).sum();
+                extent[i] = extent[i].min(along);
+                extent[i + 2] = extent[i + 2].max(along);
+            }
+        }
+        ctx.set_note(json!({ "joints": { "origin": centre, "u": u, "v": v, "normal": normal,
+            "extent": extent, "footprint": [result.footprint_x, result.footprint_y], "byHand": manual, "spots": spots } }));
+    }
+    // A preview's look at them apart: A, the part set onto B, lifted straight off past what reaches into B, and for
+    // hooks set back the length of their slide. (`apart` is never saved.)
+    if truthy(ctx.input("apart")) {
+        let gap = result.depth.max(5.0) + 5.0;
+        let back = if settings.male_on_a {
+            -result.travel
+        } else {
+            result.travel
+        };
+        let slide = [result.slide_x, result.slide_y, result.slide_z];
+        let lift = |shape: &occt::Shape, part: f64| {
+            let by = [0, 1, 2].map(|i| (normal[i] * gap + slide[i] * back) * part);
+            occt::transform_shape(shape, &occt::trsf_translation(&by), true).map_err(kernel)
+        };
+        result.first = lift(&result.first, 1.0)?;
+        for connector in &mut result.connectors {
+            connector.shape = lift(&connector.shape, 0.5)?;
+        }
+    }
     let count = result.placed as usize;
     if code == 0 && names.len() < count {
         return Err(failed(
@@ -725,6 +979,27 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<BTreeMap<String, Shape>, StepEr
         outputs.insert(name.into(), Rc::new(connector.shape));
     }
     let suffix = if count == 1 { "" } else { "s" };
-    ctx.set_message(format!("Joined with {count} {}{suffix}.", STYLES[code].1));
+    ctx.set_message(if code == 5 {
+        let name = |key| ctx.input(key).map(alias).unwrap_or_default();
+        let (mut hooked, mut slotted) = (name("body_a"), name("body_b"));
+        if !settings.male_on_a {
+            std::mem::swap(&mut hooked, &mut slotted);
+        }
+        let slide = [result.slide_x, result.slide_y, result.slide_z];
+        format!(
+            "Joined with {count} hook{suffix}. To fit them, set {hooked} on {slotted} {:.1} mm toward {}, then slide it toward {}.",
+            result.travel,
+            way(slide.map(|each| -each)),
+            way(slide)
+        )
+    } else if code == 4 {
+        let size = ctx.input("screw").and_then(Value::as_str).unwrap_or("M3");
+        format!(
+            "Joined with {count} {size} × {} screw{suffix}.",
+            format_g(result.screw_length)
+        )
+    } else {
+        format!("Joined with {count} {}{suffix}.", STYLES[code].1)
+    });
     Ok(outputs)
 }

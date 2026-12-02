@@ -52,7 +52,7 @@ export function EdgeFinishPanel({ kind, busy, picked, body, preset, at, onAll, o
         <input className={inputCls} value={value} maxLength={255} disabled={busy} {...firstField}
           onChange={(event) => { setValue(event.target.value); onChange() }} />
       </label>
-      <div className="flex gap-1">
+      <div className="panel-actions flex gap-1">
         <Btn type="submit" size="sm" variant="primary" disabled={!valid || busy}>Apply</Btn>
         <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
       </div>

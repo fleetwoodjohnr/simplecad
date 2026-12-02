@@ -43,6 +43,7 @@ struct HingeEdge;
 struct EdgeFinishSpec;
 struct PlaneFrame;
 struct CylinderData;
+struct SnapData;
 struct SplitParts;
 struct HoleCut;
 struct TextFont;
@@ -56,6 +57,7 @@ struct TextureRegion;
 struct ClipSpec;
 struct ClipPlacementSpec;
 struct ClipOutput;
+struct ContactPair;
 struct SlideSpec;
 struct SlideOutput;
 struct ArrangeSpec;
@@ -108,6 +110,8 @@ ArrangeOutput arrange_face(const Shapes &items, rust::Slice<const int32_t> suppo
                            const Shapes &edges, const Shapes &others, const ArrangeSpec &spec);
 SlideOutput clip_slides(const Shape &body_a, const Shape &body_b,
                         const Shape &face_a, const Shape &face_b, const SlideSpec &spec);
+/// Touching flat faces of two parts' face lists, with the area they share, the largest first.
+rust::Vec<ContactPair> contact_pairs(const Shapes &first, const Shapes &second);
 ClipOutput clip_connectors(const Shape &body_a, const Shape &body_b,
                            const Shape &face_a, const Shape &face_b,
                            const ClipSpec &clip, const ClipPlacementSpec &placement,
@@ -149,6 +153,8 @@ rust::Vec<double> shape_location(const Shape &shape);
 double volume(const Shape &shape);
 double surface_area(const Shape &shape);
 rust::Vec<double> volume_center(const Shape &shape);
+/// A part that is only triangles, with no surface behind them: a large mesh import.
+bool is_display_only(const Shape &shape);
 double minimum_distance(const Shape &first, const Shape &second);
 uint32_t solid_count(const Shape &shape);
 uint32_t face_occurrences(const Shape &shape);
@@ -194,6 +200,8 @@ std::unique_ptr<Shape> make_box_between(rust::Slice<const double> first, rust::S
 std::unique_ptr<Shape> sub_vertex(const Shape &shape, uint32_t vertex);
 PlaneFrame plane_frame(const Shape &face);
 CylinderData cylinder_data(const Shape &face);
+rust::Vec<SnapData> snap_data(const Shape &shape);
+rust::Vec<double> closest_point(const Shape &shape, rust::Slice<const double> point);
 rust::Vec<double> x_extent(const Shape &shape);
 std::unique_ptr<Shapes> shapes_new();
 void shapes_push(Shapes &shapes, const Shape &shape);

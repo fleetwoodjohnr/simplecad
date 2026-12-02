@@ -43,7 +43,7 @@ export function MatchingPartPanel({ threads, busy, onPreview, onApply, roundFace
   // The thread cut into the selected round face: locked to the source's size, form, hand and clearance.
   const threadSettings: ThreadSettings | undefined = spec && {
     designation: spec.designation, clearance: (spec.clearance ?? 'normal') as ThreadSettings['clearance'], form: (spec.form ?? 'printed') as ThreadSettings['form'],
-    left_hand: spec.left_hand === 'true' ? 'true' : 'false', resize: resize ? 'true' : 'false'
+    left_hand: spec.left_hand === 'true' ? 'true' : 'false', resize: resize ? 'true' : 'false', tooth_depth: spec.tooth_depth ?? ''
   }
   const canThread = !!threadSettings && roundFace && !busy
   useLivePreview(JSON.stringify([threadSettings ?? null, at]), canThread && mode === 'thread', () => threadSettings && onPreviewThread(threadSettings))
@@ -52,7 +52,7 @@ export function MatchingPartPanel({ threads, busy, onPreview, onApply, roundFace
     if (request) action(request)
   }
 
-  return <form aria-label="Matching part" className="grid max-h-[50%] shrink-0 gap-2 overflow-auto text-xs"
+  return <form aria-label="Matching part" className="grid shrink-0 gap-2 text-xs"
     onSubmit={(event) => {
       event.preventDefault()
       if (mode === 'part') send(onApply)
@@ -72,7 +72,7 @@ export function MatchingPartPanel({ threads, busy, onPreview, onApply, roundFace
       <p>{roundFace ? `Cuts a matching ${spec?.designation ?? ''} thread into the selected round face.` : 'Select the round face to thread, in the view or the face list.'}</p>
       <label className="flex items-center gap-2"><input type="checkbox" checked={resize} disabled={busy}
         onChange={(event) => { setResize(event.target.checked); onChange() }} />Resize the face to the thread's size</label>
-      <div className="flex flex-wrap gap-1.5">
+      <div className="panel-actions flex flex-wrap gap-1.5">
         <Btn size="sm" type="submit" variant="primary" disabled={!canThread}>Cut thread</Btn>
         <Btn size="sm" type="button" onClick={onClose} disabled={busy}>Cancel</Btn>
       </div>
@@ -102,7 +102,7 @@ export function MatchingPartPanel({ threads, busy, onPreview, onApply, roundFace
       </label>)}
     </div>
     </More>
-    <div className="flex flex-wrap gap-1.5">
+    <div className="panel-actions flex flex-wrap gap-1.5">
       <Btn size="sm" type="submit" variant="primary" disabled={!spec || busy}>Create</Btn>
       <Btn size="sm" type="button" onClick={onClose} disabled={busy}>Cancel</Btn>
     </div>

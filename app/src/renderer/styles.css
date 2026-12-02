@@ -28,7 +28,7 @@
 }
 
 :root {
-  /* SimpleCAD's amber (simplecad/ui/theme.py). Dark ink on it: white on amber fails contrast. */
+  /* SimpleCAD's amber (legacy-python:simplecad/ui/theme.py). Dark ink on it: white on amber fails contrast. */
   --accent: #e8a33a;
   --accent-fg: #1b1c1e;
   --bg: #f7f7f8;
@@ -184,6 +184,24 @@ body {
 .select-text {
   user-select: text;
 }
+/* A tool panel is the one scroll area, and the row with Apply and Cancel stays at its bottom while it scrolls.
+   A sticky row cannot leave its grid cell, so what holds one lays out as a column. */
+[data-tool-panel] :has(> .panel-actions) {
+  display: flex;
+  flex-direction: column;
+}
+[data-tool-panel] :has(> .panel-actions) > .justify-self-start {
+  align-self: flex-start;
+}
+[data-tool-panel] .panel-actions {
+  position: sticky;
+  bottom: -0.75rem;
+  z-index: 1;
+  margin: 0 -0.75rem -0.5rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--elev);
+}
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }

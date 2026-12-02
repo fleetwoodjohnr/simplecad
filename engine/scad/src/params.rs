@@ -1,4 +1,4 @@
-//! Expressions: which parameters one names (`simplecad/core/params.py` `dependencies`).
+//! Expressions: which parameters one names (`legacy-python:simplecad/core/params.py` `dependencies`).
 //!
 //! The Python app answers by running Python's own parser over the text, after
 //! rewriting unit suffixes, and collecting every `Name`. So any string input that

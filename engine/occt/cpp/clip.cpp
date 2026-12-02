@@ -19,6 +19,10 @@
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
+#include <gp_Lin.hxx>
+#include <array>
+#include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <TopoDS.hxx>
@@ -31,7 +35,15 @@ namespace {
 
 using namespace texture;
 constexpr int max_connectors = 64;
-enum Style : std::uint8_t { printed_connector = 0, snap_tab = 1, tab_slot = 2 };
+// Faces a joint can be cut on: pointing at each other (normals this close to opposed) and no further apart than
+// this. `contact_pairs` suggests pairs by the same limits `clip_connectors` checks.
+constexpr double facing = -0.9994;
+constexpr double touching = 0.05;
+// The least shared area worth suggesting, about the smallest snap tab's footprint, mm².
+constexpr double smallest_seam = 10.0;
+enum Style : std::uint8_t { printed_connector = 0, snap_tab = 1, tab_slot = 2, round_peg = 3, screwed = 4, hooked = 5 };
+// The lengths screws are commonly sold in, mm.
+constexpr std::array<double, 12> screw_lengths = {6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 50, 60};
 
 struct Dimensions {
   double shank;
@@ -42,10 +54,36 @@ struct Dimensions {
   double depth;
   double wall_width;
   double wall_thickness;
+  // Every joint faces the same way rather than following the seam: hooks all have to slide home together.
+  bool one_way = false;
 };
+
+/** How far a hooked part slides home: far enough for the lip to clear the ledge it goes under. */
+double hook_travel(const ClipSpec &s) { return s.engagement + s.clearance; }
 
 Dimensions dimensions(const ClipSpec &s) {
   const double lead = 2 * s.lead_in + 0.8;
+  if (s.style == screwed) {
+    // Laid out by its widest hole; each screw's depth is worked out where it goes.
+    const double widest = std::max({s.screw.bore, s.screw.recess > 0 ? s.screw.head : 0.0, s.screw.pilot});
+    const double wall = widest + 2 * s.min_wall;
+    return {0, s.screw.pilot, s.screw.pilot, widest, 0, 0, wall, wall};
+  }
+  if (s.style == hooked) {
+    // A hook's stem is `key_thickness` along the slide and `key_width` across it, standing `key_length` high; its lip
+    // reaches `engagement` along the slide and is `thickness` thick. The slot's mouth is the longer side.
+    const double behind = s.key_thickness / 2 + hook_travel(s) + s.clearance / 2;
+    const double across = s.key_width + s.clearance;
+    const double wall = 2 * (behind + s.min_wall);
+    return {0, across, across, 2 * behind, s.key_length, s.key_length + s.depth_clearance, wall,
+            across + 2 * s.min_wall, true};
+  }
+  if (s.style == round_peg) {
+    // `key_width` is the peg's diameter and `key_length` its length.
+    const double hole = s.key_width + s.clearance;
+    const double wall = std::max(hole + 2 * s.min_wall, hole + lead);
+    return {0, hole, hole, hole, s.key_length, s.key_length + s.depth_clearance, wall, wall};
+  }
   if (s.style == tab_slot) {
     const double mouth = s.key_width + s.clearance, across = s.key_thickness + s.clearance;
     const double footprint_across = s.key_thickness + 2 * s.bump + s.clearance;
@@ -191,11 +229,52 @@ std::unique_ptr<Shape> connector(const ClipSpec &s, const Dimensions &d) {
   return clean;
 }
 
-/** What stands proud of the male face (snap tab, tab & slot), rooted 0.3 mm into it. */
+/** The peg's hole: its diameter plus the clearance (a press fit's is below zero), with the lead-in at its mouth. */
+TopoDS_Shape peg_hole(const ClipSpec &s, const Dimensions &d) {
+  const double radius = d.mouth_width / 2;
+  TopoDS_Shape hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -0.02), gp::DZ()), radius, d.depth + 0.02).Shape();
+  if (s.lead_in > 0) {
+    const auto mouth = BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(0, 0, -0.02), gp::DZ()),
+                                            radius + s.lead_in + 0.02, radius, s.lead_in + 0.02).Shape();
+    hole = boolean<BRepAlgoAPI_Fuse>(hole, mouth);
+  }
+  return hole;
+}
+
+/** What stands proud of the male face (snap tab, tab & slot, peg), rooted 0.3 mm into it. */
+/** A box from corner to corner. */
+TopoDS_Shape block(double x0, double x1, double half_y, double z0, double z1) {
+  return BRepPrimAPI_MakeBox(gp_Pnt(x0, -half_y, z0), gp_Pnt(x1, half_y, z1)).Shape();
+}
+
+/** The hook's slot in the final, slid-home position: a mouth deep enough to take the whole hook a slide's length
+ * back, and beyond it a tunnel under a ledge where the lip ends up. */
+TopoDS_Shape hook_slot(const ClipSpec &s, const Dimensions &d) {
+  const double side = s.clearance / 2, half = s.key_width / 2 + side, stem = s.key_thickness / 2;
+  const double edge = stem + side;
+  const auto mouth = block(-stem - hook_travel(s) - side, edge, half, -0.02, d.depth);
+  const auto under = block(edge - 0.01, stem + s.engagement + side, half, s.key_length - s.thickness - side, d.depth);
+  return boolean<BRepAlgoAPI_Fuse>(mouth, under);
+}
+
 TopoDS_Shape male_half(const ClipSpec &s, const Dimensions &d) {
   constexpr double root = 0.3;
   TopoDS_Shape part;
-  if (s.style == tab_slot) {
+  if (s.style == hooked) {
+    const double stem = s.key_thickness / 2, half = s.key_width / 2;
+    part = boolean<BRepAlgoAPI_Fuse>(block(-stem, stem, half, -root, s.key_length),
+        block(stem - 0.01, stem + s.engagement, half, s.key_length - s.thickness, s.key_length));
+  } else if (s.style == round_peg) {
+    // The tip is chamfered to start into the hole, but never to a point.
+    const double radius = s.key_width / 2;
+    const double chamfer = std::min({s.lead_in, radius / 2, s.key_length / 2});
+    part = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -root), gp::DZ()), radius, s.key_length - chamfer + root).Shape();
+    if (chamfer > 0) {
+      const auto tip = BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(0, 0, s.key_length - chamfer), gp::DZ()),
+                                            radius, radius - chamfer, chamfer).Shape();
+      part = boolean<BRepAlgoAPI_Fuse>(part, tip);
+    }
+  } else if (s.style == tab_slot) {
     part = box(s.key_width, s.key_thickness, -root, s.key_length + root);
     for (const auto &bump : key_bumps(s, 0, 0)) part = boolean<BRepAlgoAPI_Fuse>(part, bump);
   } else {
@@ -236,6 +315,8 @@ Geometry shared_face(const Layout &layout, const Shape &a, const Shape &b, const
 struct Pick {
   Point at;
   double angle;
+  // Why it won't fit (a survey only; otherwise that throws).
+  std::string problem{};
 };
 
 double wrap(double position, double total) {
@@ -294,7 +375,7 @@ std::vector<Pick> plan(const Layout &layout, const GEOSGeometry *region, const D
     for (std::size_t i = 0; i < anchors.size(); i += 3) {
       const auto position = local(frame, gp_Pnt(anchors[i], anchors[i + 1], anchors[i + 2]));
       double angle = rotation;
-      if (!tracks.empty()) {
+      if (!tracks.empty() && !d.one_way) {
         const auto point = layout.own(GEOSGeom_createPointFromXY_r(ctx, position[0], position[1]));
         const auto separation = [&](const Track &track) {
           double distance = 0;
@@ -307,8 +388,9 @@ std::vector<Pick> plan(const Layout &layout, const GEOSGeometry *region, const D
         angle += tangent(*track, GEOSProject_r(ctx, track->ring, point.get()));
       }
       if (!place(position, angle)) {
-        throw std::runtime_error("Clip " + std::to_string(i / 3 + 1) +
-            " does not fit clear of edges, holes, and other clips.");
+        const auto problem = "Clip " + std::to_string(i / 3 + 1) + " does not fit clear of edges, holes, and other clips.";
+        if (!settings.survey) throw std::runtime_error(problem);
+        result.push_back({position, angle, problem});
       }
     }
     return result;
@@ -346,7 +428,7 @@ std::vector<Pick> plan(const Layout &layout, const GEOSGeometry *region, const D
         for (int sign : {1, -1}) {
           if (k == 0 && sign == -1) break;
           const double position = target + sign * k * 0.5;
-          if (place(at(track, position), tangent(track, position) + rotation)) {
+          if (place(at(track, position), (d.one_way ? 0.0 : tangent(track, position)) + rotation)) {
             placed = true;
             break;
           }
@@ -354,7 +436,10 @@ std::vector<Pick> plan(const Layout &layout, const GEOSGeometry *region, const D
       }
     }
   }
-  if (result.empty()) throw std::runtime_error("No joint fits on this seam clear of edges, holes, and walls.");
+  if (result.empty()) {
+    throw std::runtime_error(d.one_way ? "No hook fits on this seam facing this way. Turn the slide direction, or use a smaller size."
+                                       : "No joint fits on this seam clear of edges, holes, and walls.");
+  }
   return result;
 }
 
@@ -364,16 +449,82 @@ bool contained(const TopoDS_Shape &body, const TopoDS_Shape &cutter) {
   return volume(Shape(boolean<BRepAlgoAPI_Common>(body, cutter))) >= amount * 0.985;
 }
 
-
-// -- Sliding joints: SimpleCAD 0.4's slides.py -------------------------------
-// Canonical frame: Z out of the part carrying the rails into its mate, X the way
-// the rails slide in, Y across them. Profiles are (Y, Z) polygons.
-
 std::string number(const char *format, double value) {
   char text[64];
   std::snprintf(text, sizeof text, format, value);
   return text;
 }
+
+std::string mm(double value) { return number("%.1f", value); }
+
+/** How far a line from `from` on a face, going `inward`, stays in `body` before it first comes out. */
+double thickness(const TopoDS_Shape &body, const gp_Pnt &from, const gp_Dir &inward) {
+  IntCurvesFace_ShapeIntersector ray;
+  ray.Load(body, 1e-6);
+  ray.Perform(gp_Lin(from, inward), 0.01, 1e6);
+  double first = std::numeric_limits<double>::infinity();
+  for (int i = 1; i <= ray.NbPnt(); ++i) first = std::min(first, ray.WParameter(i));
+  if (!std::isfinite(first)) {
+    throw std::runtime_error("The first part's thickness under a screw couldn't be measured. Move it clear of edges and holes.");
+  }
+  return first;
+}
+
+// A self-tapping screw needs about one and a half diameters of the second part to hold.
+double hold(const ClipSpec &s) { return 1.5 * s.screw.diameter; }
+
+/** The one screw length for a joint whose first part is `thick` at each screw: the one asked for, or the shortest
+ * standard length that holds at every spot (the longest there is when none does, which `drive_screw` then refuses). */
+double screw_length(const ClipSpec &s, const std::vector<double> &thick) {
+  if (s.screw.length > 0) return s.screw.length;
+  const double deepest = *std::max_element(thick.begin(), thick.end()) - s.screw.recess;
+  // Not `auto *`: on Windows an array's iterator is a class, not a pointer.
+  const auto found = std::find_if(screw_lengths.begin(), screw_lengths.end(),
+                                   [&](double each) { return each - deepest >= hold(s); });
+  return found == screw_lengths.end() ? screw_lengths.back() : *found;
+}
+
+/** One screw: through the first part, `thick` there, from the shared face (a clearance hole, with a recess for its
+ * head on the far side when asked) into a self-tapping pilot hole in the second. `where` points +Z from the first
+ * part into the second. */
+void drive_screw(TopoDS_Shape &through, TopoDS_Shape &into, const gp_Trsf &where, double thick, double length,
+                 const ClipSpec &s, std::size_t number) {
+  const auto &screw = s.screw;
+  // What the screw passes through under its head.
+  const double bearing = thick - screw.recess;
+  if (screw.recess > 0 && bearing < 1.0) {
+    throw std::runtime_error("The first part is only " + mm(thick) + " mm thick at screw " + std::to_string(number) +
+        ": too thin for a " + mm(screw.recess) + " mm recess. Turn the recess off, or use a smaller screw.");
+  }
+  const double needed = hold(s);
+  const double reach = length - bearing;
+  if (reach < needed - 1e-6) {
+    throw std::runtime_error("Screw " + std::to_string(number) + " reaches only " + mm(std::max(reach, 0.0)) +
+        " mm into the second part through " + mm(bearing) + " mm of the first; it needs " + mm(needed) +
+        " mm. Choose a longer screw" + (screw.recess > 0 ? "." : " or recess its head."));
+  }
+  const double deep = reach + 1.0;
+  const auto cylinder = [](double diameter, double from, double to) {
+    return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, from), gp::DZ()), diameter / 2, to - from).Shape();
+  };
+  const auto wall = [&](const TopoDS_Shape &body, double width, double from, double to, const char *which) {
+    if (contained(body, moved(box(width, width, from, to - from), where))) return;
+    throw std::runtime_error("Screw " + std::to_string(number) + " (" + mm(length) + " mm long) would break through the " +
+        which + " part or leave a wall under " + mm(s.min_wall) + " mm.");
+  };
+  wall(into, screw.pilot + 2 * s.min_wall, 0.05, deep + s.min_wall - 0.05, "second");
+  const double widest = std::max(screw.bore, screw.recess > 0 ? screw.head : 0.0);
+  wall(through, widest + 2 * s.min_wall, -thick + 0.05, -0.05, "first");
+  TopoDS_Shape hole = cylinder(screw.bore, -thick - 0.02, 0.02);
+  if (screw.recess > 0) hole = boolean<BRepAlgoAPI_Fuse>(hole, cylinder(screw.head, -thick - 0.02, -thick + screw.recess));
+  through = boolean<BRepAlgoAPI_Cut>(through, moved(hole, where));
+  into = boolean<BRepAlgoAPI_Cut>(into, moved(cylinder(screw.pilot, -0.02, deep), where));
+}
+
+
+// -- Sliding joints: SimpleCAD 0.4's slides.py -------------------------------
+// Canonical frame: Z out of the part carrying the rails into its mate, X the way
+// the rails slide in, Y across them. Profiles are (Y, Z) polygons.
 
 constexpr double rail_root = 0.3;
 
@@ -412,14 +563,33 @@ Ring outline(const Layout &layout, const GEOSGeometry *polygon) {
   return ring;
 }
 
-/** Only the deepest edge pushed `extra` further: a T-rail's edges under the flange stay. */
-Ring deepened(Ring points, double extra) {
+/** The corner below `points[i]` going round from it by `step`, unless that way runs along the top edge. */
+std::optional<Point> flank_below(const Ring &points, std::size_t i, std::size_t step, double top) {
+  for (std::size_t j = (i + step) % points.size(); j != i; j = (j + step) % points.size()) {
+    if (top - points[j][1] > 0.01) return points[j];
+    // Another corner of the top edge, well off this one: the top edge itself, not a flank.
+    if (std::abs(points[j][0] - points[i][0]) > 0.01) break;
+  }
+  return std::nullopt;
+}
+
+/** Only the deepest edge pushed `extra` further: a T-rail's edges under the flange stay. With `parallel_flanks` each
+ * corner carries on along its flank, so a dovetail's slopes keep their clearance; without, as 0.4 did, it goes
+ * straight down, which tilts them in and binds a dovetail near its top. */
+Ring deepened(const Ring &points, double extra, bool parallel_flanks) {
   double top = -1e300;
   for (const auto &p : points) top = std::max(top, p[1]);
-  for (auto &p : points) {
-    if (p[1] >= top - 1e-9) p[1] += extra;
+  auto result = points;
+  for (std::size_t i = 0; i < points.size(); ++i) {
+    const auto &p = points[i];
+    if (p[1] < top - 1e-9) continue;
+    result[i][1] += extra;
+    if (!parallel_flanks) continue;
+    auto below = flank_below(points, i, 1, top);
+    if (!below) below = flank_below(points, i, points.size() - 1, top);
+    if (below) result[i][0] += (p[0] - (*below)[0]) * extra / (p[1] - (*below)[1]);
   }
-  return points;
+  return result;
 }
 
 /** A (Y, Z) polygon extruded along X from x0 to x1. */
@@ -439,7 +609,7 @@ double half_span(const Layout &layout, const GEOSGeometry *channel) {
 /** The channel cut into a thick mate: open at x_open, closed at x_end. */
 TopoDS_Shape groove(const Layout &layout, const SlideSpec &s, double x_open, double x_end) {
   const auto channel = channel_profile(layout, s);
-  return prism(deepened(outline(layout, channel.get()), s.depth_clearance), x_open, x_end);
+  return prism(deepened(outline(layout, channel.get()), s.depth_clearance, s.parallel_flanks), x_open, x_end);
 }
 
 /** The raised channel standing on a thin mate's face (at z = height + gap); a cap closes the far end. */
@@ -613,6 +783,40 @@ Geometry projected(const Layout &layout, const std::vector<gp_Pnt> &corners, con
 
 } // namespace
 
+rust::Vec<ContactPair> contact_pairs(const Shapes &first, const Shapes &second) {
+  const auto planes = [](const Shapes &faces) {
+    std::vector<std::pair<TopoDS_Shape, PlaneFrame>> out;
+    for (const auto &face : faces.list) out.emplace_back(face, plane_frame(Shape(face)));
+    return out;
+  };
+  const auto a = planes(first), b = planes(second);
+  const Layout layout;
+  std::vector<ContactPair> found;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    const auto &[face_a, plane_a] = a[i];
+    if (!plane_a.planar) continue;
+    const gp_Dir normal_a(plane_a.normal[0], plane_a.normal[1], plane_a.normal[2]);
+    for (std::size_t j = 0; j < b.size(); ++j) {
+      const auto &[face_b, plane_b] = b[j];
+      if (!plane_b.planar) continue;
+      const gp_Dir normal_b(plane_b.normal[0], plane_b.normal[1], plane_b.normal[2]);
+      if (normal_a.Dot(normal_b) > facing) continue;
+      const gp_Vec difference(plane_a.center[0] - plane_b.center[0], plane_a.center[1] - plane_b.center[1],
+                              plane_a.center[2] - plane_b.center[2]);
+      if (std::abs(difference.Dot(gp_Vec(normal_b))) > touching) continue;
+      const auto frame_b = BRepAdaptor_Surface(TopoDS::Face(face_b)).Plane().Position();
+      const auto seam = shared_face(layout, Shape(face_a), Shape(face_b), frame_b);
+      if (layout.empty(seam.get())) continue;
+      const double area = layout.area(seam.get());
+      if (area >= smallest_seam) found.push_back({static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(j), area});
+    }
+  }
+  std::stable_sort(found.begin(), found.end(), [](const ContactPair &x, const ContactPair &y) { return x.area > y.area; });
+  rust::Vec<ContactPair> out;
+  for (const auto &pair : found) out.push_back(pair);
+  return out;
+}
+
 ClipOutput clip_connectors(const Shape &body_a, const Shape &body_b,
                            const Shape &face_a, const Shape &face_b,
                            const ClipSpec &clip, const ClipPlacementSpec &placement,
@@ -623,9 +827,9 @@ ClipOutput clip_connectors(const Shape &body_a, const Shape &body_b,
   const gp_Dir normal_a(a.normal[0], a.normal[1], a.normal[2]);
   const gp_Dir normal_b(b.normal[0], b.normal[1], b.normal[2]);
   const double alignment = normal_a.Dot(normal_b);
-  if (alignment > -0.9994) throw std::runtime_error("The two faces are not facing each other.");
+  if (alignment > facing) throw std::runtime_error("The two faces are not facing each other.");
   const gp_Vec difference(a.center[0] - b.center[0], a.center[1] - b.center[1], a.center[2] - b.center[2]);
-  if (std::abs(difference.Dot(gp_Vec(normal_b))) > 0.05) {
+  if (std::abs(difference.Dot(gp_Vec(normal_b))) > touching) {
     throw std::runtime_error("The two faces are apart. Bring the parts together before cutting sockets.");
   }
   const auto frame_b = BRepAdaptor_Surface(TopoDS::Face(face_b.shape)).Plane().Position();
@@ -634,48 +838,127 @@ ClipOutput clip_connectors(const Shape &body_a, const Shape &body_b,
   if (layout.empty(seam.get()) || layout.area(seam.get()) < 1e-6) {
     throw std::runtime_error("The two faces do not overlap.");
   }
-  if (clip.style > tab_slot) throw std::runtime_error("Unknown joint style.");
+  if (clip.style > hooked) throw std::runtime_error("Unknown joint style.");
+  const bool screws = clip.style == screwed;
   const auto d = dimensions(clip);
   const auto picks = plan(layout, seam.get(), d, placement, frame_b, manual_points);
   const bool connectors = clip.style == printed_connector;
   const auto clip_shape = connectors ? connector(clip, d) : nullptr;
-  const auto part = connectors ? TopoDS_Shape() : male_half(clip, d);
-  const auto pocket = clip.style == tab_slot ? key_pocket(clip, d) : socket(clip, d);
+  const auto part = connectors || screws ? TopoDS_Shape() : male_half(clip, d);
+  const auto pocket = screws ? TopoDS_Shape() : clip.style == hooked ? hook_slot(clip, d)
+      : clip.style == tab_slot ? key_pocket(clip, d)
+      : clip.style == round_peg ? peg_hole(clip, d) : socket(clip, d);
   const auto check = box(d.wall_width, d.wall_thickness, 0.05, d.depth + clip.min_wall - 0.05);
   gp_Trsf mirror;
   mirror.SetMirror(gp_Ax2(gp::Origin(), gp::DZ()));
-  const auto male_pocket = moved(pocket, mirror), male_check = moved(check, mirror);
+  // The printed connector's pocket in the male part; a screw has no pocket.
+  const auto male_pocket = screws ? TopoDS_Shape() : moved(pocket, mirror), male_check = moved(check, mirror);
 
-  ClipOutput result;
+  ClipOutput result{};
   auto male = placement.male_on_a ? body_a.shape : body_b.shape;
   auto female = placement.male_on_a ? body_b.shape : body_a.shape;
   const gp_Dir normal = placement.male_on_a ? normal_a : normal_a.Reversed();
+  // The first part's thickness at each screw, all measured before any of them is cut.
+  std::vector<double> thick(picks.size(), 0.0);
+  std::vector<std::string> unmeasured(picks.size());
+  if (screws) {
+    std::vector<double> measured;
+    for (std::size_t i = 0; i < picks.size(); ++i) {
+      if (!picks[i].problem.empty()) continue;
+      try {
+        thick[i] = thickness(male, world(frame_b, picks[i].at), normal.Reversed());
+        measured.push_back(thick[i]);
+      } catch (const std::exception &error) {
+        if (!placement.survey) throw;
+        unmeasured[i] = error.what();
+      }
+    }
+    if (!measured.empty()) result.screw_length = screw_length(clip, measured);
+  }
+  for (auto *polygon : layout.polygons(seam.get())) {
+    for (const auto &corner : layout.coordinates(GEOSGetExteriorRing_r(layout.context, polygon))) {
+      const auto at = world(frame_b, corner);
+      for (const double each : {at.X(), at.Y(), at.Z()}) result.seam.push_back(each);
+    }
+  }
+  result.footprint_x = d.wall_width;
+  result.footprint_y = d.wall_thickness;
+  result.depth = d.depth;
+  // A survey's closer look at a spot that fits: would it still with half the minimum wall more, front to back?
+  const auto roomy_check = box(d.wall_width + clip.min_wall, d.wall_thickness + clip.min_wall, 0.05,
+                               d.depth + 1.5 * clip.min_wall - 0.05);
+  const auto roomy_male_check = screws ? TopoDS_Shape() : moved(roomy_check, mirror);
   for (std::size_t i = 0; i < picks.size(); ++i) {
     const auto pick = picks[i];
     const auto along = gp_Vec(frame_b.XDirection()) * std::cos(pick.angle) +
                        gp_Vec(frame_b.YDirection()) * std::sin(pick.angle);
     const gp_Vec z(normal);
     const gp_Dir x(along - z * along.Dot(z));
-    gp_Trsf where;
-    where.SetDisplacement(gp_Ax3(gp::Origin(), gp::DZ(), gp::DX()), gp_Ax3(world(frame_b, pick.at), normal, x));
-    const auto wall = [&](const TopoDS_Shape &body, const TopoDS_Shape &cutter, bool first) {
-      if (contained(body, moved(cutter, where))) return;
-      std::ostringstream message;
-      message << "Clip " << i + 1 << " would break through the " << (first ? "first" : "second")
-              << " part or leave a wall under " << clip.min_wall << " mm.";
-      throw std::runtime_error(message.str());
+    if (clip.style == hooked) {
+      result.slide_x = x.X();
+      result.slide_y = x.Y();
+      result.slide_z = x.Z();
+      result.travel = hook_travel(clip);
+    }
+    const auto point = world(frame_b, pick.at);
+    JointSpot spot{{point.X(), point.Y(), point.Z()}, {x.X(), x.Y(), x.Z()}, 0, rust::String()};
+    const auto refused = [&](const std::string &why) {
+      spot.rating = 2;
+      spot.why = why;
+      result.spots.push_back(spot);
     };
-    wall(female, check, !placement.male_on_a);
-    female = boolean<BRepAlgoAPI_Cut>(female, moved(pocket, where));
-    if (!connectors) {
-      male = boolean<BRepAlgoAPI_Fuse>(male, moved(part, where));
+    if (!pick.problem.empty() || !unmeasured[i].empty()) {
+      refused(pick.problem.empty() ? unmeasured[i] : pick.problem);
       continue;
     }
-    wall(male, male_check, placement.male_on_a);
-    male = boolean<BRepAlgoAPI_Cut>(male, moved(male_pocket, where));
-    result.connectors.push_back({{}, std::make_unique<Shape>(moved(clip_shape->shape, where)), {}});
+    gp_Trsf where;
+    where.SetDisplacement(gp_Ax3(gp::Origin(), gp::DZ(), gp::DX()), gp_Ax3(point, normal, x));
+    // Thin: it fits, but not with half the minimum wall more around its pocket.
+    bool thin = false;
+    try {
+      if (screws) {
+        if (placement.survey) {
+          auto through = male, into = female;
+          auto roomier = clip;
+          roomier.min_wall *= 1.5;
+          try {
+            drive_screw(through, into, where, thick[i], result.screw_length, roomier, i + 1);
+          } catch (const std::exception &) {
+            thin = true;
+          }
+        }
+        drive_screw(male, female, where, thick[i], result.screw_length, clip, i + 1);
+      } else {
+        const auto wall = [&](const TopoDS_Shape &body, const TopoDS_Shape &cutter, bool first) {
+          if (contained(body, moved(cutter, where))) return;
+          std::ostringstream message;
+          message << "Clip " << i + 1 << " would break through the " << (first ? "first" : "second")
+                  << " part or leave a wall under " << clip.min_wall << " mm.";
+          throw std::runtime_error(message.str());
+        };
+        wall(female, check, !placement.male_on_a);
+        if (connectors) wall(male, male_check, placement.male_on_a);
+        if (placement.survey) {
+          thin = !contained(female, moved(roomy_check, where)) ||
+                 (connectors && !contained(male, moved(roomy_male_check, where)));
+        }
+        female = boolean<BRepAlgoAPI_Cut>(female, moved(pocket, where));
+        if (connectors) {
+          male = boolean<BRepAlgoAPI_Cut>(male, moved(male_pocket, where));
+          result.connectors.push_back({{}, std::make_unique<Shape>(moved(clip_shape->shape, where)), {}});
+        } else {
+          male = boolean<BRepAlgoAPI_Fuse>(male, moved(part, where));
+        }
+      }
+    } catch (const std::exception &error) {
+      if (!placement.survey) throw;
+      refused(error.what());
+      continue;
+    }
+    spot.rating = thin ? 1 : 0;
+    result.spots.push_back(spot);
+    ++result.placed;
   }
-  result.placed = static_cast<std::uint32_t>(picks.size());
   result.first = unify(Shape(placement.male_on_a ? male : female));
   result.second = unify(Shape(placement.male_on_a ? female : male));
   if (!is_valid(*result.first) || !is_valid(*result.second)) {
@@ -729,7 +1012,7 @@ ClipOutput clip_legacy(const Shape &body_a, const Shape &body_b, const Shape &fa
   const auto clip = connector(s, d);
   const auto check_a = legacy_socket(s, 1, 0.02), check_b = legacy_socket(s, -1, 0.02);
   const auto socket_a = legacy_socket(s, 1, -0.02), socket_b = legacy_socket(s, -1, -0.02);
-  ClipOutput result;
+  ClipOutput result{};
   auto first = body_a.shape, second = body_b.shape;
   for (std::size_t i = 0; i < points.size() / 2; ++i) {
     const gp_Vec along = x_axis * c + y_axis * sn;
@@ -797,7 +1080,7 @@ SlideOutput clip_slides(const Shape &body_a, const Shape &body_b, const Shape &f
     const auto world = place(seam_origin);
     const auto channel = channel_profile(layout, s);
     const auto grown = mitred(layout, channel.get(), s.min_wall);
-    auto wall = deepened(outline(layout, grown.get()), s.depth_clearance);
+    auto wall = deepened(outline(layout, grown.get()), s.depth_clearance, s.parallel_flanks);
     for (auto &p : wall) p[1] = std::max(p[1], 0.05);
     const auto &female = s.male_on_a ? body_b.shape : body_a.shape;
     bool thick = true;

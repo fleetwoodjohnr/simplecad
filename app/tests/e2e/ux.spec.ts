@@ -608,6 +608,36 @@ test('a right click, or the menu key, on a body or a step offers what can be don
   await expect(errors(page)).toHaveCount(0)
 })
 
+// A closing menu puts focus back from a timer. On a busy machine (CI's Apple silicon Mac) the next menu can be open by
+// then, and moving focus would close it.
+test('a menu that finishes closing late leaves the next menu open', async () => {
+  const { page } = await launch()
+  await expect(page.getByTestId('engine-status')).toHaveText(/24000 mm³/)
+  const row = page.getByRole('list', { name: 'Bodies', exact: true }).getByRole('button', { name: 'Box', exact: true })
+  await row.focus()
+  await page.keyboard.press('Shift+F10')
+  await expect(page.getByRole('menu', { name: 'Box' })).toBeVisible()
+  // Both keys before any timer runs.
+  await page.evaluate(async () => {
+    const press = (target: Element, key: string) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+    // A view-only item, so nothing in the model changes.
+    const item = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find((el) => el.textContent?.includes('X-ray'))!
+    item.focus()
+    press(item, 'Enter')
+    await settle()
+    const edit = document.querySelector<HTMLElement>('[aria-label="Edit Box"]')!
+    edit.focus()
+    press(edit, 'ContextMenu')
+    await settle()
+  })
+  const next = page.getByRole('menu', { name: 'Box' }).getByRole('menuitem', { name: 'Edit Box' })
+  await expect(next).toBeVisible()
+  await page.waitForTimeout(300)
+  await expect(next).toBeVisible()
+  await expect(errors(page)).toHaveCount(0)
+})
+
 
 /** A 20 × 20 × 10 box beside the first, `x` mm along. */
 async function addBox(page: Page, x: string) {
@@ -889,7 +919,7 @@ test('the bar beside the selection fits what is chosen: a face and its part, two
   await bodies.getByRole('button', { name: 'Box', exact: true }).click()
   await bodies.getByRole('button', { name: 'Box2', exact: true }).click({ modifiers: ['ControlOrMeta'] })
   await expect(first()).toHaveAccessibleName('Subtract')
-  for (const name of ['Join', 'Intersect', 'Group', 'Stack & Place', 'Clip Joint']) await expect(bar.getByRole('button', { name, exact: true })).toBeVisible()
+  for (const name of ['Join', 'Intersect', 'Group', 'Stack & Place', 'Connect']) await expect(bar.getByRole('button', { name, exact: true })).toBeVisible()
   await bodies.getByRole('button', { name: 'Box2', exact: true }).click({ button: 'right' })
   await expect(page.getByRole('menu', { name: 'Box2' }).getByRole('menuitem', { name: 'Subtract' })).toBeVisible()
   await page.keyboard.press('Escape')
@@ -1211,4 +1241,55 @@ test('Measure with nothing selected snaps two points and gives the distance betw
   await expect(readings.first()).toHaveText(`${+distance.toFixed(3)} mm`)
   await expect(page.getByTestId('measure-length')).toBeVisible()
   await expect(errors(page)).toHaveCount(0)
+})
+
+test('Thread is dimmed on a ball and on a flat face, and says why', { tag: '@viewport' }, async () => {
+  const { page } = await launch({ empty: true })
+  const tools = page.getByRole('toolbar', { name: 'Modeling tools' })
+  const bar = page.getByRole('toolbar', { name: 'Selection tools' })
+  await tools.getByRole('button', { name: 'Shape', exact: true }).click()
+  const shape = page.getByRole('form', { name: 'Create shape' })
+  await shape.getByLabel('Shape type').selectOption('sphere')
+  await shape.getByLabel('Radius').fill('15')
+  await shape.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(shape).toBeHidden()
+  await page.keyboard.press('Escape')
+  // The ball's face: it is round, but not a cylinder, which Thread needs.
+  await page.mouse.click(...await partAt(page, 0))
+  const thread = bar.getByRole('button', { name: 'Thread', exact: true })
+  await expect(thread).toBeVisible()
+  await expect(thread).toBeDisabled()
+  await thread.locator('..').hover()
+  await expect(page.getByRole('tooltip')).toContainText('Choose a round side')
+  // In command search it is dimmed too.
+  await expect(await searchCommand(page, 'Thread')).toBeDisabled()
+  await page.keyboard.press('Escape')
+  // A flat face: not a thing to thread either (the bar does not even list it there).
+  await tools.getByRole('button', { name: 'Shape', exact: true }).click()
+  await shape.getByLabel('Shape type').selectOption('box')
+  await shape.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(shape).toBeHidden()
+  await page.keyboard.press('Escape')
+  await page.mouse.click(...await partAt(page, 1))
+  await expect(await searchCommand(page, 'Thread')).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(errors(page)).toHaveCount(0)
+})
+
+test('the application menu has no Reload or Developer Tools, so a stray Ctrl+R cannot drop the model', async () => {
+  const { app, page } = await launch()
+  try {
+    await expect(page.getByTestId('engine-status')).toBeVisible()
+    const roles = await app.evaluate(({ Menu }) => {
+      const found: string[] = []
+      const walk = (items: Electron.MenuItem[]) => items.forEach((item) => { found.push(String(item.role)); if (item.submenu) walk(item.submenu.items) })
+      walk(Menu.getApplicationMenu()?.items ?? [])
+      return found
+    })
+    expect(roles).not.toContain('reload')
+    expect(roles).not.toContain('forcereload')
+    expect(roles).not.toContain('toggledevtools')
+  } finally {
+    await app.close()
+  }
 })

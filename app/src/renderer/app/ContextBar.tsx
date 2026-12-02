@@ -1,39 +1,47 @@
 import { Fragment, type RefObject } from 'react'
 import {
-  ArrowUpFromLine, Bolt, Box, Boxes, CircleDot, Combine, Ellipsis, EyeOff, Grid3x3, Layers, LayoutGrid, Magnet, Move, PenLine,
+  AlignStartVertical, ArrowUpFromLine, Link, Bolt, Box, Boxes, CircleDot, Combine, Ellipsis, EyeOff, Grid3x3, Layers, LayoutGrid, Magnet, Move, PenLine,
   Rotate3d, Ruler, Scaling, Scissors, SquareDashed, SquareMinus, SquareRoundCorner, SquareSlash, Spline, Trash2, Type,
-  Ungroup, Paperclip, type LucideIcon
+  Ungroup, Paperclip, Pencil, Eraser, Palette, type LucideIcon
 } from 'lucide-react'
-import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuSep, MenuTrigger, Segmented, inputCls } from '../ui'
+import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuSep, MenuTrigger, Segmented, Tip, inputCls } from '../ui'
 import { commands, type CommandActions, type CommandId } from './commands'
 
 /** What the bar can offer: the commands, and what is done straight to the chosen parts. */
-export type BarTool = CommandId | 'subtract' | 'join' | 'intersect' | 'group' | 'ungroup' | 'hide' | 'threadTogether'
+export type BarTool = CommandId | 'threadTogether' | 'editHole' | 'editTexture' | 'removeTexture'
 export type BarActions = CommandActions & Record<Exclude<BarTool, CommandId>, CommandActions[CommandId]>
-export type SelectionKind = 'face' | 'curvedFace' | 'edge' | 'part' | 'parts' | 'manyParts' | 'group' | 'threadPair' | 'matchable'
+export type SelectionKind = 'face' | 'curvedFace' | 'roundSide' | 'holeWall' | 'texturedFace' | 'edge' | 'part' | 'parts' | 'manyParts' | 'group' | 'threadPair' | 'matchable'
 
 const labels: Record<Exclude<BarTool, CommandId>, string> = {
-  subtract: 'Subtract', join: 'Join', intersect: 'Intersect', group: 'Group', ungroup: 'Ungroup', hide: 'Hide',
-  threadTogether: 'Thread together'
+  threadTogether: 'Thread together',
+  editHole: 'Edit hole',
+  editTexture: 'Edit texture',
+  removeTexture: 'Remove texture'
 }
 export const barLabel = (id: BarTool) => id in labels ? labels[id as keyof typeof labels] : commands[id as CommandId].label
 const icons: Partial<Record<BarTool, LucideIcon>> = {
   hole: CircleDot, sketch: PenLine, text: Type, shell: Box, thread: Spline, fillet: SquareRoundCorner, chamfer: SquareSlash,
   measure: Ruler, move: Move, rotate: Rotate3d, scale: Scaling, split: Scissors, hide: EyeOff, delete: Trash2,
-  subtract: SquareMinus, join: Combine, intersect: Layers, group: Boxes, ungroup: Ungroup, stack: Magnet, clipJoint: Paperclip,
-  arrange: LayoutGrid, combine: Combine, faceTexture: Grid3x3, offsetPlane: SquareDashed, threadTogether: Spline, matchingPart: Bolt
+  subtract: SquareMinus, join: Combine, intersect: Layers, group: Boxes, ungroup: Ungroup, stack: Magnet, lineUp: AlignStartVertical, connect: Link, clipJoint: Paperclip,
+  arrange: LayoutGrid, combine: Combine, faceTexture: Grid3x3, offsetPlane: SquareDashed, threadTogether: Spline, matchingPart: Bolt, editHole: Pencil, editTexture: Pencil, removeTexture: Eraser, colour: Palette
 }
 
 // Each selection's tools, as 0.2.0 ordered them: the likeliest first on the bar, the rest behind ⋯.
 const lists: Record<SelectionKind, [BarTool[], BarTool[]]> = {
   face: [['hole', 'sketch', 'text', 'shell'], ['vent', 'faceTexture', 'offsetPlane', 'stack', 'measure']],
   curvedFace: [['thread', 'shell'], ['faceTexture', 'stack', 'measure']],
+  // A cylinder, which a hole can be drilled into the side of.
+  roundSide: [['hole'], []],
+  // The wall of a hole a Hole step made: that step's settings, from the model.
+  holeWall: [['editHole'], []],
+  // A face a Texture step made what it is: that step's settings, or taking the texture off.
+  texturedFace: [['editTexture', 'removeTexture'], []],
   // The edge form leads (Round or Bevel, a size, its handle on the edge); the full Fillet and Chamfer panels are behind ⋯.
   edge: [['measure'], ['fillet', 'chamfer']],
-  part: [['move', 'rotate', 'scale', 'split', 'measure', 'hide', 'delete'], ['mirror', 'rectangularPattern', 'circularPattern', 'draft']],
-  parts: [['subtract', 'join', 'intersect', 'group', 'stack', 'clipJoint'], ['arrange', 'hinge', 'threadedConnection', 'sectionReplace', 'hide', 'delete']],
-  manyParts: [['arrange', 'subtract', 'join', 'group', 'stack'], ['intersect', 'hide', 'delete']],
-  group: [['ungroup', 'move', 'rotate', 'hide', 'delete'], ['arrange']],
+  part: [['move', 'rotate', 'scale', 'split', 'measure', 'colour', 'hide', 'delete'], ['mirror', 'rectangularPattern', 'circularPattern', 'draft']],
+  parts: [['subtract', 'join', 'intersect', 'group', 'stack', 'lineUp', 'connect'], ['arrange', 'sectionReplace', 'colour', 'hide', 'delete']],
+  manyParts: [['arrange', 'lineUp', 'subtract', 'join', 'group', 'stack'], ['intersect', 'colour', 'hide', 'delete']],
+  group: [['ungroup', 'move', 'rotate', 'colour', 'hide', 'delete'], ['arrange']],
   // A shaft and a hole clicked on two parts (0.2.0's threaded pair), and a face once the project has a thread.
   threadPair: [['threadTogether'], []],
   matchable: [['matchingPart'], []]
@@ -84,7 +92,7 @@ export function ContextBar({ actions, kinds, pull, edge }: Props) {
       {pull && <form className="flex items-center gap-1 border-r border-border pr-1" onSubmit={(e) => { e.preventDefault(); pull.onPull() }}>
         <ArrowUpFromLine className="ml-1 size-4 text-accent-ink" aria-hidden />
         <input ref={pull.distanceRef} aria-label="Pull distance" type="number" step="any" placeholder="Distance" value={pull.distance}
-          className={`${inputCls} max-w-20`} onChange={(e) => pull.onDistance(e.target.value)} />
+          className={`${inputCls} max-w-24`} onChange={(e) => pull.onDistance(e.target.value)} />
         <span className="text-text-2">mm</span>
         <Btn type="submit" variant="primary" size="sm" disabled={!pull.canPull || pull.distance === '' || !Number.isFinite(value) || value === 0}>Pull</Btn>
       </form>}
@@ -101,7 +109,13 @@ export function ContextBar({ actions, kinds, pull, edge }: Props) {
         {k > 0 && <span aria-hidden className="mx-0.5 h-5 w-px bg-border" />}
         {ids.map((id) => {
           const Icon = icons[id] ?? Ellipsis
-          return <IconBtn key={id} label={barLabel(id)} disabled={!actions[id].enabled} onClick={actions[id].run}><Icon className="size-4" /></IconBtn>
+          const { enabled, hint, run } = actions[id]
+          // A tool that is dimmed says why, as the ribbon's do: the tooltip is on a wrapper, since a dimmed button takes no pointer.
+          return enabled || !hint
+            ? <IconBtn key={id} label={barLabel(id)} disabled={!enabled} onClick={run}><Icon className="size-4" /></IconBtn>
+            : <Tip key={id} label={`${barLabel(id)} · ${hint}`}><span className="inline-flex">
+              <IconBtn label={barLabel(id)} tip={false} disabled onClick={run}><Icon className="size-4" /></IconBtn>
+            </span></Tip>
         })}
       </Fragment>)}
       <Menu>

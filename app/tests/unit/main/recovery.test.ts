@@ -1,8 +1,8 @@
-import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { describeAge, leftovers, recoveryDir, sessionFile } from '@/main/recovery'
+import { describe, expect, it, vi } from 'vitest'
+import { describeAge, leftovers, recoveryDir, remove, sessionFile } from '@/main/recovery'
 
 describe('recovery', () => {
   it('uses SimpleCAD 0.4 recovery folder on each system', () => {
@@ -24,6 +24,17 @@ describe('recovery', () => {
     }
     expect((await leftovers(dir, own)).map((f) => path.basename(f.file))).toEqual(['session-3.scad3', 'session-2.scad3'])
     expect(await leftovers(path.join(dir, 'missing'), own)).toEqual([])
+  })
+
+  it('removes a session\'s bases with its work, and those left with no work to offer', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'scad-recovery-'))
+    const own = sessionFile(dir, 1)
+    const kept = ['session-1.scad3.base', 'session-2.scad3', 'session-2.scad3.base', 'session-2.scad3.base.json']
+    for (const name of [...kept, 'session-3.scad3.base', 'session-3.scad3.base.json']) writeFileSync(path.join(dir, name), '')
+    await leftovers(dir, own)
+    await vi.waitFor(() => expect(readdirSync(dir).sort()).toEqual(kept))
+    await remove([sessionFile(dir, 2)])
+    expect(readdirSync(dir)).toEqual(['session-1.scad3.base'])
   })
 
   it('says how old the work is as 0.4 does', () => {

@@ -1,5 +1,5 @@
 //! The documents `tests/test_scenarios.py` builds, saved by the Python app
-//! (`scripts/engine_oracles.py`): each must give the signatures Python gave it.
+//! (`legacy-python:scripts/engine_oracles.py`): each must give the signatures Python gave it.
 
 use std::collections::BTreeMap;
 

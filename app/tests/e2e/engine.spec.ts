@@ -2,7 +2,7 @@ import type { ElectronApplication } from '@playwright/test'
 import path from 'node:path'
 import os from 'node:os'
 import { copyFile, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { errors, expect, launch, quitCleanly, test, command, more, partAt } from './helpers'
+import { errors, expect, launch, quitCleanly, test, command, more, partAt, stackOnto } from './helpers'
 
 test('pushes a face in the native worker, rejects an invalid push, and undoes and redoes', { tag: '@viewport' }, async () => {
   const { app, page } = await launch()
@@ -835,13 +835,14 @@ test('stacks two parts after undo and records the new placement as one step', as
     window.webContents.setZoomFactor(1.5)
   })
   await command(page, 'Stack & Place')
-  await page.getByLabel('Target face').selectOption({ label: 'Plate · Top · 3251.73 mm²' })
+  await stackOnto(page, 'Plate · Top · 3251.73 mm²')
   const place = page.getByRole('button', { name: 'Place', exact: true })
   await expect(place).toBeEnabled()
+  await more(page.getByRole('region', { name: 'Stack & Place' }))
   await page.getByLabel('Offset (mm)').fill('2')
   await expect(place).toBeEnabled()
   await place.click()
-  await expect(steps).toHaveText(['Imported solid', 'Imported solid2', 'Align'])
+  await expect(steps).toHaveText(['Imported solid', 'Imported solid2', 'Stack'])
   await expect(status).toHaveText(/72016.32 mm³/)
   const redo = page.getByRole('button', { name: 'Redo', exact: true })
   await expect(redo).toBeDisabled()

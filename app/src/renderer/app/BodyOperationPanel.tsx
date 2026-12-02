@@ -116,7 +116,7 @@ export function BodyOperationPanel({ kind, bodies, body, centre, busy, preset, t
     </select>
   </label>
   return (
-    <form aria-label={name} className="grid max-h-[50%] shrink-0 gap-2 overflow-auto text-xs"
+    <form aria-label={name} className="grid shrink-0 gap-2 text-xs"
       onSubmit={(event) => { event.preventDefault(); submit(true) }}>
       {!preset && body === undefined && bodyField}
       {!preset && (kind === 'mirror' || kind === 'circular_pattern' || kind === 'split') && <div className="grid gap-1">
@@ -166,7 +166,7 @@ export function BodyOperationPanel({ kind, bodies, body, centre, busy, preset, t
         <input type="checkbox" checked={values.keep_tool === 'true'} disabled={busy}
           onChange={(event) => set('keep_tool', String(event.target.checked))} />Keep the tool bodies</label>}
       </More>
-      <div className="flex gap-1">
+      <div className="panel-actions flex gap-1">
         <Btn type="submit" size="sm" variant="primary" disabled={!valid || busy}>Apply</Btn>
         <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
       </div>

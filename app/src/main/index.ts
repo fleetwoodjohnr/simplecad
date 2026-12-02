@@ -1,15 +1,17 @@
 // SimpleCAD's main process: one window, the geometry engine in a utility process, and nothing reachable from the
 // page beyond the few calls preload exposes. Security settings and patterns follow the rest of the Simple suite.
 
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, type IpcMainInvokeEvent } from 'electron'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { EngineHost } from './engine-host'
 import { cancelRestart, checkForUpdates } from './update-dialog'
 import { readLegacyPreferences } from './preferences'
+import { openControlsFile, saveControlsFile } from './controls-files'
 import { acceptProjectFile, forgetProjectFile, offerProjectFile, openProjectFile, openModelFile, projectName, saveExportFile, saveProjectFile, timing } from './project-files'
 import { sendToSlicer } from './slicer'
 import { calibrationPath, readCalibration, saveCalibration } from './calibration'
+import { readParts, writeParts } from './clipboard'
 import { describeAge, leftovers, readRecovered, recoveryDir, remove, sessionFile } from './recovery'
 
 const isMac = process.platform === 'darwin'
@@ -39,6 +41,9 @@ const autosaveFile = sessionFile(recovery)
 let recovered: string[] = []
 let sessionCleanup: Promise<void> | undefined
 let quitState: 'running' | 'cleaning' | 'ready' = 'running'
+/** Quit was asked for. The unsaved-changes box cancels it while the page saves; on a Mac, closing the window
+ * afterwards would then leave SimpleCAD running. */
+let quitAsked = false
 const engine = new EngineHost(addon, () => mainWindow?.webContents ?? null, {
   SIMPLECAD_AUTOSAVE_FILE: autosaveFile,
   SIMPLECAD_AUTOSAVE_SECONDS: process.env.SIMPLECAD_AUTOSAVE_SECONDS ?? '90'
@@ -85,7 +90,10 @@ function createWindow() {
     })
     if (choice === 1) event.preventDefault()
     // Cancel keeps SimpleCAD open, so an update's Restart now is off too.
-    if (choice === 2) cancelRestart()
+    if (choice === 2) {
+      cancelRestart()
+      quitAsked = false
+    }
     // The page saves, and closes once the file is written; a cancelled or failed save keeps the window.
     if (choice === 0) mainWindow.webContents.send('app:save-and-close')
   })
@@ -129,9 +137,21 @@ function registerIpc() {
   })
   handle('project:accept', (_event, token: unknown) => acceptProjectFile(token))
   handle('model:import', () => mainWindow ? openModelFile(mainWindow) : undefined)
-  handle('project:save', (_event, data: unknown, saveAs: unknown) => mainWindow ? saveProjectFile(mainWindow, data, saveAs) : undefined)
+  handle('project:save', async (_event, data: unknown, saveAs: unknown) => {
+    let name: string | undefined
+    try {
+      return name = mainWindow ? await saveProjectFile(mainWindow, data, saveAs) : undefined
+    } finally {
+      // A save that was cancelled or failed keeps SimpleCAD open.
+      if (!name) quitAsked = false
+    }
+  })
   handle('export:save', (_event, data: unknown, format: unknown) => mainWindow ? saveExportFile(mainWindow, data, format) : undefined)
+  handle('controls:save', (_event, text: unknown) => mainWindow ? saveControlsFile(mainWindow, text) : undefined)
+  handle('controls:open', () => mainWindow ? openControlsFile(mainWindow) : undefined)
   handle('slicer:send', (_event, data: unknown) => sendToSlicer(data, projectName()))
+  handle('clipboard:write-parts', (_event, data: unknown, names: unknown) => writeParts(data, names))
+  handle('clipboard:read-parts', () => readParts())
   handle('calibration:read', () => readCalibration())
   handle('calibration:save', (_event, data: unknown) => saveCalibration(data))
   handle('project:new', () => forgetProjectFile())
@@ -209,6 +229,9 @@ if (process.argv.includes('--version')) {
   })
   void app.whenReady().then(() => {
     app.setName('SimpleCAD')
+    // Electron's default menu has Reload and Developer Tools; a stray Ctrl+R would drop the open model.
+    // The Mac keeps app, Edit (Cmd+C/V/Z) and Window roles; elsewhere the page handles its own keys.
+    Menu.setApplicationMenu(isMac ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null)
     hardenSessions()
     registerIpc()
     void engine.start()
@@ -230,8 +253,9 @@ if (process.argv.includes('--version')) {
       timing('quit: autosaves removed', started)
     })
   }
+  app.on('before-quit', () => { quitAsked = true })
   app.on('window-all-closed', () => {
-    if (isMac) void cleanSession()
+    if (isMac && !quitAsked) void cleanSession()
     else app.quit()
   })
   app.on('will-quit', (event) => {

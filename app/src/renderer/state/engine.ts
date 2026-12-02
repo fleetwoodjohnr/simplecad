@@ -2,7 +2,7 @@
 // window message, and again after every engine restart; and requests
 // in flight when the engine dies are rejected rather than left waiting forever.
 
-import type { ArrangeEdit, BodyHealth, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, ModelImport } from '@/shared/engine-protocol'
+import type { AppearanceEdit, ArrangeEdit, BodyHealth, HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, ModelImport, CopiedParts, LineUpEdit } from '@/shared/engine-protocol'
 
 import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '@/shared/sketch'
 import { combine, partsReceived, type PartDisplay } from '@/shared/display'
@@ -33,8 +33,9 @@ window.addEventListener('message', (e) => {
     for (const p of pending.values()) p.reject(new Error('The geometry engine restarted.'))
     pending.clear()
   })
-  port.onmessage = (ev: MessageEvent<EngineResponse>) => {
+  port.onmessage = (ev: MessageEvent<EngineResponse | EngineWarning>) => {
     const m = ev.data
+    if ('warning' in m) return warnings.forEach((f) => f(m))
     const p = pending.get(m.id)
     if (!p) return
     pending.delete(m.id)
@@ -43,6 +44,12 @@ window.addEventListener('message', (e) => {
   }
   listeners.forEach((f) => f())
 })
+
+const warnings = new Set<(warning: EngineWarning) => void>()
+export function onEngineWarning(f: (warning: EngineWarning) => void) {
+  warnings.add(f)
+  return () => { warnings.delete(f) }
+}
 
 /** Called each time a new engine port arrives: the first start and every restart. */
 export function onEngineConnected(f: () => void) {
@@ -127,10 +134,20 @@ export const placeOnPlate = (revision: number, plate: PlateEdit['plate']) =>
   send<ModelResult>({ op: 'plate', revision, plate }).then(accept)
 export const groupBodies = (revision: number, bodies: number[]) =>
   send<ModelResult>({ op: 'group', revision, group: bodies }).then(accept)
+/** Gives parts (display indices) a colour or an opacity, or puts either back (`null`). */
+export const setAppearance = (revision: number, edit: AppearanceEdit) =>
+  send<ModelResult>({ op: 'appearance', revision, ...edit }).then(accept)
+/** Gives a part or group another name. */
+export const renameBody = (revision: number, name: string, to: string) =>
+  send<ModelResult>({ op: 'rename', revision, rename: name, to }).then(accept)
 export const ungroup = (revision: number, name: string) =>
   send<ModelResult>({ op: 'ungroup', revision, ungroup: name }).then(accept)
-export const deleteBodies = (revision: number, bodies: number[], group?: string) =>
-  send<ModelResult>({ op: 'deleteBodies', revision, deleteBodies: bodies, ...(group ? { deleteGroup: group } : {}) }).then(accept)
+export const deletePlan = (revision: number, target: DeleteTarget) =>
+  send<DeletePlan | null>({ op: 'deletePlan', revision, ...target })
+export const remove = (revision: number, target: DeleteTarget, dependents: DependentChoice) =>
+  send<ModelResult>('deleteStepId' in target
+    ? { op: 'deleteStep', revision, ...target, dependents }
+    : { op: 'deleteBodies', revision, ...target, dependents }).then(accept)
 export const previewThreadedConnection = (revision: number, edit: ThreadedConnectionEdit) =>
   send<DisplayShape>({ op: 'previewThreadedConnection', revision, ...edit })
 export const applyThreadedConnection = (revision: number, edit: ThreadedConnectionEdit) =>
@@ -151,6 +168,9 @@ export const previewBodyOperation = (revision: number, edit: BodyOperationEdit) 
   send<DisplayShape>({ op: 'previewBodyOperation', revision, ...edit })
 export const applyBodyOperation = (revision: number, edit: BodyOperationEdit) =>
   send<ModelResult>({ op: 'applyBodyOperation', revision, ...edit }).then(accept)
+export const readSnapPoints = (revision: number, body: number) => send<SnapCandidate[]>({ op: 'snapPoints', revision, body })
+export const readClosestPoint = (revision: number, at: { face?: number; edge?: number }, point: Vec3) =>
+  send<Vec3>({ op: 'closestPoint', revision, ...at, point })
 export const readSketch = (revision: number, sketchId: string) =>
   send<string>({ op: 'readSketch', revision, sketchId })
 export const solveSketch = (revision: number, recipe: string) =>
@@ -190,6 +210,11 @@ export function previewStack(revision: number, edit: StackEdit): Promise<Display
 }
 
 export const applyStack = (revision: number, edit: StackEdit) => send<ModelResult>({ op: 'applyStack', revision, ...edit }).then(accept)
+export const previewLineUp = (revision: number, edit: LineUpEdit) => send<DisplayShape>({ op: 'previewLineUp', revision, ...edit })
+export const copyParts = (revision: number, bodies: number[]) => send<CopiedParts>({ op: 'copyParts', revision, bodies })
+export const connectFaces = (revision: number, bodies: [number, number], threaded: boolean) =>
+  send<[number, number] | null>({ op: 'connectFaces', revision, bodies, threaded })
+export const applyLineUp = (revision: number, edit: LineUpEdit) => send<ModelResult>({ op: 'applyLineUp', revision, ...edit }).then(accept)
 export const createShape = (revision: number, edit: ShapeEdit) => send<ModelResult>({ op: 'createShape', revision, ...edit }).then(accept)
 export const repairInput = (revision: number, edit: ReferenceRepair) => send<ModelResult>({ op: 'repairInput', revision, ...edit }).then(accept)
 export const keepLastGood = (revision: number, edit: KeepEdit) => send<ModelResult>({ op: 'keepLastGood', revision, ...edit }).then(accept)
@@ -205,6 +230,11 @@ export const measure = (revision: number, picks: MeasurePick[]) =>
   send<Measurement[]>({ op: 'measure', revision, picks })
 export const roundFaces = (revision: number, faces: number[]) =>
   send<(boolean | null)[]>({ op: 'roundFaces', revision, faces })
+export const holeSteps = (revision: number, face: number) =>
+  send<HoleWall>({ op: 'holeSteps', revision, face })
+/** Whether Texture step `step` made face `face` what it is. */
+export const isTextureOf = (revision: number, face: number, step: string) =>
+  send<string>({ op: 'textureStep', revision, face, step }).then((answer) => answer === 'yes')
 export const exportModel = (revision: number, format: ExportFormat) =>
   send<Uint8Array>({ op: 'export', revision, format })
 export const markSaved = (revision: number) => send<ModelResult>({ op: 'saved', revision }).then(accept)
@@ -215,5 +245,7 @@ export const resetModel = (revision: number) => send<ModelResult>({ op: 'reset',
   return accept(result)
 })
 export const stepHistory = (revision: number, op: 'undo' | 'redo') => send<ModelResult>({ op, revision }).then(accept)
+/** Replace the engine with a new one, which restores this session: what it holds in memory is let go. */
+export const restartEngine = () => send<string>({ op: 'restartEngine' })
 /** The isolation drill: the engine only obeys it when started for the drill. */
 export const crashEngine = () => send<never>({ op: 'crash' })

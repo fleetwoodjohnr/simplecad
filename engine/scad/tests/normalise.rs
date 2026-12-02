@@ -1,6 +1,6 @@
 //! Each corpus document, and a copy cut back to format 1, must load as the
 //! Python app's `Document.from_dict(...).to_dict()` does, with its signatures
-//! (`scripts/engine_oracles.py` writes `data/normalised.json`).
+//! (`legacy-python:scripts/engine_oracles.py` writes `data/normalised.json`).
 
 use serde_json::Value;
 

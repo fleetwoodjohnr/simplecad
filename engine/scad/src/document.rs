@@ -4,8 +4,14 @@
 //! Python app reopens the file, finds its cached result current, rebuilds it if
 //! asked, and can undo it.
 
+mod clipboard;
+mod delete;
 mod project_import;
 mod sketch_edit;
+
+pub use clipboard::Copied;
+pub use delete::{Choice, Consequences, DeletePlan, Dependents, Removal};
+pub use project_import::parts;
 
 use crate::project::CACHE_VERSION;
 use crate::signatures::signatures;
@@ -35,6 +41,8 @@ pub struct StepSummary {
     pub shape_settings: Option<HashMap<String, String>>,
     pub matching_thread: Option<HashMap<String, String>>,
     pub construction_plane: Option<HashMap<String, Vec<f64>>>,
+    /// A construction plane's, axis's or point's own point, to snap to.
+    pub reference_point: Option<Vec<f64>>,
 }
 
 pub struct MissingInput {
@@ -146,6 +154,12 @@ impl History {
     }
 }
 
+/// A new step's result: its B-rep, or a blob this model holds and where it now stands.
+pub(crate) enum Made {
+    Brep(Vec<u8>),
+    Placed { sha: String, location: Vec<f64> },
+}
+
 /// A saved project being edited: its `model.json` and the geometry blobs it gained.
 #[derive(Clone)]
 pub struct Model {
@@ -155,6 +169,124 @@ pub struct Model {
     pub blobs: BTreeMap<String, Arc<[u8]>>,
     new_assets: BTreeSet<String>,
     history: History,
+}
+
+/// The longest a part's or group's name can be.
+pub const MOST_NAME: usize = 64;
+
+/// A part's name where `value` (a step, a list of steps, the parts list) uses it: not the free text of a step (a Text
+/// step's words), only the places a name is kept.
+fn rename_in(payload: &mut Value, old: &str, new: &str) {
+    fn swap(value: &mut Value, old: &str, new: &str) {
+        if value.as_str() == Some(old) {
+            *value = json!(new);
+        }
+    }
+    fn swap_all(list: &mut Value, old: &str, new: &str) {
+        for each in list.as_array_mut().into_iter().flatten() {
+            swap(each, old, new);
+        }
+    }
+    fn rekey(map: &mut Value, old: &str, new: &str) {
+        if let Some(map) = map.as_object_mut()
+            && let Some(value) = map.shift_remove(old)
+        {
+            map.insert(new.to_owned(), value);
+        }
+    }
+    /// What a step's inputs keep a name in: a body's alias, a face's body, and the lists of names.
+    fn inputs(value: &mut Value, old: &str, new: &str) {
+        match value {
+            Value::Object(map) => {
+                for (key, inner) in map.iter_mut() {
+                    match key.as_str() {
+                        "__body__" => swap(inner, old, new),
+                        "names" | "bodies" | "moving" | "tools" if inner.is_array() => {
+                            swap_all(inner, old, new)
+                        }
+                        _ => {}
+                    }
+                    inputs(inner, old, new);
+                }
+            }
+            Value::Array(list) => list.iter_mut().for_each(|inner| inputs(inner, old, new)),
+            _ => {}
+        }
+    }
+    /// A face's or edge's reference: `{ "__ref__": { "body": ... } }`.
+    fn references(value: &mut Value, old: &str, new: &str) {
+        match value {
+            Value::Object(map) => {
+                if let Some(reference) = map.get_mut("__ref__")
+                    && let Some(body) = reference.get_mut("body")
+                {
+                    swap(body, old, new);
+                }
+                map.values_mut()
+                    .for_each(|inner| references(inner, old, new));
+            }
+            Value::Array(list) => list
+                .iter_mut()
+                .for_each(|inner| references(inner, old, new)),
+            _ => {}
+        }
+    }
+    let taken: HashSet<String> = payload["features"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|feature| feature["name"].as_str().map(String::from))
+        .collect();
+    for feature in payload["features"].as_array_mut().into_iter().flatten() {
+        swap_all(&mut feature["outputs"], old, new);
+        swap_all(&mut feature["dropped"], old, new);
+        rekey(&mut feature["output_ids"], old, new);
+        rekey(&mut feature["bindings"], old, new);
+        inputs(&mut feature["inputs"], old, new);
+        references(&mut feature["inputs"], old, new);
+        // A step called as its part was keeps reading as it does.
+        if feature["name"] == old && !taken.contains(new) {
+            feature["name"] = json!(new);
+        }
+    }
+    for body in payload["bodies"].as_array_mut().into_iter().flatten() {
+        swap(&mut body["name"], old, new);
+    }
+    for group in payload["groups"].as_array_mut().into_iter().flatten() {
+        swap(&mut group["name"], old, new);
+        swap_all(&mut group["members"], old, new);
+    }
+}
+
+/// The least opaque a part can be: below this it can't be seen to pick.
+pub const MOST_SEE_THROUGH: f64 = 0.05;
+
+/// One part's look, as the file keeps it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Appearance {
+    pub name: String,
+    pub color: Option<String>,
+    pub opacity: Option<f64>,
+}
+
+/// A colour as `#rrggbb` in lower case, from `#rgb` or `#rrggbb` in either case; none for anything else.
+pub fn clean_colour(text: &str) -> Option<String> {
+    let digits = text.trim().strip_prefix('#')?;
+    if !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    match digits.len() {
+        3 => Some(format!(
+            "#{}",
+            digits
+                .chars()
+                .flat_map(|c| [c, c])
+                .collect::<String>()
+                .to_lowercase()
+        )),
+        6 => Some(format!("#{}", digits.to_lowercase())),
+        _ => None,
+    }
 }
 
 impl Model {
@@ -249,36 +381,33 @@ impl Model {
 
     /// `Document.unique_name`: a display name that never recycles a retired suffix.
     fn unique_name(&mut self, base: &str) -> String {
-        let named = |key: &str| -> Vec<String> {
-            self.list(key)
-                .iter()
-                .filter_map(|v| v.get("name")?.as_str().map(String::from))
-                .collect()
-        };
-        let taken: HashSet<String> = named("features")
-            .into_iter()
-            .chain(named("bodies"))
-            .chain(named("groups"))
+        let taken: HashSet<&str> = ["features", "bodies", "groups"]
+            .iter()
+            .filter_map(|key| self.payload.get(*key)?.as_array())
+            .flatten()
+            .filter_map(|v| v.get("name")?.as_str())
             .collect();
-        let counters = self
-            .payload
-            .as_object_mut()
-            .unwrap()
-            .entry("counters")
-            .or_insert_with(|| json!({}));
-        let mut suffix = counters.get(base).and_then(Value::as_i64).unwrap_or(1);
-        loop {
+        let counter = self.payload["counters"].get(base).and_then(Value::as_i64);
+        let mut suffix = counter.unwrap_or(1);
+        let candidate = loop {
             let candidate = if suffix == 1 {
                 base.to_string()
             } else {
                 format!("{base}{suffix}")
             };
             suffix += 1;
-            if !taken.contains(&candidate) {
-                counters[base] = json!(suffix);
-                return candidate;
+            if !taken.contains(candidate.as_str()) {
+                break candidate;
             }
-        }
+        };
+        let counters = self
+            .payload
+            .as_object_mut()
+            .unwrap()
+            .entry("counters")
+            .or_insert_with(|| json!({}));
+        counters[base] = json!(suffix);
+        candidate
     }
 
     /// The step that last wrote `body`, and its object ID, when the body can be changed. A body whose
@@ -499,13 +628,18 @@ impl Model {
             .map(String::from)
             .or_else(|| inputs["clearance"].as_f64().map(|value| value.to_string()))
             .unwrap_or_else(|| "normal".into());
-        Some(HashMap::from([
+        let mut spec = HashMap::from([
             ("designation".into(), designation.into()),
             ("internal".into(), internal.to_string()),
             ("form".into(), form.into()),
             ("left_hand".into(), left_hand.to_string()),
             ("clearance".into(), clearance),
-        ]))
+        ]);
+        // A mating part is cut as deep as its source.
+        if let Some(depth) = inputs["tooth_depth"].as_str().filter(|v| !v.is_empty()) {
+            spec.insert("tooth_depth".into(), depth.into());
+        }
+        Some(spec)
     }
 
     /// Every step and its most recent diagnostic, in recipe order.
@@ -530,18 +664,35 @@ impl Model {
                 } else {
                     diagnostic["state"].as_str().unwrap_or("ok")
                 };
-                let construction_plane = (state == "ok")
+                let datum = (state == "ok")
                     .then(|| {
-                        let kind = crate::construction::Kind::from_feature(f["type"].as_str()?)?;
-                        if kind.cache_kind() != "ConstructionPlane" || f["suppressed"] == true {
+                        crate::construction::Kind::from_feature(f["type"].as_str()?)?;
+                        if f["suppressed"] == true {
                             return None;
                         }
                         let signatures =
                             current.get_or_init(|| signatures(&self.payload).unwrap_or_default());
                         let key = signatures.get(&id)?;
-                        self.cached_construction_plane(f, key)
+                        self.cached_datum(f, key)
                     })
                     .flatten();
+                let triple = |value: &Value| -> Option<Vec<f64>> {
+                    let [x, y, z] = value.as_array()?.as_slice() else {
+                        return None;
+                    };
+                    Some(vec![x.as_f64()?, y.as_f64()?, z.as_f64()?])
+                };
+                let construction_plane = datum
+                    .filter(|output| output["kind"] == "ConstructionPlane")
+                    .and_then(|output| {
+                        ["origin", "normal", "x_axis"]
+                            .into_iter()
+                            .map(|key| Some((key.into(), triple(&output["data"][key])?)))
+                            .collect()
+                    });
+                let reference_point = datum.and_then(|output| {
+                    triple(&output["data"]["position"]).or_else(|| triple(&output["data"]["origin"]))
+                });
                 StepSummary {
                     id,
                     name: text(&f["name"]),
@@ -576,35 +727,21 @@ impl Model {
                     shape_settings: edit_values(f, shape_edit_fields(&f["type"])),
                     matching_thread: (state == "ok").then(|| Self::matching_thread(f)).flatten(),
                     construction_plane,
+                    reference_point,
                 }
             })
             .collect()
     }
 
-    fn cached_construction_plane(
-        &self,
-        feature: &Value,
-        key: &str,
-    ) -> Option<HashMap<String, Vec<f64>>> {
+    /// What construction step `feature` made, as its saved result under signature `key` has it.
+    fn cached_datum(&self, feature: &Value, key: &str) -> Option<&Value> {
         let name = format!("__construction__{}", feature["name"].as_str()?);
         let id = feature["output_ids"][name].as_str()?;
         let entry = &self.payload["cache"]["entries"][key];
         if entry["version"] != CACHE_VERSION || entry["feature_id"] != feature["id"] {
             return None;
         }
-        let output = &entry["outputs"][id];
-        if output["kind"] != "ConstructionPlane" {
-            return None;
-        }
-        ["origin", "normal", "x_axis"]
-            .into_iter()
-            .map(|key| {
-                let [x, y, z] = output["data"][key].as_array()?.as_slice() else {
-                    return None;
-                };
-                Some((key.into(), vec![x.as_f64()?, y.as_f64()?, z.as_f64()?]))
-            })
-            .collect()
+        Some(&entry["outputs"][id])
     }
 
     /// Rebuild after changing a step's editable expressions. The source ID,
@@ -627,7 +764,34 @@ impl Model {
         } else {
             allowed
         };
-        if changes.is_empty() || changes.keys().any(|key| !allowed.contains(&key.as_str())) {
+        // A joint's spots come as a list, and a preview may ask how they rate (`spots`) or to see the parts apart.
+        let mut changes = changes;
+        let (mut placed, mut asked) = (None, Vec::new());
+        let rails = matches!(
+            updated["inputs"]["style"].as_str(),
+            Some("dovetail" | "t_rail" | "tongue_groove")
+        );
+        // A joint's spots, or a hole's places on its face.
+        let spot_key = match updated["type"].as_str() {
+            Some("clip_joint") if !rails => Some("anchors"),
+            Some("hole") => Some("positions"),
+            _ => None,
+        };
+        if let Some(key) = spot_key {
+            if let Some(text) = changes.remove(key) {
+                let list = serde_json::from_str(&text)
+                    .map_err(|_| "A position on the face could not be read.".to_string())?;
+                placed = Some(read_anchors(&list)?);
+            }
+            for key in ["spots", "apart"] {
+                if changes.remove(key).as_deref() == Some("true") {
+                    asked.push(key);
+                }
+            }
+        }
+        if (changes.is_empty() && placed.is_none() && asked.is_empty())
+            || changes.keys().any(|key| !allowed.contains(&key.as_str()))
+        {
             return Err("Choose a setting to edit on this history step.".into());
         }
         let inputs = updated["inputs"]
@@ -637,21 +801,148 @@ impl Model {
             if value.is_empty()
                 && matches!(
                     key.as_str(),
-                    "counterbore_diameter" | "counterbore_depth" | "countersink_diameter"
+                    "counterbore_diameter"
+                        | "counterbore_depth"
+                        | "countersink_diameter"
+                        | "tooth_depth"
                 )
             {
                 inputs.remove(&key);
                 continue;
             }
             let value = match key.as_str() {
-                "left_hand" | "resize" | "keep" | "keep_tool" | "flip" | "stop" => {
+                "left_hand" | "resize" | "keep" | "keep_tool" | "flip" | "stop" | "counterbore" => {
                     json!(value == "true")
                 }
                 _ => Value::String(value),
             };
             inputs.insert(key, value);
         }
+        for key in asked {
+            inputs.insert(key.into(), json!(true));
+        }
+        match placed {
+            // No places left: a hole goes back to the middle of its face, a joint is laid out again.
+            Some(placed) if spot_key == Some("positions") => {
+                let placed = if placed.is_empty() {
+                    vec![[0.0, 0.0]]
+                } else {
+                    placed
+                };
+                inputs.remove("position");
+                inputs.insert("positions".into(), json!(placed));
+            }
+            Some(placed) => {
+                let placement = if placed.is_empty() { "auto" } else { "manual" };
+                inputs.insert("placement".into(), json!(placement));
+                inputs.insert("anchors".into(), json!(placed));
+            }
+            None => {}
+        }
+        if updated["type"] == "clip_joint"
+            && updated["inputs"]["clip_version"] == 2
+            && updated["inputs"]["style"] == "connector"
+        {
+            self.refresh_connectors(position, &mut updated, original, shown)?;
+        }
         self.rebuild_recipe(position, updated, "Edit step", original, shown)
+    }
+
+    /// A printed connector is a part of its own, so after an edit the joint's list of parts has to match what it now
+    /// makes. It's built once with names to spare, then keeps only those that come out: the ones it had first, so
+    /// they stay the same parts.
+    fn refresh_connectors(
+        &self,
+        position: usize,
+        updated: &mut Value,
+        original: &[u8],
+        shown: &HashMap<String, crate::rebuild::Shape>,
+    ) -> Result<(), String> {
+        let id = updated["id"]
+            .as_str()
+            .ok_or("This step has no identity.")?
+            .to_owned();
+        let strings = |value: &Value| -> Vec<String> {
+            let list = value.as_array().into_iter().flatten();
+            list.filter_map(|v| v.as_str().map(String::from)).collect()
+        };
+        let mut outputs = strings(&updated["outputs"]);
+        let own = outputs.split_off(outputs.len().min(2));
+        let taken: HashSet<String> = ["bodies", "groups"]
+            .iter()
+            .flat_map(|key| self.list(key))
+            .filter_map(|v| v.get("name")?.as_str().map(String::from))
+            .filter(|name| !own.contains(name))
+            .collect();
+        let inputs = &updated["inputs"];
+        let by_hand = inputs["anchors"]
+            .as_array()
+            .filter(|_| inputs["placement"] == "manual")
+            .map(Vec::len);
+        // A count of 0 spaces them out, up to the most there can be.
+        let count = inputs["count"].as_u64().filter(|count| *count > 0);
+        let wanted = by_hand.unwrap_or_else(|| count.map_or(64, |count| count.min(64) as usize));
+        let mut names: Vec<String> = Vec::new();
+        let fresh = (1..).map(|suffix| match suffix {
+            1 => "Clip".to_string(),
+            _ => format!("Clip{suffix}"),
+        });
+        for name in own
+            .iter()
+            .cloned()
+            .chain(strings(&inputs["connector_names"]))
+            .chain(fresh)
+        {
+            if names.len() >= wanted {
+                break;
+            }
+            if !taken.contains(&name) && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        let ids = updated["output_ids"].clone();
+        let id_of_step = id.clone();
+        let with = |step: &mut Value, made: &[String]| {
+            let all: Vec<String> = outputs
+                .iter()
+                .cloned()
+                .chain(made.iter().cloned())
+                .collect();
+            let output_ids: Map<String, Value> = all
+                .iter()
+                .map(|name| {
+                    let id = ids.get(name).cloned();
+                    let id =
+                        id.unwrap_or_else(|| json!(crate::graph::output_id(&id_of_step, name)));
+                    (name.clone(), id)
+                })
+                .collect();
+            step["outputs"] = json!(all);
+            step["output_ids"] = Value::Object(output_ids);
+        };
+        updated["inputs"]["connector_names"] = json!(names);
+        let mut trial = updated.clone();
+        with(&mut trial, &names);
+        let mut candidate = self.clone();
+        candidate.payload["features"][position] = trial;
+        let report = crate::rebuild::rebuild(
+            &mut candidate,
+            original,
+            shown,
+            &BTreeSet::from([id.clone()]),
+        )?;
+        if let Some(error) = report.failures.get(&id) {
+            return Err(error.clone());
+        }
+        let made: Vec<String> = names
+            .into_iter()
+            .filter(|name| {
+                let found = report.bodies.iter().find(|body| &body.name == name);
+                found.is_some_and(|body| body.shape.is_some())
+            })
+            .collect();
+        with(updated, &made);
+        Ok(())
     }
 
     /// Rebind a deleted Combine tool or Align target to a selected object.
@@ -721,9 +1012,7 @@ impl Model {
             .filter_map(Value::as_str)
             .collect();
         let [name] = written[..] else {
-            return Err(
-                "Only a step that makes one part can be kept. Repair its input instead.".into(),
-            );
+            return self.keep_several(step_id, original, shown);
         };
         let object = step["output_ids"][name]
             .as_str()
@@ -748,25 +1037,11 @@ impl Model {
                     bound("feature_id")?,
                     bound("object_id")?,
                 )?;
-                rigid_fit(&from, last)
+                placement_move(&step, &label, name, object, &from, last)
             })
             .flatten();
         let updated = match placed {
-            Some(([dx, dy, dz], turn)) => {
-                let mut inputs = json!({ "body": input.clone(), "dx": dx, "dy": dy, "dz": dz, "pivot": [0.0, 0.0, 0.0] });
-                if let Some((axis, angle)) = turn {
-                    inputs["axis"] = json!(axis);
-                    inputs["angle"] = json!(angle);
-                }
-                let mut bindings = Map::new();
-                if let Some(binding) = step["bindings"].get(alias) {
-                    bindings.insert(alias.to_string(), binding.clone());
-                }
-                json!({
-                    "id": step_id, "type": "move", "name": label, "inputs": inputs, "outputs": [name],
-                    "output_ids": { name: object }, "bindings": bindings, "suppressed": false, "dropped": []
-                })
-            }
+            Some(moved) => moved,
             None => {
                 let brep = occt::write_brep(last).map_err(|error| error.what().to_string())?;
                 let asset = self.add_asset(&brep)?;
@@ -785,10 +1060,7 @@ impl Model {
             .iter()
             .find(|body| body.id == object)
             .and_then(|body| body.shape.as_ref());
-        if !built.is_some_and(|built| {
-            rigid_fit(last, built)
-                .is_some_and(|(t, turn)| turn.is_none() && t.iter().all(|v| v.abs() < 1e-6))
-        }) {
+        if !built.is_some_and(|built| delete::same_shape(last, built)) {
             *self = before;
             return Err(format!(
                 "\"{name}\" could not be kept exactly as it is. Repair its input instead."
@@ -984,6 +1256,163 @@ impl Model {
         }));
         self.push_undo("Group", before)?;
         Ok(name)
+    }
+
+    /// Renames a part or a group, and everything that names it, as 0.2.0's `rename_body`: the steps that wrote it or use
+    /// it (and a step called by its name), its faces' references, the groups it is in. What was built stays: each
+    /// step's saved result is kept under the signature its new text gives, so nothing is rebuilt. One undo.
+    pub fn rename_body(
+        &mut self,
+        old: &str,
+        new: &str,
+        original: &[u8],
+        shown: &HashMap<String, crate::rebuild::Shape>,
+    ) -> Result<crate::rebuild::Report, String> {
+        let new = new.trim();
+        if new.is_empty() || new.chars().any(char::is_control) {
+            return Err("A name needs at least one character, and no line breaks.".into());
+        }
+        if new.chars().count() > MOST_NAME {
+            return Err(format!(
+                "A name can be {MOST_NAME} characters long at most."
+            ));
+        }
+        let is_body = |name: &str| self.list("bodies").iter().any(|body| body["name"] == name);
+        let is_group = |name: &str| {
+            self.list("groups")
+                .iter()
+                .any(|group| group["name"] == name)
+        };
+        if !is_body(old) && !is_group(old) {
+            return Err(format!("There is no part called \"{old}\"."));
+        }
+        if new == old {
+            return Err("That is already its name.".into());
+        }
+        if is_body(new) || is_group(new) {
+            return Err(format!(
+                "There is already a part or group called \"{new}\"."
+            ));
+        }
+        let before = self.document();
+        let was = crate::signatures::signatures(&self.payload)
+            .ok_or("This project's steps could not be read.")?;
+        let mut candidate = self.clone();
+        rename_in(&mut candidate.payload, old, new);
+        let now = crate::signatures::signatures(&candidate.payload)
+            .ok_or("This project's steps could not be read.")?;
+        // The saved results follow the steps to their new signatures.
+        for (step, was) in &was {
+            let Some(now) = now.get(step).filter(|now| *now != was) else {
+                continue;
+            };
+            if let Some(entry) = candidate.payload["cache"]["entries"]
+                .get(was.as_str())
+                .cloned()
+            {
+                candidate.payload["cache"]["entries"][now.as_str()] = entry;
+            }
+        }
+        if let Some(made) = candidate.payload["geometry"].as_object_mut() {
+            for geometry in made.values_mut() {
+                let step = geometry["feature_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                if let Some(now) = now.get(&step) {
+                    geometry["signature"] = json!(now);
+                }
+            }
+        }
+        let report = crate::rebuild::rebuild(&mut candidate, original, shown, &BTreeSet::new())?;
+        candidate.push_undo("Rename", before)?;
+        *self = candidate;
+        Ok(report)
+    }
+
+    /// How each part looks: its colour as `#rrggbb` and how solid it is, where either was set.
+    pub fn appearances(&self) -> Vec<Appearance> {
+        self.list("bodies")
+            .iter()
+            .filter_map(|body| {
+                Some(Appearance {
+                    name: body["name"].as_str()?.to_owned(),
+                    color: body["color"].as_str().and_then(clean_colour),
+                    opacity: body["metadata"]["opacity"]
+                        .as_f64()
+                        .filter(|opacity| (MOST_SEE_THROUGH..1.0).contains(opacity)),
+                })
+            })
+            .collect()
+    }
+
+    /// Sets how the named parts look, as one undoable step: a colour (`Some(Some("#rrggbb"))`, or `Some(None)` for the
+    /// default one) and an opacity (the same way; 1 is the default and is not kept). `None` leaves it as it is. The
+    /// colour is kept as the part's own `color`, the opacity in its `metadata`: both survive a rebuild.
+    pub fn set_appearance(
+        &mut self,
+        names: &[String],
+        color: Option<Option<String>>,
+        opacity: Option<Option<f64>>,
+    ) -> Result<(), String> {
+        if names.is_empty() {
+            return Err("Select a part to colour.".into());
+        }
+        let color = color
+            .map(|color| {
+                color
+                    .map(|text| clean_colour(&text).ok_or("A colour is written as #rrggbb."))
+                    .transpose()
+            })
+            .transpose()?;
+        let opacity = opacity
+            .map(|opacity| {
+                opacity
+                    .map(|value| {
+                        (value.is_finite() && (MOST_SEE_THROUGH..=1.0).contains(&value))
+                            .then_some(value)
+                            .ok_or("Opacity goes from 5% to 100%.")
+                    })
+                    .transpose()
+            })
+            .transpose()?;
+        let known: HashSet<String> = self
+            .list("bodies")
+            .iter()
+            .filter_map(|body| body["name"].as_str().map(String::from))
+            .collect();
+        if let Some(missing) = names.iter().find(|name| !known.contains(*name)) {
+            return Err(format!("There is no part called \"{missing}\"."));
+        }
+        let before = self.document();
+        if !self.payload["bodies"].is_array() {
+            self.payload["bodies"] = json!([]);
+        }
+        for body in self.payload["bodies"].as_array_mut().into_iter().flatten() {
+            if !body["name"]
+                .as_str()
+                .is_some_and(|name| names.iter().any(|each| each == name))
+            {
+                continue;
+            }
+            if let Some(color) = &color {
+                body["color"] = color.clone().map_or(Value::Null, Value::String);
+            }
+            if let Some(opacity) = opacity {
+                if !body["metadata"].is_object() {
+                    body["metadata"] = json!({});
+                }
+                match opacity {
+                    Some(value) if value < 1.0 => body["metadata"]["opacity"] = json!(value),
+                    _ => {
+                        body["metadata"]
+                            .as_object_mut()
+                            .map(|metadata| metadata.remove("opacity"));
+                    }
+                }
+            }
+        }
+        self.push_undo("Colour", before)
     }
 
     /// `Document.ungroup`: dissolve a group. Its members return to where it sat, so a nested group's
@@ -1674,6 +2103,77 @@ impl Model {
         Ok(reference)
     }
 
+    /// Stack of several parts as one step: face `moving` is set down on face `target`, and the `also` parts move
+    /// with it, keeping their places. The step is an `align` with `also` in its inputs, which older steps don't have.
+    pub fn add_stack(
+        &mut self,
+        moving: (&str, u32),
+        also: &[String],
+        target: (&str, u32),
+        mut inputs: Value,
+        original: &[u8],
+        shown: &HashMap<String, crate::rebuild::Shape>,
+    ) -> Result<crate::rebuild::Report, String> {
+        let moved: Vec<&str> = std::iter::once(moving.0)
+            .chain(also.iter().map(String::as_str))
+            .collect();
+        let apart: HashSet<&str> = moved.iter().copied().collect();
+        if apart.len() != moved.len() || apart.contains(target.0) {
+            return Err("Stack parts onto a different part.".into());
+        }
+        let mut bindings = Map::new();
+        let mut objects = Map::new();
+        let mut shapes = HashMap::new();
+        for name in moved.iter().copied().chain([target.0]) {
+            let (producer, object) = self.editable(name)?;
+            let shape = shown
+                .get(&object)
+                .ok_or_else(|| format!("\"{name}\" has no shape to stack."))?;
+            shapes.insert(name, shape.clone());
+            bindings.insert(
+                name.to_owned(),
+                json!({ "feature_id": producer, "object_id": object }),
+            );
+            if name != target.0 {
+                objects.insert(name.to_owned(), json!(object));
+            }
+        }
+        let first = crate::align::PickedFace {
+            name: moving.0,
+            shape: &shapes[moving.0],
+            index: moving.1,
+        };
+        let onto = crate::align::PickedFace {
+            name: target.0,
+            shape: &shapes[target.0],
+            index: target.1,
+        };
+        crate::align::stack_inputs(self, &first, &onto, &mut inputs)?;
+        inputs["also"] = also
+            .iter()
+            .map(|name| json!({ "__body__": name }))
+            .collect();
+        let others: Vec<(&str, &occt::Shape)> = also
+            .iter()
+            .map(|name| (name.as_str(), &*shapes[name.as_str()]))
+            .map(|(name, shape)| (name, &**shape))
+            .collect();
+        let (_, placement) = crate::align::solve_new(&inputs, &first, &others, &onto)?;
+        let mut candidate = self.clone();
+        let name = candidate.unique_name("Stack");
+        let id = new_feature_id();
+        let feature = json!({
+            "id": id, "type": "align", "name": name, "outputs": moved,
+            "output_ids": objects, "inputs": inputs, "bindings": bindings, "dropped": [], "suppressed": false,
+        });
+        let mut report = self.add_rebuilt_recipe(candidate, feature, "Stack", original, shown)?;
+        // The guides on the target face, for the window; only for the step just added.
+        if let Some(note) = placement.note {
+            report.notes = [(id, json!({ "placement": note }))].into_iter().collect();
+        }
+        Ok(report)
+    }
+
     /// SimpleCAD 0.4's Threaded connection: a shaft (round face `a` or `b`) and its mating hole on another part,
     /// threaded together as one step. `inputs` holds the designation (empty for the closest standard size), the
     /// clearance preset, the profile form and the threaded length (0 for full engagement).
@@ -1697,6 +2197,7 @@ impl Model {
                 .expect("an object")
                 .remove("designation");
         }
+        inputs[crate::thread::WALL_CHECK] = json!(true);
         let mut bindings = Map::new();
         let mut objects = Map::new();
         for (key, (body, index)) in [("a", a), ("b", b)] {
@@ -1750,12 +2251,20 @@ impl Model {
             .ok_or("Choose up to 64 connectors, or 0 to space them out.")?;
         let style = inputs["style"].as_str().unwrap_or("connector").to_owned();
         let sliding = ["dovetail", "t_rail", "tongue_groove"].contains(&style.as_str());
-        if !sliding && !["connector", "snap_tab", "tab_slot"].contains(&style.as_str()) {
+        if !sliding
+            && !["connector", "snap_tab", "tab_slot", "peg", "screw", "hook"]
+                .contains(&style.as_str())
+        {
             return Err(
                 "Choose a printed connector, snap tab, tab & slot or sliding joint.".into(),
             );
         }
         let connectors = style == "connector";
+        let turn = inputs["rotation"].as_str().unwrap_or("0").to_owned();
+        let placed = match inputs.get("anchors") {
+            Some(anchors) => read_anchors(anchors)?,
+            None => Vec::new(),
+        };
         let male = match inputs["male"].as_str() {
             Some("b") if !connectors => "b",
             None | Some("a" | "b") => "a",
@@ -1798,19 +2307,23 @@ impl Model {
             .filter(|name| !taken.contains(name))
             .take(if !connectors {
                 0
+            } else if !placed.is_empty() {
+                placed.len() as u64
             } else if count == 0 {
                 MAX_CONNECTORS
             } else {
                 count
             } as usize)
             .collect();
+        // Placed by hand when spots are given; otherwise laid out along the seam.
+        let placement = if placed.is_empty() { "auto" } else { "manual" };
         for (key, value) in [
             ("clip_version", json!(2)),
             ("style", json!(style)),
-            ("placement", json!("auto")),
-            ("anchors", json!([])),
+            ("placement", json!(placement)),
+            ("anchors", json!(placed)),
             ("male", json!(male)),
-            ("rotation", json!("0")),
+            ("rotation", json!(turn)),
             ("shift", json!("0")),
             ("connector_names", json!(names)),
         ] {
@@ -1820,6 +2333,38 @@ impl Model {
             .as_object_mut()
             .ok_or("The clip settings could not be read.")?;
         let slide = settings.remove("slide");
+        if ["peg", "screw", "hook"].contains(&style.as_str()) {
+            // Round, or facing the way its slide direction says: there's nothing to turn.
+            settings.remove("rotation");
+        }
+        if style == "peg" {
+            // A peg has no snap, so neither of these means anything; History doesn't offer them.
+            settings.remove("retention");
+            settings.remove("material");
+        }
+        if style == "hook" {
+            // A hook has no snap and no lead-in; its slide direction is History's to change.
+            for key in ["retention", "material", "lead_in"] {
+                settings.remove(key);
+            }
+            settings.entry("turn").or_insert(json!("0"));
+        } else {
+            settings.remove("turn");
+        }
+        if style == "screw" {
+            // A screw has its own settings; these are the printed joints'.
+            for key in [
+                "retention",
+                "material",
+                "size",
+                "clearance",
+                "clearance_preset",
+                "depth_clearance",
+                "lead_in",
+            ] {
+                settings.remove(key);
+            }
+        }
         if sliding {
             // As SimpleCAD 0.4's Joint tool saves rails: no count, anchors, spacing, shift, turn, size or retention.
             let slide = slide
@@ -1851,6 +2396,8 @@ impl Model {
             if slide["detent"] == json!(false) {
                 settings.insert("detent".into(), json!(0));
             }
+            // A new step: a dovetail's groove keeps its clearance up the flanks (`parallel_flanks`).
+            settings.insert("parallel_flanks".into(), json!(true));
         } else {
             settings.remove("slid_apart");
         }
@@ -2108,7 +2655,7 @@ impl Model {
             "dropped": [],
         });
         self.append_body_step(body, id, feature);
-        self.record(id, "Pull", &object, brep, before, "")
+        self.record(id, "Pull", &object, Made::Brep(brep), before, "")
     }
 
     pub(crate) fn record_align(
@@ -2123,7 +2670,8 @@ impl Model {
         let (target_producer, target_object) = &self.editable(target)?;
         let before = self.document();
         let id = new_feature_id();
-        let name = self.unique_name("Align");
+        // The step type stays `align`; its name says Stack, as Align is now its own tool.
+        let name = self.unique_name("Stack");
         let feature = json!({
             "id": id, "type": "align", "name": name, "inputs": inputs,
             "outputs": [moving], "output_ids": { moving: object },
@@ -2134,7 +2682,7 @@ impl Model {
             "suppressed": false, "dropped": [],
         });
         self.append_body_step(moving, &id, feature);
-        self.record(&id, "Align", object, brep, before, message)
+        self.record(&id, "Stack", object, Made::Brep(brep), before, message)
     }
 
     pub(crate) fn record_body_feature(
@@ -2142,7 +2690,7 @@ impl Model {
         body: &str,
         mut feature: Value,
         label: &str,
-        brep: Vec<u8>,
+        made: Made,
         message: &str,
     ) -> Result<(), String> {
         let before = self.document();
@@ -2166,7 +2714,7 @@ impl Model {
         feature["suppressed"] = json!(false);
         feature["dropped"] = json!([]);
         self.append_body_step(body, &id, feature);
-        self.record(&id, label, object, brep, before, message)
+        self.record(&id, label, object, made, before, message)
     }
 
     fn append_body_step(&mut self, body: &str, id: &str, feature: Value) {
@@ -2383,25 +2931,50 @@ impl Model {
                 })
                 .collect();
             let present: HashSet<&str> = items.iter().map(|(i, _)| *i).collect();
+            let gone: Vec<&String> = touched
+                .iter()
+                .filter(|t| !present.contains(t.as_str()))
+                .collect();
+            // The list as `patch` will leave it, to see whether reversing it needs the order named.
+            let current = items.iter().map(|(i, _)| *i);
+            let removed = || {
+                change["remove"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+            };
+            let added = change["set"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(i, _)| i.as_str());
+            let mut after = unordered(current.clone(), removed(), added);
+            if let Some(order) = change["order"].as_array().filter(|o| !o.is_empty()) {
+                let there: HashSet<&str> = after.iter().copied().collect();
+                let named: Vec<&str> = order
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|i| there.contains(i))
+                    .collect();
+                let listed: HashSet<&str> = named.iter().copied().collect();
+                let rest = after.into_iter().filter(|i| !listed.contains(i));
+                after = named.iter().copied().chain(rest).collect();
+            }
+            let natural = unordered(
+                after.into_iter(),
+                gone.iter().map(|i| i.as_str()),
+                set.keys().map(String::as_str),
+            );
+            let order = if natural.into_iter().eq(current.clone()) {
+                Value::Null
+            } else {
+                json!(current.collect::<Vec<_>>())
+            };
             let mut entry = Map::new();
             entry.insert("set".into(), Value::Object(set));
-            entry.insert(
-                "remove".into(),
-                json!(
-                    touched
-                        .iter()
-                        .filter(|t| !present.contains(t.as_str()))
-                        .collect::<Vec<_>>()
-                ),
-            );
-            entry.insert(
-                "order".into(),
-                if change["order"].is_null() {
-                    Value::Null
-                } else {
-                    json!(items.iter().map(|(i, _)| i).collect::<Vec<_>>())
-                },
-            );
+            entry.insert("remove".into(), json!(gone));
+            entry.insert("order".into(), order);
             inverse["collections"][key] = Value::Object(entry);
         }
         inverse
@@ -2624,15 +3197,21 @@ impl Model {
 
     /// A new project holding one box, as the Shape panel makes it (`ShapePanel.commit`
     /// then `MainWindow.add_feature`); `brep` is the box, 40 × 30 × 20 at the origin.
+    /// A new project, with nothing in it.
+    pub fn empty() -> Self {
+        Self::new(json!({
+            "title": "Untitled", "counters": {}, "retired_ids": [], "parameters": [], "features": [],
+            "bodies": [], "groups": [], "metadata": {}, "assets": [],
+        }))
+    }
+
+    /// A project holding one box, as the Python app's new project did.
     pub fn new_box(brep: Vec<u8>) -> Result<Self, String> {
         Self::new_box_as(&new_feature_id(), brep)
     }
 
     fn new_box_as(id: &str, brep: Vec<u8>) -> Result<Self, String> {
-        let mut model = Self::new(json!({
-            "title": "Untitled", "counters": {}, "retired_ids": [], "parameters": [], "features": [],
-            "bodies": [], "groups": [], "metadata": {}, "assets": [],
-        }));
+        let mut model = Self::empty();
         model.record_primitive(
             id,
             "box",
@@ -2736,7 +3315,7 @@ impl Model {
         payload["bodies"].as_array_mut().unwrap().push(json!({
             "id": object, "name": name, "visible": true, "color": null, "producer": id, "metadata": {},
         }));
-        self.record(id, label, &object, brep, before, &note)?;
+        self.record(id, label, &object, Made::Brep(brep), before, &note)?;
         Ok(name)
     }
 
@@ -2748,33 +3327,56 @@ impl Model {
         id: &str,
         label: &str,
         object: &str,
-        brep: Vec<u8>,
+        made: Made,
         before: Value,
         message: &str,
     ) -> Result<(), String> {
         let signature = signatures(&self.payload)
             .and_then(|s| s.get(id).cloned())
             .ok_or("This project's steps could not be fingerprinted.")?;
-        let sha = format!("{:x}", Sha256::digest(&brep));
+        let (sha, location, blob) = match made {
+            Made::Brep(brep) => (format!("{:x}", Sha256::digest(&brep)), None, Some(brep)),
+            Made::Placed { sha, location } => (sha, Some(location), None),
+        };
+        let mut output = json!({ "kind": "brep", "sha256": sha });
+        let mut current =
+            json!({ "sha256": sha, "feature_id": id, "signature": signature, "current": true });
+        if let Some(location) = location {
+            output["kind"] = json!("located");
+            output["location"] = json!(location);
+            current["location"] = json!(location);
+        }
         let payload = self.payload.as_object_mut().unwrap();
         let cache = payload
             .entry("cache")
             .or_insert_with(|| json!({ "version": CACHE_VERSION, "entries": {} }));
         cache["entries"][&signature] = json!({
-            "feature_id": id, "outputs": { object: { "kind": "brep", "sha256": sha } },
+            "feature_id": id, "outputs": { object: output },
             "message": message, "version": CACHE_VERSION,
         });
-        payload.entry("geometry").or_insert_with(|| json!({}))[object] =
-            json!({ "sha256": sha, "feature_id": id, "signature": signature, "current": true });
+        payload.entry("geometry").or_insert_with(|| json!({}))[object] = current;
         payload.entry("diagnostics").or_insert_with(|| json!({}))[id] =
             json!({ "state": "ok", "message": message });
-        self.blobs.insert(sha, brep.into());
+        if let Some(blob) = blob {
+            self.blobs.insert(sha, blob.into());
+        }
 
         self.push_undo(label, before)
     }
 
+    /// Makes the steps recorded since `earlier`, this model as it was before them, one Undo: one action over several
+    /// parts records several steps, and each would otherwise take its own press once the file is reopened.
+    pub fn group_since(&mut self, earlier: &Model, label: &str) -> Result<(), String> {
+        let kept = earlier.history_len("undo");
+        if self.history_len("undo") <= kept + 1 {
+            return Ok(());
+        }
+        self.history.stack_mut("undo")?.truncate(kept);
+        self.push_undo(label, earlier.document())
+    }
+
     fn push_undo(&mut self, label: &str, before: Value) -> Result<(), String> {
-        let patch = make_patch(&self.document(), &before);
+        let patch = patch_over(&self.payload, &before, |key| DOCUMENT_KEYS.contains(&key));
         self.history.stack_mut("undo")?.push(Arc::new(
             json!({ "label": label, "patch": patch, "cache_keys": [] }),
         ));
@@ -2848,7 +3450,7 @@ impl Model {
         out.write_all(&serde_json::to_vec_pretty(&payload).map_err(|e| damaged(&e))?)
             .map_err(|e| damaged(&e))?;
         for i in 0..source.len() {
-            let mut entry = source.by_index(i).map_err(|e| damaged(&e))?;
+            let entry = source.by_index(i).map_err(|e| damaged(&e))?;
             let name = entry.name().map_err(|e| damaged(&e))?.to_string();
             // `bodies/` is format 1's geometry, now under `geometry/`.
             let replaced = name
@@ -2862,10 +3464,11 @@ impl Model {
             if name == "model.json" || name.starts_with("bodies/") || entry.is_dir() || replaced {
                 continue;
             }
-            let mut bytes = Vec::new();
-            entry.read_to_end(&mut bytes).map_err(|e| damaged(&e))?;
-            out.start_file(name, options).map_err(|e| damaged(&e))?;
-            out.write_all(&bytes).map_err(|e| damaged(&e))?;
+            // Kept entries go across still compressed: recompressing a large project's geometry on every save,
+            // autosave included, took 8 s on Atlas Box before anything had changed.
+            drop(entry);
+            let entry = source.by_index_raw(i).map_err(|e| damaged(&e))?;
+            out.raw_copy_file(entry).map_err(|e| damaged(&e))?;
         }
         let blobs = self.blobs.iter().map(|(sha, blob)| (sha, &blob[..]));
         for (sha, blob) in blobs.chain(placed.iter().map(|(sha, bytes)| (sha, &bytes[..]))) {
@@ -2884,6 +3487,20 @@ impl Model {
         }
         Ok(out.finish().map_err(|e| damaged(&e))?.into_inner())
     }
+}
+
+/// The order `apply_patch` leaves a list in when its change names none: what stays, as it was, then what is new, as
+/// the change sets it. SimpleCAD 0.4 to 0.6 read a missing order the same way.
+fn unordered<'a>(
+    current: impl Iterator<Item = &'a str>,
+    removed: impl Iterator<Item = &'a str>,
+    set: impl Iterator<Item = &'a str>,
+) -> Vec<&'a str> {
+    let removed: HashSet<&str> = removed.collect();
+    let mut order: Vec<&str> = current.filter(|id| !removed.contains(id)).collect();
+    let kept: HashSet<&str> = order.iter().copied().collect();
+    order.extend(set.filter(|id| !kept.contains(id)));
+    order
 }
 
 /// The ids a patch names, set or removed.
@@ -2923,6 +3540,31 @@ fn arrangement_picks(feature: &Value, settings: &mut HashMap<String, String>) {
 }
 
 /// `DependencyGraph.dependents`: `ids` and every step downstream of them.
+/// Hand-placed joint spots: up to 64 pairs of numbers on the target face, measured from its centre.
+fn read_anchors(value: &Value) -> Result<Vec<[f64; 2]>, String> {
+    let error = || "A position on the face could not be read.".to_string();
+    let list = value
+        .as_array()
+        .filter(|list| list.len() <= 64)
+        .ok_or_else(error)?;
+    list.iter()
+        .map(|pair| {
+            let number = |value: &Value| {
+                value
+                    .as_f64()
+                    .filter(|number| number.is_finite() && number.abs() <= 1e6)
+            };
+            match pair.as_array().map(Vec::as_slice) {
+                Some([u, v]) => number(u)
+                    .zip(number(v))
+                    .map(|(u, v)| [u, v])
+                    .ok_or_else(error),
+                _ => Err(error()),
+            }
+        })
+        .collect()
+}
+
 fn edit_values(feature: &Value, fields: Option<&[&str]>) -> Option<HashMap<String, String>> {
     Some(
         fields?
@@ -3023,6 +3665,17 @@ fn body_edit_fields(kind: &Value) -> Option<&'static [&'static str]> {
             "lead_in",
             "spacing",
             "edge_offset",
+            // How a clip is turned from the way the seam runs.
+            "rotation",
+            // A peg's own sizes, when set.
+            "peg_diameter",
+            "peg_length",
+            // A hook joint's.
+            "turn",
+            // A screw joint's.
+            "screw",
+            "screw_length",
+            "counterbore",
             // A sliding joint's rails.
             "rails",
             "rail_width",
@@ -3077,6 +3730,9 @@ fn face_edit_fields(kind: &Value) -> Option<&'static [&'static str]> {
         "fillet" => Some(&["radius"]),
         "chamfer" => Some(&["distance"]),
         "hole" => Some(&[
+            // On a round side: the angle about its axis and the distance along it (only such holes save these).
+            "around",
+            "along",
             "style",
             "depth_mode",
             "diameter",
@@ -3091,6 +3747,7 @@ fn face_edit_fields(kind: &Value) -> Option<&'static [&'static str]> {
             "thread_length",
             "from_end",
             "left_hand",
+            "tooth_depth",
         ]),
         "thread" => Some(&[
             "designation",
@@ -3100,6 +3757,7 @@ fn face_edit_fields(kind: &Value) -> Option<&'static [&'static str]> {
             "from_end",
             "left_hand",
             "resize",
+            "tooth_depth",
         ]),
         "text" => Some(&[
             "text",
@@ -3242,6 +3900,35 @@ fn dependents_in(
     }
 }
 
+/// A placing step as a Move of its input to the same place: `step` took `from` and made `to`. None when that is
+/// more than a move.
+fn placement_move(
+    step: &Value,
+    label: &str,
+    name: &str,
+    object: &str,
+    from: &occt::Shape,
+    to: &occt::Shape,
+) -> Option<Value> {
+    let ([dx, dy, dz], turn) = rigid_fit(from, to)?;
+    let input = &step["inputs"]["body"];
+    let alias = input["__body__"].as_str().unwrap_or_default();
+    let mut inputs =
+        json!({ "body": input.clone(), "dx": dx, "dy": dy, "dz": dz, "pivot": [0.0, 0.0, 0.0] });
+    if let Some((axis, angle)) = turn {
+        inputs["axis"] = json!(axis);
+        inputs["angle"] = json!(angle);
+    }
+    let mut bindings = Map::new();
+    if let Some(binding) = step["bindings"].get(alias) {
+        bindings.insert(alias.to_string(), binding.clone());
+    }
+    Some(json!({
+        "id": step["id"], "type": "move", "name": label, "inputs": inputs, "outputs": [name],
+        "output_ids": { name: object }, "bindings": bindings, "suppressed": false, "dropped": []
+    }))
+}
+
 /// A translation, and a turn about the origin as a unit axis and degrees.
 type RigidMotion = ([f64; 3], Option<([f64; 3], f64)>);
 
@@ -3365,12 +4052,21 @@ fn new_feature_id() -> String {
 
 /// `changes.make_patch`: what turns `source` into `target`, entity by entity.
 pub fn make_patch(source: &Value, target: &Value) -> Value {
+    patch_over(source, target, |_| true)
+}
+
+/// `make_patch` over the keys `wanted`, so a model's payload can stand for its document without being copied into one.
+fn patch_over(source: &Value, target: &Value, wanted: impl Fn(&str) -> bool) -> Value {
     let empty = Map::new();
     let (old_map, new_map) = (
         source.as_object().unwrap_or(&empty),
         target.as_object().unwrap_or(&empty),
     );
-    let mut keys: Vec<&String> = old_map.keys().chain(new_map.keys()).collect();
+    let mut keys: Vec<&String> = old_map
+        .keys()
+        .chain(new_map.keys())
+        .filter(|key| wanted(key))
+        .collect();
     keys.sort();
     keys.dedup();
     let mut patch = json!({ "values": {}, "collections": {} });
@@ -3419,34 +4115,42 @@ pub fn make_patch(source: &Value, target: &Value) -> Value {
             }
             continue;
         };
-        let keyed = |list: Option<&Value>| -> Vec<(String, Value)> {
+        fn keyed<'a>(list: Option<&'a Value>, identity: &str) -> Vec<(String, &'a Value)> {
             list.and_then(Value::as_array)
                 .into_iter()
                 .flatten()
                 .map(|v| {
                     let ident = v
-                        .get(*identity)
+                        .get(identity)
                         .or_else(|| v.get("name"))
                         .and_then(Value::as_str)
                         .unwrap_or("");
-                    (ident.to_string(), v.clone())
+                    (ident.to_string(), v)
                 })
                 .collect()
-        };
-        let (old, new) = (keyed(old), keyed(new));
-        let old_by: BTreeMap<&String, &Value> = old.iter().map(|(k, v)| (k, v)).collect();
+        }
+        // Only what changed is copied into the patch; copying every step to compare them grew with the history.
+        let (old, new) = (keyed(old, identity), keyed(new, identity));
+        let old_by: BTreeMap<&String, &Value> = old.iter().map(|(k, v)| (k, *v)).collect();
         let new_ids: HashSet<&String> = new.iter().map(|(k, _)| k).collect();
         let changed: Map<String, Value> = new
             .iter()
-            .filter(|(k, v)| old_by.get(k) != Some(&v))
-            .map(|(k, v)| (k.clone(), v.clone()))
+            .filter(|(k, v)| old_by.get(k) != Some(v))
+            .map(|(k, v)| (k.clone(), (*v).clone()))
             .collect();
         let removed: Vec<&String> = old
             .iter()
             .map(|(k, _)| k)
             .filter(|k| !new_ids.contains(k))
             .collect();
-        let reordered = old.iter().map(|(k, _)| k).ne(new.iter().map(|(k, _)| k));
+        // Naming the order in every patch that adds a step made a session's history, and every save of it, grow with
+        // the square of its length. It is only named where the changes alone would not give it.
+        let natural = unordered(
+            old.iter().map(|(k, _)| k.as_str()),
+            removed.iter().map(|k| k.as_str()),
+            changed.keys().map(String::as_str),
+        );
+        let reordered = natural.into_iter().ne(new.iter().map(|(k, _)| k.as_str()));
         let order = if reordered {
             json!(new.iter().map(|(k, _)| k).collect::<Vec<_>>())
         } else {
@@ -3488,6 +4192,59 @@ mod tests {
         }
     }
 
+    /// Every saved patch's list order dropped: the Python app names it in each patch, this one only where needed
+    /// (`a_patch_keeps_an_order_only_where_the_changes_alone_would_lose_it`).
+    fn without_orders(saved: &mut Value) {
+        for stack in ["undo", "redo"] {
+            for entry in saved["history"][stack].as_array_mut().into_iter().flatten() {
+                let collections = entry["patch"]["collections"].as_object_mut();
+                for change in collections.into_iter().flat_map(|c| c.values_mut()) {
+                    change.as_object_mut().expect("a change").remove("order");
+                }
+            }
+        }
+    }
+
+    /// A patch names the whole order only when taking out and adding on would not give it, in both directions.
+    #[test]
+    fn a_patch_keeps_an_order_only_where_the_changes_alone_would_lose_it() {
+        let list = |ids: &[&str]| -> Value {
+            json!({ "features": ids.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>() })
+        };
+        let ids = |model: &Model| -> Vec<String> {
+            let features = model.payload["features"].as_array().unwrap();
+            features
+                .iter()
+                .map(|f| f["id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        for (before, after, ordered) in [
+            (&["a", "b"][..], &["a", "b", "c"][..], false),
+            (&["a", "b", "c"], &["a", "b"], false),
+            // Taking `b` out needs no list; putting it back between the others does.
+            (&["a", "b", "c"], &["a", "c"], false),
+            (&["a", "c"], &["a", "b", "c"], true),
+            (&["a", "b", "c"], &["c", "a", "b"], true),
+            (&["a", "b"], &["x", "a", "y"], true),
+        ] {
+            let forward = make_patch(&list(before), &list(after));
+            assert_eq!(
+                !forward["collections"]["features"]["order"].is_null(),
+                ordered,
+                "{before:?} to {after:?}"
+            );
+            let mut model = Model::new(list(before));
+            let back = model.inverse_patch(&forward);
+            model.apply_patch(&forward);
+            assert_eq!(ids(&model), after, "{before:?} to {after:?}");
+            let again = model.inverse_patch(&back);
+            model.apply_patch(&back);
+            assert_eq!(ids(&model), before, "{after:?} back to {before:?}");
+            model.apply_patch(&again);
+            assert_eq!(ids(&model), after, "{before:?} to {after:?} again");
+        }
+    }
+
     /// `engine_oracles.py`: a new box, its top pulled 5 then -3 mm, the second
     /// pull undone, saved by the Python app. The history (undo and redo steps
     /// and the results they pin), geometry and diagnostics must be the same.
@@ -3524,6 +4281,8 @@ mod tests {
         expected["history"].as_object_mut().unwrap().remove("limit");
         without_shas(&mut rust);
         without_shas(&mut expected);
+        without_orders(&mut rust);
+        without_orders(&mut expected);
         assert_eq!(rust["history"], expected["history"]);
         assert_eq!(rust, expected);
         // The body shows the first pull's result again.
@@ -3534,7 +4293,7 @@ mod tests {
         );
     }
 
-    /// `scripts/engine_oracles.py` `new_box`: what the Python app saves for a
+    /// `legacy-python:scripts/engine_oracles.py` `new_box`: what the Python app saves for a
     /// new project with one box. Only the box's B-Rep, written by each app's
     /// own OCCT, may differ.
     #[test]
@@ -3547,6 +4306,8 @@ mod tests {
         let mut expected = python.clone();
         without_shas(&mut rust);
         without_shas(&mut expected);
+        without_orders(&mut rust);
+        without_orders(&mut expected);
         // The undo depth is the user's preference in the Python app.
         expected["history"].as_object_mut().unwrap().remove("limit");
         assert_eq!(rust, expected);

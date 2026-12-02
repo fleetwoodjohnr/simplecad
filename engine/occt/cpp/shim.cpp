@@ -30,6 +30,7 @@
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepGProp.hxx>
 #include <BRepIntCurveSurface_Inter.hxx>
 #include <BRepLProp_SLProps.hxx>
@@ -49,6 +50,7 @@
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
 #include <GCPnts_TangentialDeflection.hxx>
 #include <GC_MakeArcOfCircle.hxx>
 #include <GC_MakeSegment.hxx>
@@ -104,7 +106,7 @@ std::unique_ptr<Shape> owned(const TopoDS_Shape &shape, const char *operation) {
 using ShapeList = NCollection_List<TopoDS_Shape>;
 using AncestorMap = NCollection_IndexedDataMap<TopoDS_Shape, ShapeList, TopTools_ShapeMapHasher>;
 
-// Push/pull is a port of PushPullFeature in simplecad/kernel/operations.py;
+// Push/pull is a port of PushPullFeature in legacy-python:simplecad/kernel/operations.py;
 // the constants, the order of the booleans and the messages are the same, so
 // both engines give the same solid for the same face and distance.
 
@@ -1179,6 +1181,8 @@ double surface_area(const Shape &shape) {
   return properties.Mass();
 }
 
+bool is_display_only(const Shape &shape) { return display_mesh(shape.shape); }
+
 rust::Vec<double> volume_center(const Shape &shape) {
   GProp_GProps properties;
   rust::Vec<double> out;
@@ -1230,7 +1234,7 @@ double volume(const Shape &shape) {
   return props.Mass();
 }
 
-// `split_solid` and `SplitFeature` in simplecad/kernel/split.py.
+// `split_solid` and `SplitFeature` in legacy-python:simplecad/kernel/split.py.
 SplitParts split_solid(const Shape &shape, rust::Slice<const double> point,
                       rust::Slice<const double> normal) {
   if (point.size() != 3 || normal.size() != 3) {
@@ -1334,7 +1338,7 @@ MeshBuffers mesh(const Shape &shape, double deflection, double angle) {
   return out;
 }
 
-// -- Align (simplecad/kernel/align.py): the transforms and face data it reads ----------
+// -- Align (legacy-python:simplecad/kernel/align.py): the transforms and face data it reads ----------
 
 std::unique_ptr<Trsf> trsf_identity() { return std::make_unique<Trsf>(gp_Trsf()); }
 
@@ -1448,6 +1452,91 @@ PlaneFrame plane_frame(const Shape &face_shape) {
 }
 
 // `detect.analyse_cylinder`.
+rust::Vec<SnapData> snap_data(const Shape &shape) {
+  rust::Vec<SnapData> out;
+  const auto add = [&](SnapType kind, const gp_Pnt &p, const gp_Pnt &end, double radius, int face, int edge) {
+    out.push_back({kind, {p.X(), p.Y(), p.Z()}, {end.X(), end.Y(), end.Z()}, radius, face, edge});
+  };
+  ShapeMap vertices;
+  TopExp::MapShapes(shape.shape, TopAbs_VERTEX, vertices);
+  for (int i = 1; i <= vertices.Extent(); ++i) {
+    const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(vertices.FindKey(i)));
+    add(SnapType::Corner, p, p, 0.0, -1, -1);
+  }
+  ShapeMap edges;
+  TopExp::MapShapes(shape.shape, TopAbs_EDGE, edges);
+  for (int i = 1; i <= edges.Extent(); ++i) {
+    const TopoDS_Edge edge = TopoDS::Edge(edges.FindKey(i));
+    if (BRep_Tool::Degenerated(edge)) {
+      continue;
+    }
+    // An edge OCCT cannot measure offers nothing; the others still do.
+    try {
+      const BRepAdaptor_Curve curve(edge);
+      TopoDS_Vertex first, last;
+      TopExp::Vertices(edge, first, last);
+      // A full ring has no middle worth snapping to; its centre is below.
+      if (first.IsNull() || !first.IsSame(last)) {
+        const double length = GCPnts_AbscissaPoint::Length(curve);
+        const GCPnts_AbscissaPoint half(curve, length / 2.0, curve.FirstParameter());
+        if (half.IsDone()) {
+          const gp_Pnt middle = curve.Value(half.Parameter());
+          add(SnapType::Midpoint, middle, middle, 0.0, -1, i - 1);
+        }
+      }
+      if (curve.GetType() == GeomAbs_Line) {
+        add(SnapType::Line, curve.Value(curve.FirstParameter()), curve.Value(curve.LastParameter()), 0.0, -1, i - 1);
+      } else if (curve.GetType() == GeomAbs_Circle) {
+        const gp_Pnt center = curve.Circle().Location();
+        add(SnapType::Center, center, center, curve.Circle().Radius(), -1, i - 1);
+      } else if (curve.GetType() == GeomAbs_Ellipse) {
+        const gp_Pnt center = curve.Ellipse().Location();
+        add(SnapType::Center, center, center, curve.Ellipse().MajorRadius(), -1, i - 1);
+      }
+    } catch (const Standard_Failure &) {
+    }
+  }
+  ShapeMap faces;
+  TopExp::MapShapes(shape.shape, TopAbs_FACE, faces);
+  for (int i = 1; i <= faces.Extent(); ++i) {
+    const TopoDS_Face face = TopoDS::Face(faces.FindKey(i));
+    try {
+      const BRepAdaptor_Surface surface(face);
+      if (surface.GetType() == GeomAbs_Cylinder) {
+        const CylinderData axis = cylinder_data(Shape(face));
+        if (axis.cylindrical) {
+          const gp_Pnt low(axis.origin[0], axis.origin[1], axis.origin[2]);
+          const gp_Pnt high(low.X() + axis.direction[0] * axis.length, low.Y() + axis.direction[1] * axis.length,
+                            low.Z() + axis.direction[2] * axis.length);
+          add(SnapType::Axis, low, high, axis.radius, i - 1, -1);
+        }
+      } else if (surface.GetType() == GeomAbs_Sphere) {
+        const gp_Pnt center = surface.Sphere().Location();
+        add(SnapType::Center, center, center, surface.Sphere().Radius(), i - 1, -1);
+      }
+    } catch (const Standard_Failure &) {
+    }
+  }
+  return out;
+}
+
+rust::Vec<double> closest_point(const Shape &shape, rust::Slice<const double> point) {
+  if (point.size() != 3) {
+    throw std::runtime_error("A point has three coordinates.");
+  }
+  const TopoDS_Vertex from = BRepBuilderAPI_MakeVertex(gp_Pnt(point[0], point[1], point[2]));
+  BRepExtrema_DistShapeShape nearest(from, shape.shape);
+  if (!nearest.IsDone() || nearest.NbSolution() < 1) {
+    throw std::runtime_error("The nearest point could not be found.");
+  }
+  const gp_Pnt found = nearest.PointOnShape2(1);
+  rust::Vec<double> out;
+  for (const double v : {found.X(), found.Y(), found.Z()}) {
+    out.push_back(v);
+  }
+  return out;
+}
+
 CylinderData cylinder_data(const Shape &face_shape) {
   CylinderData out{};
   if (face_shape.shape.IsNull() || face_shape.shape.ShapeType() != TopAbs_FACE) {
@@ -1467,6 +1556,8 @@ CylinderData cylinder_data(const Shape &face_shape) {
   out.radius = cylinder.Radius();
   out.length = std::abs(vmax - vmin);
   out.direction = {direction.X(), direction.Y(), direction.Z()};
+  const gp_Dir zero = cylinder.Position().XDirection();
+  out.x_direction = {zero.X(), zero.Y(), zero.Z()};
   out.origin = {location.X() + direction.X() * vmin, location.Y() + direction.Y() * vmin,
                 location.Z() + direction.Z() * vmin};
   BRepLProp_SLProps props(BRepAdaptor_Surface(face), (umin + umax) / 2.0, (vmin + vmax) / 2.0, 1, 1e-6);
@@ -1682,7 +1773,7 @@ rust::Vec<double> x_extent(const Shape &shape_in) {
   return out;
 }
 
-// -- Combine (BooleanFeature in simplecad/kernel/operations.py) ------------------------
+// -- Combine (BooleanFeature in legacy-python:simplecad/kernel/operations.py) ------------------------
 
 std::unique_ptr<Shapes> shapes_new() { return std::make_unique<Shapes>(); }
 

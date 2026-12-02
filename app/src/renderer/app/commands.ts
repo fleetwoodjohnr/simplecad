@@ -19,6 +19,9 @@ export function formatShortcut(s: string | undefined): string {
           if (k === 'Space') return 'Space'
           if (k === 'Minus') return '-'
           if (k === 'Plus') return '+'
+          // A mouse button, as a shortcut or a binding: Left button, Back button, Button 6.
+          if (['Left', 'Middle', 'Right', 'Back', 'Forward'].includes(k)) return `${k} button`
+          if (/^Button\d+$/.test(k)) return `Button ${k.slice(6)}`
           return k.length === 1 ? k.toUpperCase() : k
         })
         .join(isMac ? '' : '+')
@@ -26,74 +29,12 @@ export function formatShortcut(s: string | undefined): string {
     .join(', ')
 }
 
-export const commands = {
-  newBox: { label: 'New box', shortcut: 'Mod-N' },
-  open: { label: 'Open project', shortcut: 'Mod-O' },
-  save: { label: 'Save', shortcut: 'Mod-S' },
-  saveAs: { label: 'Save As', shortcut: 'Mod-Shift-S' },
-  undo: { label: 'Undo', shortcut: 'Mod-Z' },
-  redo: { label: 'Redo', shortcut: 'Mod-Shift-Z' },
-  fit: { label: 'Fit view', shortcut: 'F' },
-  clear: { label: 'Clear selection' },
-  selectAll: { label: 'Select all', shortcut: 'Mod-A' },
-  delete: { label: 'Delete', shortcut: 'Delete' },
-  shape: { label: 'Shape' },
-  importModel: { label: 'Import', shortcut: 'Mod-I' },
-  pushPull: { label: 'Push/Pull' },
-  stack: { label: 'Stack & Place' },
-  arrange: { label: 'Arrange' },
-  measure: { label: 'Measure' },
-  printCheck: { label: 'Print check' },
-  fitClearance: { label: 'Fit & Clearance' },
-  move: { label: 'Move' },
-  mirror: { label: 'Mirror' },
-  rectangularPattern: { label: 'Rectangular Pattern' },
-  circularPattern: { label: 'Circular Pattern' },
-  scale: { label: 'Scale' },
-  combine: { label: 'Combine' },
-  split: { label: 'Split' },
-  sectionReplace: { label: 'Section Replace' },
-  shell: { label: 'Shell' },
-  draft: { label: 'Draft' },
-  vent: { label: 'Vent' },
-  fillet: { label: 'Fillet' },
-  hinge: { label: 'Hinge' },
-  clipJoint: { label: 'Clip Joint' },
-  threadedConnection: { label: 'Threaded Connection' },
-  midplane: { label: 'Midplane' },
-  planeAtAngle: { label: 'Plane at Angle' },
-  planeThroughPoints: { label: 'Plane through Points' },
-  tangentPlane: { label: 'Tangent Plane' },
-  axis: { label: 'Axis' },
-  point: { label: 'Point' },
-  chamfer: { label: 'Chamfer' },
-  rotate: { label: 'Rotate' },
-  sketch: { label: 'Sketch' },
-  offsetPlane: { label: 'Offset Plane' },
-  extrude: { label: 'Extrude' },
-  revolve: { label: 'Revolve' },
-  sweep: { label: 'Sweep' },
-  loft: { label: 'Loft' },
-  path_pattern: { label: 'Pattern Along Path' },
-  hole: { label: 'Hole' },
-  thread: { label: 'Thread' },
-  matchingPart: { label: 'Matching Part' },
-  text: { label: 'Text' },
-  faceTexture: { label: 'Face Texture' },
-  settings: { label: 'Settings' },
-  slicer: { label: 'Send to slicer' },
-  updates: { label: 'Check for updates' }
-} satisfies Record<string, { label: string; shortcut?: string }>
+export { commands, COMMAND_IDS, DEFAULT_SHORTCUTS, isGlobalCommand, type CommandId } from '@/shared/commands'
+import type { CommandId } from '@/shared/commands'
+import { matchesShortcut as matches } from '@/shared/controls'
 
-export type CommandId = keyof typeof commands
 /** `hint` says what a disabled command is waiting for. */
 export type CommandActions = Record<CommandId, { enabled: boolean; run: () => void; hint?: string }>
 
-export function matchesShortcut(event: KeyboardEvent, shortcut: string): boolean {
-  const keys = shortcut.split('-')
-  const key = keys.at(-1)
-  const modifier = isMac ? event.metaKey : event.ctrlKey
-  const other = isMac ? event.ctrlKey : event.metaKey
-  return key?.toLowerCase() === event.key.toLowerCase() &&
-    !other && !event.altKey && modifier === keys.includes('Mod') && event.shiftKey === keys.includes('Shift')
-}
+/** Whether a key press is `shortcut`, on this machine's modifier. */
+export const matchesShortcut = (event: KeyboardEvent | MouseEvent, shortcut: string) => matches(event, shortcut, isMac)

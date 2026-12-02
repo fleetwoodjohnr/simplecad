@@ -74,13 +74,30 @@ test('cuts the matching thread into the bore of an existing tube, as one undoabl
   // Opened on a round face, it threads that face, and the thread previews before it is cut.
   await expect(match.getByRole('radio', { name: 'Thread a round face' })).toBeChecked()
   await expect(match.getByText(/Cuts a matching M30 thread into the selected round face/)).toBeVisible()
-  await expect(status).toHaveAttribute('data-preview', 'shown')
+  // The thread itself is built for the preview: 4.9 s on CI's Intel Mac, against 5 s allowed by default.
+  await expect(status).toHaveAttribute('data-preview', 'shown', { timeout: 30_000 })
   await match.getByRole('button', { name: 'Cut thread' }).click()
   await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread', 'Tube', 'Matching Thread'])
   await expect(errors(page)).toHaveCount(0)
   await expect(status).not.toHaveText(before!)
   await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(before!)
+
+  // History edits the thread's fit in place, as one step.
+  await toolbar.getByRole('button', { name: 'Redo', exact: true }).click()
+  await expect(status).not.toHaveText(before!)
+  const cut = (await status.textContent())!
+  await page.getByRole('button', { name: 'Edit Matching Thread' }).click()
+  const edit = page.getByRole('form', { name: 'Matching Thread' })
+  await expect(edit.getByLabel('Clearance')).toHaveValue('normal')
+  await edit.getByLabel('Clearance').selectOption('very_loose')
+  await edit.getByRole('button', { name: 'Apply' }).click()
+  await expect(edit).toBeHidden()
+  await expect(status).not.toHaveText(cut)
+  await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread', 'Tube', 'Matching Thread'])
+  await expect(errors(page)).toHaveCount(0)
+  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(status).toHaveText(cut)
 })
 
 /** Moves the pointer about `around` until face `label` (its name in the face list) is what a click would take there. */
@@ -177,7 +194,10 @@ test('Matching Part on a flat face opens Hole set to a threaded hole that fits t
   await more(hole)
   await expect(hole.getByLabel('Style')).toHaveValue('threaded')
   await expect(hole.getByLabel('Thread size')).toHaveValue('M20')
+  // A threaded M20 hole takes the engine over a second; on the slowest runner its preview, then the step, took more
+  // than the default five seconds together. Let the preview finish, then give the step room.
+  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown', { timeout: 30_000 })
   await hole.getByRole('button', { name: 'Apply' }).click()
-  await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread', 'Hole'])
+  await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread', 'Hole'], { timeout: 30_000 })
   await expect(errors(page)).toHaveCount(0)
 })

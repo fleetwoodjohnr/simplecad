@@ -35,6 +35,7 @@ fn a_printed_connector_joint_cuts_both_parts_and_outputs_separate_clips() {
         key_thickness: 0.0,
         key_length: 0.0,
         bump: 0.0,
+        screw: Default::default(),
     };
     let placement = ClipPlacementSpec {
         count: 2,
@@ -43,6 +44,7 @@ fn a_printed_connector_joint_cuts_both_parts_and_outputs_separate_clips() {
         shift: 0.0,
         rotation: 0.0,
         male_on_a: true,
+        survey: false,
     };
     let result = clip_connectors(
         &top,

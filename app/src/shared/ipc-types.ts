@@ -16,8 +16,16 @@ export interface SimpleCadApi {
   /** Writes to the session's file, or asks where; resolves to the file's name, or nothing if cancelled. */
   saveProject(data: Uint8Array, saveAs: boolean): Promise<string | undefined>
   saveExport(data: Uint8Array, format: ExportFormat): Promise<string | undefined>
+  /** Saves a controls profile (`controls.ts`) where asked; resolves to the file's name, or nothing if cancelled. */
+  saveControls(text: string): Promise<string | undefined>
+  /** The text of a controls profile chosen from a file, or nothing if cancelled; its contents are checked by the caller. */
+  openControls(): Promise<{ name: string; text: string } | undefined>
   /** Writes the model as 3MF and opens it in a slicer; resolves to the slicer's name. */
   sendToSlicer(data: Uint8Array): Promise<string>
+  /** Copied parts on the system clipboard, with their names as plain text for other programs; read back, or undefined
+   * when the clipboard holds something else. */
+  writeParts(data: Uint8Array, names: string): Promise<void>
+  readParts(): Promise<Uint8Array | undefined>
   readCalibration(): Promise<Calibration>
   saveCalibration(measured: Pick<Calibration, 'fits' | 'thread'>): Promise<void>
   confirmDiscard(): Promise<boolean>

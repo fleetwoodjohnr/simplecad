@@ -1,7 +1,14 @@
 import { useState } from 'react'
-import type { Preferences } from '@/shared/preferences'
-import { Btn, Modal, inputCls } from '../ui'
+import { SNAP_KINDS, type Preferences, type SnapKind } from '@/shared/preferences'
+import { Btn, Modal, Segmented, inputCls } from '../ui'
+import { ControlsSettings } from './ControlsSettings'
 import { version } from '../../../package.json'
+
+const snapChoices: Record<SnapKind, string> = {
+  vertex: 'Corners', intersection: 'Edge crossings', center: 'Circle and arc centres', reference: 'Construction geometry',
+  origin: 'Origin', midpoint: 'Edge midpoints', face: 'Face centres', part: 'Part centres', axis: 'Cylinder axes',
+  edge: 'Points on edges', grid: 'Grid points', surface: 'Points on faces'
+}
 
 export function PreferencesDialog({ current, onApply, onClose }: {
   current: Preferences
@@ -9,9 +16,20 @@ export function PreferencesDialog({ current, onApply, onClose }: {
   onClose: () => void
 }) {
   const [next, setNext] = useState(current)
+  const [section, setSection] = useState<'general' | 'controls'>('general')
   const set = (patch: Partial<Preferences>) => setNext((previous) => ({ ...previous, ...patch }))
-  return <Modal title="Settings" open onOpenChange={(open) => { if (!open) onClose() }}>
-    <form className="grid gap-3 text-sm" onSubmit={(event) => { event.preventDefault(); onApply(next) }}>
+  // Apply and Cancel sit in the dialog's own footer, which stays while the settings scroll.
+  return <Modal title="Settings" open onOpenChange={(open) => { if (!open) onClose() }} footer={<>
+    <Btn type="button" onClick={onClose}>Cancel</Btn>
+    <Btn type="submit" form="settings" variant="primary">Apply</Btn>
+  </>}>
+    <Segmented label="Settings section" value={section} onChange={setSection}
+      options={[{ value: 'general', label: 'General' }, { value: 'controls', label: 'Controls' }]} />
+    {section === 'controls' && <div className="pt-3">
+      <ControlsSettings controls={next} onChange={(controls) => set(controls)} />
+    </div>}
+    <form id="settings" className="grid gap-3 pt-3 text-sm" onSubmit={(event) => { event.preventDefault(); onApply(next) }}>
+      {section === 'general' && <>
       <label className="grid gap-1">Theme
         <select aria-label="Theme" className={inputCls} value={next.theme}
           onChange={(event) => set({ theme: event.target.value as Preferences['theme'] })}>
@@ -38,6 +56,21 @@ export function PreferencesDialog({ current, onApply, onClose }: {
           onChange={(event) => set({ rotationSnap: Number(event.target.value) })} />
       </label>
       <fieldset className="grid gap-1.5 border-t border-border pt-3">
+        <legend className="pb-1 font-medium">Snapping</legend>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+          {SNAP_KINDS.map((kind) => <label key={kind} className="flex items-center gap-2">
+            <input type="checkbox" checked={!next.snapOff.includes(kind)}
+              onChange={(event) => set({ snapOff: event.target.checked ? next.snapOff.filter((off) => off !== kind) : [...next.snapOff, kind] })} />
+            {snapChoices[kind]}
+          </label>)}
+        </div>
+        <label className="grid gap-1">Snap distance (pixels)
+          <input type="number" min="6" max="60" step="1" className={inputCls} required value={next.snapRadius}
+            onChange={(event) => set({ snapRadius: Number(event.target.value) })} />
+        </label>
+        <p className="text-text-2">Hold Shift while measuring to take the point under the pointer without snapping.</p>
+      </fieldset>
+      <fieldset className="grid gap-1.5 border-t border-border pt-3">
         <legend className="pb-1 font-medium">Updates</legend>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={next.updateCheck} onChange={(event) => set({ updateCheck: event.target.checked })} />
@@ -48,10 +81,7 @@ export function PreferencesDialog({ current, onApply, onClose }: {
           <Btn type="button" size="sm" onClick={() => void window.simplecad.checkForUpdates()}>Check now</Btn>
         </div>
       </fieldset>
-      <div className="flex justify-end gap-2">
-        <Btn type="button" onClick={onClose}>Cancel</Btn>
-        <Btn type="submit" variant="primary">Apply</Btn>
-      </div>
+      </>}
     </form>
   </Modal>
 }

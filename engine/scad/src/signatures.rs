@@ -1,4 +1,4 @@
-//! Cache signatures (`simplecad/core/result_store.py` `signatures`): a hash of
+//! Cache signatures (`legacy-python:simplecad/core/result_store.py` `signatures`): a hash of
 //! each step's recipe, the parameters it reads (transitively), and the
 //! signatures of the steps upstream of it. Equal signatures mean equal results,
 //! so a result either app saved can be reused by the other.
@@ -12,7 +12,8 @@ use crate::project::CACHE_VERSION;
 use crate::pyjson;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// `document.OUTPUT_NAME_INPUTS`: inputs that list output names, hashed by output id.
 const OUTPUT_NAME_INPUTS: &[&str] = &["names", "connector_names"];
@@ -211,6 +212,26 @@ pub fn signatures_after(
     seeded(model, seed)
 }
 
+/// A step's fingerprint and everything it was worked out from. Hashing every step again for each new one made edits
+/// slower as a session grew (54 ms of a 135 ms move at 1,500 steps); comparing these is far cheaper.
+struct Known {
+    feature: Value,
+    parameters: Map<String, Value>,
+    upstream: Map<String, Value>,
+    signature: String,
+}
+
+thread_local! {
+    /// By step ID, the one last worked out. A step that no longer matches is hashed again.
+    // ponytail: never trimmed; a session holds one step's JSON per ID it has seen.
+    static KNOWN: RefCell<HashMap<String, Known>> = RefCell::default();
+}
+
+/// Drops every remembered fingerprint, so the next ones are worked out in full. For tests.
+pub fn forget() {
+    KNOWN.with(|known| known.borrow_mut().clear());
+}
+
 fn seeded(model: &Value, seed: BTreeMap<String, String>) -> Option<BTreeMap<String, String>> {
     let features: Vec<&Value> = model.get("features")?.as_array()?.iter().collect();
     let by_id: BTreeMap<&str, &Value> = features
@@ -251,6 +272,32 @@ fn seeded(model: &Value, seed: BTreeMap<String, String>) -> Option<BTreeMap<Stri
             if by_id.contains_key(dep.as_str()) {
                 visit(dep, by_id, parameters, result, visiting)?;
             }
+        }
+        let upstream_signatures: Map<String, Value> = deps
+            .iter()
+            .map(|d| {
+                (
+                    d.clone(),
+                    Value::String(result.get(d).cloned().unwrap_or_else(|| "missing".into())),
+                )
+            })
+            .collect();
+        // Everything hashed below follows from the step, these and the parameters it reads.
+        let remembered = KNOWN.with(|known| {
+            let known = known.borrow();
+            let known = known.get(id)?;
+            (known.feature == *feature
+                && known.upstream == upstream_signatures
+                && known
+                    .parameters
+                    .iter()
+                    .all(|(name, value)| parameters.get(name).unwrap_or(&Value::Null) == value))
+            .then(|| known.signature.clone())
+        });
+        if let Some(signature) = remembered {
+            result.insert(id.to_string(), signature);
+            visiting.remove(id);
+            return Some(());
         }
         let refs = bindings(feature);
         let output_ids = str_map(feature.get("output_ids"));
@@ -335,25 +382,21 @@ fn seeded(model: &Value, seed: BTreeMap<String, String>) -> Option<BTreeMap<Stri
             .iter()
             .map(|n| (n.clone(), parameters.get(n).cloned().unwrap_or(Value::Null)))
             .collect();
-        let upstream_signatures: Map<String, Value> = deps
-            .iter()
-            .map(|d| {
-                (
-                    d.clone(),
-                    Value::String(result.get(d).cloned().unwrap_or_else(|| "missing".into())),
-                )
-            })
-            .collect();
         let payload = json!({
             "version": CACHE_VERSION,
             "feature": state,
             "parameters": parameters_used,
             "upstream": upstream_signatures,
         });
-        result.insert(
-            id.to_string(),
-            format!("{:x}", Sha256::digest(pyjson::dumps(&payload).as_bytes())),
-        );
+        let signature = format!("{:x}", Sha256::digest(pyjson::dumps(&payload).as_bytes()));
+        let known = Known {
+            feature: feature.clone(),
+            parameters: parameters_used,
+            upstream: upstream_signatures,
+            signature: signature.clone(),
+        };
+        KNOWN.with(|all| all.borrow_mut().insert(id.to_string(), known));
+        result.insert(id.to_string(), signature);
         visiting.remove(id);
         Some(())
     }

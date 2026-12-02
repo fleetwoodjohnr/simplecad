@@ -1,4 +1,4 @@
-; Windows installer for SimpleCAD (Inno Setup 6). Built by packaging/build.py,
+; Windows installer for SimpleCAD (Inno Setup 6). Built by packaging/build.mjs,
 ; which passes AppVersion, SourceDir, IconFile, OutputDir and OutputName.
 #define AppName "SimpleCAD"
 

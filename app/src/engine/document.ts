@@ -1,8 +1,17 @@
+import { createHash, randomUUID } from 'node:crypto'
 import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared/sketch'
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_EDITS, MAX_PROJECT_BYTES, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type SavedStep, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, type AppearanceEdit, type RenameEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { lineUpOffsets } from './lineUp'
+
+/** How many session states either side of the shown one are kept whole, so Undo and Redo near it are immediate.
+ * Each holds its own copy of the model (about 9 MB on a 560-step project), so keeping every one ran large sessions
+ * out of memory. States further off are let go and rebuilt from the engine's undo history when they are reached.
+ * The history itself is never cut. */
+const historyWindow = () => Math.max(1, Number(process.env.SIMPLECAD_HISTORY_WINDOW) || 25)
+const undoDepth = (state: State) => state.project.historyDepth().undo
 
 /** The build plate and overhang limit of SimpleCAD 0.4's bundled default printer. */
 const PLATE = [256, 256]
@@ -12,6 +21,19 @@ const LAYS = [[0, 0, 0], [90, 0, 0], [180, 0, 0], [270, 0, 0], [0, 90, 0], [0, 2
 const SEVERITY = { ok: 0, note: 1, warning: 2 }
 
 export { combine, type PartDisplay } from '../shared/display'
+
+/** `step` naming the replayed session's steps wherever it named the recorded one's, inside text too. Step IDs are
+ * `f` and 32 hex digits. */
+const renamed = (step: Step, ids: Map<string, string>): Step =>
+  JSON.parse(JSON.stringify(step).replace(/f[0-9a-f]{32}/g, (id) => ids.get(id) ?? id)) as Step
+
+/** A delete as the session records it. */
+const deletion = (target: DeleteTarget, dependents?: DependentChoice): DeleteEdit | DeleteStepEdit => 'deleteStepId' in target
+  ? { deleteStepId: target.deleteStepId, dependents: dependents! }
+  : { deleteBodies: target.deleteBodies, deleteGroup: target.deleteGroup, dependents }
+
+const baseKey = (session: string, source: Source, historyOffset: number, edits: Step[]) =>
+  createHash('sha256').update(JSON.stringify([session, source, historyOffset, edits])).digest('hex')
 
 export interface Shape {
   /** The engine's shape behind this wrapper: a step hands back an unchanged body's shape in a new wrapper. */
@@ -24,13 +46,30 @@ export interface Shape {
   placement(): number[]
   /** The optimal bounding box: min x, y, z then max x, y, z. */
   bounds(): number[]
+  /** The geometry's own low and high corner, exact however finely the part is drawn. */
+  extents(): number[]
   /** Whether a face is a hole (true) or a shaft (false); null for a face that is not cylindrical. */
   isHole(face: number): boolean | null
+  /** Face `face` as a round hole's wall: its radius and axis. */
+  bore(face: number): { radius: number; point: number[]; direction: number[] } | null
+  /** Whether some round hole of this radius has its axis along `direction` through `point`. */
+  hasBore(radius: number, point: number[], direction: number[]): boolean
+  /** Whether some face has this centre and area. */
+  hasFace(center: number[], area: number): boolean
+  /** The points it offers for snapping, from the exact geometry. */
+  snapPoints(): SnapCandidate[]
+  /** The point of one of its faces or edges nearest `point`, on the exact geometry. */
+  closestPoint(face: number | undefined, edge: number | undefined, point: number[]): number[]
 }
 
 /** A body at one point in the history. `shape` is null when the file had no readable geometry for it. */
 export interface Body { name: string; shape: Shape | null; id?: string; visible?: boolean }
 /** The saved project at one point in the history (the addon's `Project`). */
+type StackRequest = Omit<StackSettings, 'view'> & {
+  movingName: string; movingFace: number; targetName: string; targetFace: number
+  viewDirection?: number[]; viewUp?: number[]
+}
+
 export interface Project {
   sketchDraft(id: string): string
   solveSketch(recipe: string): SketchSolution
@@ -48,7 +87,18 @@ export interface Project {
     inputs: string, shown: { id?: string; name: string; shape: Shape }[]): State
   group(members: string[]): Project
   ungroup(name: string): Project
+  /** How each part looks, where it was set. */
+  appearances(): { name: string; color?: string | null; opacity?: number | null }[]
+  setAppearance(change: { names: string[]; color?: string; resetColor: boolean; opacity?: number; resetOpacity: boolean }): Project
+  renameBody(old: string, to: string, shown: { id?: string; name: string; shape: Shape }[]): State
   deleteBodies(bodies: string[], group: string | undefined, shown: { id?: string; name: string; shape: Shape }[]): State
+  /** What deleting these bodies, or History step `step`, would do to the steps that use them, with each choice carried
+   * out (`deleted`, `kept`); null when no step does. */
+  deletePlan(bodies: string[], group: string | undefined, step: string | undefined,
+    shown: { id?: string; name: string; shape: Shape }[]): (DeletePlan & { deleted: State; kept?: State | null }) | null
+  /** Deletes, deleting the steps that use what goes too, or with `keep` keeping what they built. */
+  deleteWith(bodies: string[], group: string | undefined, step: string | undefined, keep: boolean,
+    shown: { id?: string; name: string; shape: Shape }[]): State
   addEdgeFinish(kind: string, body: string, edges: number[], value: string, shown: { id?: string; name: string; shape: Shape }[]): State
   addHinge(fixed: string, edge: number, swinging: string, inputs: string, shown: { id?: string; name: string; shape: Shape }[]): State
   addClipJoint(bodyA: string, faceA: number, bodyB: string, faceB: number, inputs: string, shown: { id?: string; name: string; shape: Shape }[]): State
@@ -56,15 +106,20 @@ export interface Project {
   importModel(data: Uint8Array, name: string, format: string, limit: number, visible: Shape[]): { project: Project; bodies: Body[] }
   pushPull(body: string, shape: Shape, face: number, distance: number): { project: Project; shape: Shape }
   addFaceFeature(shape: Shape, request: { kind: FaceOperation['faceOperation']; body: string; face: number
-    inputs: FaceOperation['settings']; position?: Vec3; target?: { name: string; shape: Shape } }): { project: Project; shape: Shape }
-  place(moving: Shape, target: Shape, request: Omit<StackSettings, 'view'> & {
-    movingName: string; movingFace: number; targetName: string; targetFace: number
-    viewDirection?: number[]; viewUp?: number[]
-  }): { project: Project; shape: Shape; note?: string | null }
+    inputs: FaceOperation['settings']; position?: Vec3; target?: { name: string; shape: Shape }; also?: number[] }): { project: Project; shape: Shape; note?: string | null }
+  place(moving: Shape, target: Shape, request: StackRequest): { project: Project; shape: Shape; note?: string | null }
+  stackContact(parts: Shape[], target: Shape, targetFace: number, concentric: boolean): { part: number; face: number }
+  connectFaces(first: Shape, second: Shape, threaded: boolean): number[] | null
+  copyParts(items: string[], shown: { id?: string; name: string; shape: Shape }[]): { data: Uint8Array; solid: string[] }
+  addStack(request: StackRequest, also: string[], shown: { id?: string; name: string; shape: Shape }[]): State
   transform(body: string, shape: Shape, request: Transform): { project: Project; shape: Shape }
   /** The file, with the newest `undone` steps taken back and kept to redo. */
   save(undone: number): Uint8Array
   steps(): Omit<StepInfo, 'undone'>[]
+  /** The IDs of the steps this has and `earlier` does not, in order. */
+  stepsSince(earlier: Project): string[]
+  /** This with the steps recorded since `earlier` made one Undo, called `label`. */
+  groupedSince(earlier: Project, label: string): Project
   historyDepth(): { undo: number; redo: number }
   moveHistory(offset: number, shown: { id?: string; name: string; shape: Shape }[]): State
   /** Decodes the saved results a rebuild reuses; changes nothing. */
@@ -87,10 +142,31 @@ function initialState({ bodies, visible, project }: Opened): State {
   return { bodies: bodies.map((body, index) => ({ ...body, visible: visible[index] })), project }
 }
 
+/** A saved copy of one point of the session, kept so a restarted engine need not replay the edits before it.
+ * `data` is the file `snapshot` writes when the newest point is shown. */
+export interface Base { data: Uint8Array; meta: BaseMeta }
+export interface BaseMeta {
+  /** Of the session, its source and the edits the copy holds. */
+  key: string
+  edits: number
+  /** The undo depth of every point up to the copy's own, relative to it. */
+  depths: number[]
+}
+
 export class EngineDocument {
+  /** This opened document, which a restarted engine carries on. */
+  private session: string = randomUUID()
+  /** How many edits the kept base holds; 0 when none is kept. */
+  private based = 0
   private source: Source = { kind: 'box' }
-  /** The point where editing began and the points created in this session. */
-  private states: State[]
+  /** The point where editing began and the points created in this session; those far from the shown one are let go
+   * (`trim`). The first and the newest are always kept. */
+  private states: (State | undefined)[]
+  /** The engine's undo depth of each state let go. One session step can be several engine steps (moving several
+   * parts records one for each), so this, not the number of session steps, says how far away it is. */
+  private depths: number[] = []
+  /** States whose engine redo history leads to steps a later edit replaced. Nothing is rebuilt by redoing from one. */
+  private stale = new WeakSet<State>()
   /** The displayed point when moving outside the range of session edits. */
   private inherited?: State
   /** The history point last saved, so the window knows what is unsaved. */
@@ -103,12 +179,16 @@ export class EngineDocument {
   private notes: string[] = []
   // View overrides follow the saved body's ID, or the session-local name for new shapes.
   private visibility = new Map<string, boolean>()
+  /** While `restore` replays a step: the bodies that were hidden when it was made, by index. */
+  private replayHidden?: Set<number>
   private savedBodyIds = new Set<string>()
   private previewResult?: { step: Step; state: State }
+  /** The two ways of the delete being asked about, already carried out. */
+  private planned: { step: Step; state: State }[] = []
   // A shape never changes, so its mesh is made once: undo, redo, previews and showing a body re-mesh only what changed.
   // Kept by the engine's shape, not the wrapper, since every step returns new wrappers; an entry holds its shape, so
   // its key can't be reused while it is kept, and entries no state can show again are dropped as the history moves.
-  private displays = new Map<number, { shape: Shape; display: PartDisplay }>()
+  private displays = new Map<number, { shape: Shape; display: PartDisplay; snaps?: SnapCandidate[] }>()
   /** The latest displays of partner geometries, with their shapes (kept alive, so their numbers are not reused). */
   private partners = new Map<number, { shape: Shape; placement: number[]; display: PartDisplay }>()
   private stepLists = new WeakMap<Project, Omit<StepInfo, 'undone'>[]>()
@@ -116,7 +196,9 @@ export class EngineDocument {
 
   constructor(
     private newBox: () => Opened,
-    private read: (data: Uint8Array) => Opened
+    private read: (data: Uint8Array) => Opened,
+    /** Called when the kept base stops being part of this session. */
+    private dropBase: () => void = () => {}
   ) {
     this.states = [initialState(newBox())]
   }
@@ -124,13 +206,18 @@ export class EngineDocument {
   model(): ModelResult {
     const { bodies } = this.current
     const started = performance.now()
+    const looks = new Map(this.current.project.appearances().map((look) => [look.name, look]))
     const parts = this.parts(bodies)
     this.lastParts = parts
     const shape = combine(parts)
     if (process.env.SIMPLECAD_TIMING) console.error(`[timing] engine shown in ${Math.round(performance.now() - started)} ms`)
     return {
       shape,
-      bodies: bodies.map((b): BodyInfo => ({ name: b.name, visible: this.isVisible(b), empty: !b.shape, ...this.bodySteps().get(b.name) })),
+      bodies: bodies.map((b): BodyInfo => {
+        const look = looks.get(b.name)
+        return { name: b.name, key: this.visibilityKey(b), visible: this.isVisible(b), empty: !b.shape, ...this.bodySteps().get(b.name),
+          ...(look?.color ? { color: look.color } : {}), ...(look?.opacity ? { opacity: look.opacity } : {}) }
+      }),
       unsaved: this.unsaved,
       canUndo: this.canStep(-1),
       canRedo: this.canStep(1),
@@ -158,37 +245,130 @@ export class EngineDocument {
   reset(revision: number): ModelResult {
     this.checkRevision(revision)
     this.install({ kind: 'box' }, this.newBox())
+    this.forgetBase()
     return this.model()
   }
 
   /** After an engine restart: the window's last checkpoint, with the file's bytes when it came from one. */
-  restore(checkpoint: Checkpoint, data?: Uint8Array, imported: ImportSource[] = []): ModelResult {
+  restore(checkpoint: Checkpoint, data?: Uint8Array, imported: ImportSource[] = [], kept?: Base): ModelResult {
+    const steps = this.replay(checkpoint, data, imported, kept)
+    let next
+    while (!(next = steps.next()).done);
+    return next.value
+  }
+
+  /** `restore`, pausing after each replayed edit: states let go are only freed on a later turn of the event loop, so
+   * a long replay run in one go held every one of them. */
+  *replay(checkpoint: Checkpoint, data?: Uint8Array, imported: ImportSource[] = [], kept?: Base): Generator<void, ModelResult> {
     if (this.revision !== 0) throw new Error('This session is already open.')
     if (checkpoint.source.kind === 'file' && !data) throw new Error('Open the project again to keep editing it.')
     const opened = checkpoint.source.kind === 'box' ? this.newBox() : this.read(data!)
     const { cursor, historyOffset, saved, shown } = checkpoint
     const initial = initialState(opened)
     const base = historyOffset ? this.moveInherited(initial, historyOffset) : initial
-    const states = [base]
+    let states: (State | undefined)[] = [base]
+    const depths: number[] = []
+    // Replay starts at the kept base when it is this session's; the points before it are rebuilt when reached.
+    const resumed = kept && this.resume(kept, checkpoint, base)
+    const start = resumed ? kept.meta.edits : 0
+    if (resumed) {
+      states = [base, ...Array<undefined>(start - 1), resumed]
+      for (let i = 1; i < start; i++) depths[i] = undoDepth(resumed) + kept.meta.depths[i]
+    }
     const sources = new Map(imported.map(({ importId, data }) => [importId, data]))
-    for (const step of checkpoint.edits) states.push(this.execute(states[states.length - 1], step, sources))
-    const inherited = states[cursor] ? undefined : this.moveInherited(base, cursor)
+    const window = historyWindow()
+    // Replayed steps get new IDs from the engine, and later edits follow them: old ID to new.
+    const renames = new Map<string, string>()
+    const replayed: Step[] = []
+    for (const recorded of checkpoint.edits.slice(start)) {
+      const step = renames.size ? renamed(recorded, renames) : recorded
+      this.replayHidden = new Set(step.hidden)
+      try {
+        const before = states[states.length - 1]!
+        const state = this.execute(before, step, sources)
+        states.push(state)
+        const made = state.project.stepsSince(before.project)
+        recorded.made?.forEach((id, i) => { if (made[i] && made[i] !== id) renames.set(id, made[i]!) })
+        replayed.push(made.length ? { ...step, made } : step)
+      } finally {
+        this.replayHidden = undefined
+      }
+      const old = states.length - 2 - window
+      if (old > 0 && states[old]) {
+        depths[old] = undoDepth(states[old]!)
+        states[old] = undefined
+      }
+      yield
+    }
+    let inherited: State | undefined
+    if (cursor >= 0 && cursor < states.length) {
+      if (!states[cursor]) {
+        const newest = states[states.length - 1]!
+        states[cursor] = this.moveInherited(newest, depths[cursor] - undoDepth(newest))
+      }
+    } else inherited = this.moveInherited(base, cursor)
+    if (checkpoint.edits.length) this.markStale([base])
     this.install(checkpoint.source, opened)
     this.states = states
+    this.depths = depths
     this.inherited = inherited
-    this.edits = checkpoint.edits
+    this.edits = [...checkpoint.edits.slice(0, start), ...replayed]
     this.cursor = cursor
     this.historyOffset = historyOffset
     this.saved = saved
     this.visibility = new Map(shown)
     this.imports = sources
+    this.session = checkpoint.session ?? this.session
+    if (resumed) this.based = start
+    else this.forgetBase()
     return this.model()
+  }
+
+  private resume({ data, meta }: Base, checkpoint: Checkpoint, first: State): State | undefined {
+    try {
+      const { session, source, historyOffset, edits } = checkpoint
+      if (!session || !(meta.edits > 0 && meta.edits <= edits.length) || meta.depths.length !== meta.edits + 1 ||
+          meta.key !== baseKey(session, source, historyOffset, edits.slice(0, meta.edits))) return
+      const state = initialState(this.read(data))
+      return undoDepth(state) + meta.depths[0] === undoDepth(first) ? state : undefined
+    } catch {
+      // Unreadable: every edit is replayed instead.
+      return
+    }
+  }
+
+  /** What to keep beside `snapshot()` as a base; nothing unless the newest point of this session is shown. */
+  baseMeta(): BaseMeta | undefined {
+    const edits = this.edits.length
+    if (!edits || this.inherited || this.cursor !== edits) return
+    const newest = undoDepth(this.states[edits]!)
+    return { key: baseKey(this.session, this.source, this.historyOffset, this.edits), edits,
+      depths: Array.from({ length: edits + 1 }, (_, i) => {
+        const state = this.states[i]
+        return (state ? undoDepth(state) : this.depths[i]) - newest
+      }) }
+  }
+
+  /** How many edits the base holds; after a restart, how many did not need replaying. */
+  get keptEdits() {
+    return this.based
+  }
+
+  /** The base for `meta` is written. */
+  keptBase(meta: BaseMeta) {
+    this.based = meta.edits
+  }
+
+  private forgetBase() {
+    this.based = 0
+    this.dropBase()
   }
 
   /** A recovered file is work never saved: it opens unsaved. */
   open(data: Uint8Array, name: string, revision: number, recovered = false): ModelResult {
     this.checkRevision(revision)
     this.install({ kind: 'file', name }, this.read(data), recovered ? null : 0)
+    this.forgetBase()
     return this.model()
   }
 
@@ -201,28 +381,103 @@ export class EngineDocument {
     return this.model()
   }
 
-  preview(edit: PullEdit | StackEdit | FaceEdit | SavedStepEdit | TransformEdit | SketchSolidEdit | ShapeEdit | BodyOperationEdit | EdgeFinishEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | ArrangeEdit | SectionReplaceEdit, revision: number): DisplayShape {
+  preview(edit: PullEdit | StackEdit | FaceEdit | SavedStepEdit | TransformEdit | SketchSolidEdit | ShapeEdit | BodyOperationEdit | EdgeFinishEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit, revision: number): DisplayShape {
     this.checkRevision(revision)
+    if ('lineUp' in edit) {
+      const step = this.lineMoves(edit)
+      const bodies = step.lineMoves.length ? this.prepare(step).bodies : this.current.bodies
+      return { ...this.show(bodies), moved: step.lineMoves.map((move) => move.body) }
+    }
     const step = 'transform' in edit ? { body: edit.body, transform: edit.transform } :
       'bodyOperation' in edit ? this.bodyOperation(edit) :
       'edgeFinish' in edit ? { edgeFinish: edit.edgeFinish, edges: edit.edges, value: edit.value } :
       'hinge' in edit ? { hinge: edit.hinge } :
-      'clipJoint' in edit ? { clipJoint: edit.clipJoint } :
+      'clipJoint' in edit ? this.rated(edit) :
       'threadedConnection' in edit ? { threadedConnection: edit.threadedConnection } :
       'arrange' in edit ? { ...edit, preview: true } as ArrangeEdit :
       'sectionTarget' in edit ? { sectionTarget: edit.sectionTarget, sectionReplacement: edit.sectionReplacement, inputs: edit.inputs } :
-      'editStepId' in edit ? this.resolveStepSettings(edit) :
+      'editStepId' in edit ? this.rated(this.resolveStepSettings(edit)) :
       'sketchSolid' in edit ? { sketchSolid: edit.sketchSolid } :
-      'shapeKind' in edit ? { shapeKind: edit.shapeKind, values: edit.values } : this.resolve(edit)
+      'shapeKind' in edit ? { shapeKind: edit.shapeKind, values: edit.values } : this.ratedHole(this.resolve(edit))
     const state = this.prepare(step)
-    const shape = this.show(state.bodies)
+    const shown = this.show(state.bodies)
+    const shape = 'moving' in step ? { ...shown, contact: this.displayFace(step.moving, state.bodies) } : shown
     if (!state.stepNote) return shape
-    const parsed = JSON.parse(state.stepNote) as Omit<ArrangementNote, 'marked'> | { placement: PlacementNote }
+    const parsed = JSON.parse(state.stepNote) as Omit<ArrangementNote, 'marked'> | { placement: PlacementNote } | { joints: JointNote } | { round: RoundNote }
     if ('placement' in parsed) return { ...shape, placement: parsed.placement }
+    if ('joints' in parsed) return { ...shape, joints: parsed.joints }
+    if ('round' in parsed) return { ...shape, round: parsed.round }
     const note = parsed
     const problems = new Set(note.problems.map((problem) => problem.name))
     const marked = this.shown(state.bodies).flatMap(({ body }) => problems.has(state.bodies[body].name) ? [body] : [])
     return { ...shape, arrangement: { ...note, marked } }
+  }
+
+  /** The chosen parts as a copy to paste: a project holding them and their history, with their names, and those that
+   * come as solids. */
+  copyParts(revision: number, bodies: number[]): CopiedParts {
+    this.checkRevision(revision)
+    const names = bodies.map((index) => {
+      const body = this.current.bodies[index]
+      if (!body?.shape) throw new Error('Choose parts with geometry to copy.')
+      return body.name
+    })
+    const { data, solid } = this.current.project.copyParts(names, this.shapes(this.current.bodies))
+    return { data, names, solid }
+  }
+
+  /** The display faces Connect would join `bodies` on, or null when none can be told. */
+  connectFaces(revision: number, bodies: [number, number], threaded: boolean): [number, number] | null {
+    this.checkRevision(revision)
+    const current = this.current.bodies
+    const [first, second] = bodies.map((body) => {
+      const shape = current[body]?.shape
+      if (!shape) throw new Error('Choose two parts with geometry to connect.')
+      return shape
+    })
+    const found = this.current.project.connectFaces(first, second, threaded)
+    if (!found) return null
+    const faces = bodies.map((body, i) => this.displayFace({ body, face: found[i] }, current))
+    return faces[0] === undefined || faces[1] === undefined ? null : [faces[0], faces[1]]
+  }
+
+  /** What deleting `target` would do to the steps that use it, or null when nothing does. Changes nothing. */
+  deletePlan(revision: number, target: DeleteTarget): DeletePlan | null {
+    this.checkRevision(revision)
+    const { bodies, project } = this.current
+    const found = 'deleteStepId' in target
+      ? project.deletePlan([], undefined, target.deleteStepId, this.shapes(bodies))
+      : project.deletePlan(this.bodyNames(bodies, target.deleteBodies), target.deleteGroup, undefined, this.shapes(bodies))
+    if (!found) return null
+    const { deleted, kept, ...plan } = found
+    // Taking either choice reuses its result: on a large project, working it out again takes seconds.
+    this.planned = ([['delete', deleted], ['keep', kept]] as const).flatMap(([dependents, state]) =>
+      state ? [{ step: deletion(target, dependents), state: this.rebuiltState(state) }] : [])
+    return plan
+  }
+
+  private bodyNames(bodies: Body[], indices: number[]) {
+    return indices.map((index) => {
+      if (!bodies[index]) throw new Error('Select a body to delete.')
+      return bodies[index].name
+    })
+  }
+
+  /** Part `body`'s points to snap to, worked out once per shape, when the window first points at it. */
+  snapPoints(revision: number, body: number): SnapCandidate[] {
+    this.checkRevision(revision)
+    const shape = this.current.bodies[body]?.shape
+    if (!shape) return []
+    this.display(shape)
+    return this.displays.get(shape.key)!.snaps ??= shape.snapPoints()
+  }
+
+  closestPoint(revision: number, face: number | undefined, edge: number | undefined, point: Vec3): Vec3 {
+    this.checkRevision(revision)
+    const pick: { body: number; face?: number; edge?: number } = face !== undefined ? this.pick(face) : this.pickEdge(edge!)
+    const shape = this.current.bodies[pick.body]?.shape
+    if (!shape) throw new Error('Select a body with geometry.')
+    return shape.closestPoint(pick.face, pick.edge, point) as Vec3
   }
 
   readSketch(revision: number, id: string) {
@@ -247,6 +502,54 @@ export class EngineDocument {
   }
 
   /** Which faces are holes (true), shafts (false) or not round (null): the bar offers a threaded pair from it. */
+  /** The Hole steps that made the round hole whose wall is `face`: each is tried a little wider, and is the one when the
+   * wall is replaced by a wider one on the same axis. Nothing if it isn't a hole's wall, or no Hole step made it. */
+  holeSteps(revision: number, face: number): HoleWall {
+    this.checkRevision(revision)
+    const pick = this.pick(face)
+    const wall = this.current.bodies[pick.body]?.shape?.bore(pick.face)
+    if (!wall) return { steps: [], point: [0, 0, 0], direction: [0, 0, 1] }
+    const wider = `${Math.round((2 * wall.radius + 0.004) * 1e6) / 1e6} mm`
+    // A rebuild each, and a part with a hole step can take seconds: a step whose size is a plain number can only be the
+    // one that made this wall if it is the wall's own (a threaded hole's wall is not its size).
+    const plain = (text?: string) => /^\s*\d+(\.\d+)?\s*(mm)?\s*$/.test(text ?? '') ? parseFloat(text!) : undefined
+    const candidates = this.steps().filter((step) => !step.undone && step.kind === 'hole' && step.faceSettings).filter((step) => {
+      const size = plain(step.faceSettings!.diameter)
+      return size === undefined || step.faceSettings!.style === 'threaded' || Math.abs(size / 2 - wall.radius) < 1e-3
+    })
+    const steps = candidates.filter((step) => {
+      try {
+        const tried = this.current.project.editStepSettings(step.id, { diameter: wider }, this.shapes(this.current.bodies))
+        return tried.bodies.some((body) => body.shape?.hasBore(wall.radius + 0.002, wall.point, wall.direction))
+      } catch {
+        // A step that can't be tried at that size isn't offered; the others still are.
+        return false
+      }
+    }).map((step) => step.id)
+    return { steps, point: wall.point, direction: wall.direction }
+  }
+
+  /** Whether Texture step `stepId` made face `face` what it is: the step is tried at another size, and is the one when
+   * the face as clicked is no longer there. A step that fails when tried says nothing (steps after it failing is only
+   * what depending on it looks like). One step at a time, so the engine isn't held for all of them at once. */
+  isTextureOf(revision: number, face: number, stepId: string): boolean {
+    this.checkRevision(revision)
+    const pick = this.pick(face)
+    const shape = this.current.bodies[pick.body]?.shape
+    const clicked = shape && this.display(shape).faces[pick.face]
+    const step = this.steps().find((each) => each.id === stepId && !each.undone && each.kind === 'face_texture')
+    if (!clicked || !step?.faceSettings?.size) return false
+    try {
+      const tried = this.current.project.editStepSettings(step.id, { size: `(${step.faceSettings.size}) * 1.1` }, this.shapes(this.current.bodies))
+      const own = tried.project.steps().find((each) => each.id === step.id)
+      if (!own || own.state === 'failed' || own.state === 'needs_attention') return false
+      return !tried.bodies.some((body) => body.shape?.hasFace(clicked.center, clicked.area))
+    } catch {
+      // A step that can't be tried isn't offered; the others still are.
+      return false
+    }
+  }
+
   roundFaces(revision: number, faces: number[]) {
     this.checkRevision(revision)
     return faces.map((face) => {
@@ -262,9 +565,11 @@ export class EngineDocument {
   }
 
   meshParts(revision: number) {
+    // A 3MF carries each part's colour and opacity; the other formats leave them out.
+    const looks = new Map(this.current.project.appearances().map((look) => [look.name, look]))
     return this.exportShapes(revision).map(({ name, shape }) => {
       const { positions, indices } = this.display(shape)
-      return { name, positions, indices }
+      return { name, positions, indices, color: looks.get(name)?.color ?? undefined, opacity: looks.get(name)?.opacity ?? undefined }
     })
   }
 
@@ -277,11 +582,20 @@ export class EngineDocument {
   /** What `save` writes, whatever the window last saw: for autosave. */
   snapshot(): Uint8Array {
     const newest = this.states.length - 1
+    const last = this.states[newest]!
+    // How far the shown point is behind the newest, in engine steps.
+    const behind = () => undoDepth(last) - undoDepth(this.current)
     if (newest > 0 && (this.cursor < 0 || this.edits.slice(this.cursor).some((step) => 'repairStepId' in step || 'keepStepId' in step || 'editStepId' in step || 'sketchDraft' in step || 'sketchSolid' in step))) {
-      return this.moveInherited({ ...this.states[newest], bodies: this.current.bodies }, this.cursor - newest).project.save(0)
+      const offset = -behind()
+      return (offset ? this.moveInherited({ ...last, bodies: this.current.bodies }, offset) : last).project.save(0)
     }
     if (this.inherited) return this.current.project.save(0)
-    return this.states[newest].project.save(newest - this.cursor)
+    return last.project.save(behind())
+  }
+
+  /** Changes with everything that changes the model. */
+  get version() {
+    return this.revision
   }
 
   get unsaved() {
@@ -296,11 +610,10 @@ export class EngineDocument {
     return this.model()
   }
 
-  apply(edit: PullEdit | StackEdit | FaceEdit | ShapeEdit | ImportRequest | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | UngroupEdit | DeleteEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit, revision: number): ModelResult {
+  apply(edit: PullEdit | StackEdit | FaceEdit | ShapeEdit | ImportRequest | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | UngroupEdit | AppearanceEdit | RenameEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit, revision: number): ModelResult {
     this.checkRevision(revision)
     if (('distance' in edit && edit.distance === 0) || ('editStepId' in edit && !Object.keys(edit.changes).length)) return this.model()
     const fork = this.inherited !== undefined
-    if (!fork && this.cursor >= MAX_EDITS) throw new Error('This modeling session has reached its history limit.')
     let step: Step
     const retained = fork ? [] : this.edits.slice(0, this.cursor)
     const current = this.current
@@ -323,7 +636,9 @@ export class EngineDocument {
     } else if ('keepStepId' in edit) {
       step = { keepStepId: edit.keepStepId }
     } else if ('editStepId' in edit) {
-      step = this.resolveStepSettings(edit)
+      // Asking how the spots rate, and looking at the parts apart, are only ever a preview's.
+      const { apart: _, spots: __, ...changes } = edit.changes
+      step = this.resolveStepSettings({ editStepId: edit.editStepId, changes })
     } else if ('sketchDraft' in edit) {
       step = { sketchDraft: edit.sketchDraft }
     } else if ('sketchSolid' in edit) {
@@ -335,7 +650,8 @@ export class EngineDocument {
     } else if ('hinge' in edit) {
       step = { hinge: edit.hinge }
     } else if ('clipJoint' in edit) {
-      step = { clipJoint: edit.clipJoint }
+      const { apart: _, ...inputs } = edit.clipJoint.inputs
+      step = { clipJoint: { ...edit.clipJoint, inputs } }
     } else if ('threadedConnection' in edit) {
       step = { threadedConnection: edit.threadedConnection }
     } else if ('edgeFinish' in edit) {
@@ -348,6 +664,9 @@ export class EngineDocument {
       step = { threadGauges: edit.threadGauges }
     } else if ('moveBodies' in edit) {
       step = { moveBodies: edit.moveBodies, offset: edit.offset }
+    } else if ('lineUp' in edit) {
+      step = this.lineMoves(edit)
+      if (!step.lineMoves.length) throw new Error('Already lined up.')
     } else if ('sectionTarget' in edit) {
       step = { sectionTarget: edit.sectionTarget, sectionReplacement: edit.sectionReplacement, inputs: edit.inputs }
     } else if ('arrange' in edit) {
@@ -356,14 +675,23 @@ export class EngineDocument {
       step = { construction: edit.construction, faces: edit.faces, edges: edit.edges, inputs: edit.inputs }
     } else if ('ungroup' in edit) {
       step = { ungroup: edit.ungroup }
-    } else if ('deleteBodies' in edit) {
-      step = { deleteBodies: edit.deleteBodies, deleteGroup: edit.deleteGroup }
+    } else if ('appearance' in edit) {
+      step = { appearance: edit.appearance, color: edit.color, opacity: edit.opacity }
+    } else if ('rename' in edit) {
+      step = { rename: edit.rename, to: edit.to }
+    } else if ('deleteBodies' in edit || 'deleteStepId' in edit) {
+      step = deletion(edit, edit.dependents)
     } else {
       step = 'shapeKind' in edit ? { shapeKind: edit.shapeKind, values: edit.values } : this.resolve(edit)
     }
     const state = 'importId' in step ? this.execute(current, step, sources) : this.prepare(step)
+    this.markStale([...(fork ? [] : this.states.slice(0, this.cursor)), current])
     this.imports = sources
-    this.edits = [...retained, step]
+    // Its edits are about to be replaced: a restart must not start from it, even should the same edits be made again.
+    if (retained.length < this.based) this.forgetBase()
+    const hidden = current.bodies.flatMap((body, i) => this.isVisible(body) ? [] : [i])
+    const made = state.project.stepsSince(current.project)
+    this.edits = [...retained, { ...step, ...(hidden.length ? { hidden } : {}), ...(made.length ? { made } : {}) }]
     // The saved point is gone from the history once a new step replaces what followed it.
     if (this.saved !== null && this.saved > this.cursor) this.saved = null
     if (fork) {
@@ -384,7 +712,11 @@ export class EngineDocument {
     if (this.canStep(direction)) {
       const next = this.cursor + direction
       const started = performance.now()
-      this.inherited = this.states[next] ? undefined : this.moveInherited(this.current, direction)
+      if (next >= 0 && next < this.states.length) {
+        // A state of this session, rebuilt from the engine's history if it was let go.
+        this.states[next] ??= this.rebuild(next)
+        this.inherited = undefined
+      } else this.inherited = this.moveInherited(this.current, direction)
       if (process.env.SIMPLECAD_TIMING) console.error(`[timing] engine history moved in ${Math.round(performance.now() - started)} ms`)
       this.cursor = next
       this.advance()
@@ -393,13 +725,15 @@ export class EngineDocument {
   }
 
   private checkpoint(): Checkpoint {
-    return { source: this.source, edits: this.edits, cursor: this.cursor, historyOffset: this.historyOffset,
+    return { session: this.session, source: this.source, edits: this.edits, cursor: this.cursor, historyOffset: this.historyOffset,
       shown: [...this.visibility], saved: this.saved }
   }
 
   private install(source: Source, opened: Opened, saved: number | null = 0) {
+    this.session = randomUUID()
     this.source = source
     this.states = [initialState(opened)]
+    this.depths = []
     this.inherited = undefined
     this.saved = saved
     this.edits = []
@@ -415,14 +749,35 @@ export class EngineDocument {
   }
 
   private get current(): State {
-    return this.inherited ?? this.states[this.cursor]
+    return this.inherited ?? this.states[this.cursor]!
   }
 
   private canStep(direction: -1 | 1): boolean {
-    if (this.states[this.cursor + direction]) return true
+    const next = this.cursor + direction
+    if (next >= 0 && next < this.states.length) return true
     if (this.source.kind === 'box' || (direction === 1 && this.edits.length > 0 && this.cursor >= 0)) return false
     const { undo, redo } = this.current.project.historyDepth()
     return (direction < 0 ? undo : redo) > 0
+  }
+
+  /** The session state `i`, which was let go, from the engine's history. A state made going forward has nothing to
+   * redo, and one rebuilt from it can only redo back to it; the newest can reach every earlier one by undoing. */
+  private rebuild(i: number): State {
+    let from = this.current
+    const ahead = this.depths[i] - undoDepth(from)
+    if (ahead > 0 && (this.stale.has(from) || ahead > from.project.historyDepth().redo)) {
+      from = this.states[this.states.length - 1]!
+    }
+    const offset = this.depths[i] - undoDepth(from)
+    if (!offset) return from
+    const state = this.moveInherited(from, offset)
+    if (this.stale.has(from)) this.stale.add(state)
+    return state
+  }
+
+  /** A new edit is about to follow the shown point: whatever can redo from here or before leads somewhere else now. */
+  private markStale(states: (State | undefined)[]) {
+    for (const state of states) if (state && state.project.historyDepth().redo > 0) this.stale.add(state)
   }
 
   private moveInherited({ bodies, project }: State, offset: number): State {
@@ -459,7 +814,7 @@ export class EngineDocument {
 
   /** The newest state's steps: each step of this session adds one, so those past the cursor are its undone ones. */
   private steps(): StepInfo[] {
-    const newest = (this.cursor >= this.states.length ? this.current : this.states[this.states.length - 1]).project
+    const newest = (this.cursor >= this.states.length ? this.current : this.states[this.states.length - 1]!).project
     let steps = this.stepLists.get(newest)
     if (!steps) this.stepLists.set(newest, steps = newest.steps())
     const active = this.current.project
@@ -512,7 +867,8 @@ export class EngineDocument {
 
   /** The bodies that are drawn and can be edited: shown, with geometry. */
   private shown(bodies: Body[]) {
-    return bodies.flatMap((b, i) => this.isVisible(b) && b.shape ? [{ body: i, shape: b.shape }] : [])
+    const visible = (b: Body, i: number) => this.replayHidden ? !this.replayHidden.has(i) : this.isVisible(b)
+    return bodies.flatMap((b, i) => visible(b, i) && b.shape ? [{ body: i, shape: b.shape }] : [])
   }
 
   private visibilityKey(body: Body): string {
@@ -554,22 +910,69 @@ export class EngineDocument {
         case 'resize_round': return { ...pick, faceOperation: 'resize_round', settings: edit.settings }
         case 'vent_cut': return { ...pick, faceOperation: 'vent_cut', settings: edit.settings }
         case 'text': return { ...pick, faceOperation: 'text', settings: edit.settings }
-        case 'face_texture': return { ...pick, faceOperation: 'face_texture', settings: edit.settings }
+        case 'face_texture': return { ...pick, faceOperation: 'face_texture', settings: edit.settings, also: edit.also?.map((face) => {
+          // As the window numbers faces, across every shown part: the step keeps each as its own part numbers it.
+          const other = this.pick(face)
+          if (other.body !== pick.body) throw new Error('Other faces to texture must be on the same part.')
+          return other.face
+        }) }
         case 'hole': return { ...pick, faceOperation: 'hole', settings: edit.settings, position: edit.position, untilBody: edit.untilBody }
         case 'thread': return { ...pick, faceOperation: 'thread', settings: edit.settings }
         case 'matching_thread': return { ...pick, faceOperation: 'matching_thread', settings: edit.settings }
       }
     }
-    const moving = this.pick(edit.moving)
     const target = this.pick(edit.target)
-    if (moving.body === target.body) throw new Error('Pick a face on each of two different parts.')
-    return { moving, target, settings: edit.settings }
+    if (edit.bodies.includes(target.body)) throw new Error('Pick a face on a part that is not being moved.')
+    // The face to set down is settled here, so the recorded step names it and replays the same way.
+    const moving = edit.moving === undefined ? this.contact(edit.bodies, target, edit.settings.operation) : this.pick(edit.moving)
+    if (!edit.bodies.includes(moving.body)) throw new Error('Pick a face on one of the parts being moved.')
+    const also = edit.bodies.filter((body) => body !== moving.body)
+    return { moving, target, settings: edit.settings, ...(also.length ? { also } : {}) }
+  }
+
+  private contact(moving: number[], target: FacePick, operation: StackSettings['operation']): FacePick {
+    const { bodies, project } = this.current
+    const shapes = [...moving, target.body].map((body) => {
+      const shape = bodies[body]?.shape
+      if (!shape) throw new Error('Choose parts with geometry to stack.')
+      return shape
+    })
+    const found = project.stackContact(shapes.slice(0, -1), shapes.at(-1)!, target.face, operation === 'concentric')
+    return { body: moving[found.part], face: found.face }
+  }
+
+  /** The display face a body's own face is, in the combined buffers of `bodies`. */
+  private displayFace(pick: FacePick, bodies: Body[]) {
+    let before = 0
+    for (const { body, shape } of this.shown(bodies)) {
+      if (body === pick.body) return before + pick.face
+      before += this.display(shape).faces.length
+    }
+    return undefined
+  }
+
+  /** Align's moves, worked out now from each part's exact extents; a group is one box and moves as one. */
+  private lineMoves({ lineUp }: LineUpEdit): LineMovesStep {
+    const boxes = lineUp.items.map((members) => {
+      const found = members.map((body) => {
+        const shape = this.current.bodies[body]?.shape
+        if (!shape) throw new Error('Choose parts with geometry to line up.')
+        return shape.extents()
+      })
+      return {
+        low: [0, 1, 2].map((i) => Math.min(...found.map((e) => e[i]))) as Vec3,
+        high: [0, 1, 2].map((i) => Math.max(...found.map((e) => e[i + 3]))) as Vec3
+      }
+    })
+    const offsets = lineUpOffsets(boxes, lineUp.ops, lineUp.reference, lineUp.gap)
+    return { lineMoves: lineUp.items.flatMap((members, i) => offsets[i].every((v) => v === 0) ? []
+      : members.map((body) => ({ body, offset: offsets[i] }))) }
   }
 
   /** A display edge, as its body and that body's own edge index (the order the engine fingerprints them). */
-  private pickEdge(edge: number): { body: number; edge: number } {
+  private pickEdge(edge: number, bodies = this.current.bodies): { body: number; edge: number } {
     let local = edge
-    for (const { body, shape } of this.shown(this.current.bodies)) {
+    for (const { body, shape } of this.shown(bodies)) {
       const count = this.display(shape).edgeStart.length - 1
       if (local < count) return { body, edge: local }
       local -= count
@@ -577,9 +980,9 @@ export class EngineDocument {
     throw new Error('Select an edge of the model.')
   }
 
-  private pick(face: number): FacePick {
+  private pick(face: number, bodies = this.current.bodies): FacePick {
     let local = face
-    for (const { body, shape } of this.shown(this.current.bodies)) {
+    for (const { body, shape } of this.shown(bodies)) {
       const count = this.display(shape).faces.length
       if (local < count) return { body, face: local }
       local -= count
@@ -587,19 +990,38 @@ export class EngineDocument {
     throw new Error('Select a face of the model.')
   }
 
-  private resolveStepSettings({ editStepId, changes }: SavedStepEdit): SavedStep {
-    const steps = this.current.project.steps()
-    const index = steps.findIndex((step) => step.id === editStepId && (step.faceSettings || step.shapeSettings))
-    const step = steps[index]
-    if (!step) throw new Error('This history step has no editable settings.')
-    const fromFile = this.inherited || this.states[0].project.steps().some((step) => step.id === editStepId)
-    // Replayed creations receive new native IDs. Use the recorded position only
-    // for steps made in this session, checking their name and type as well.
-    return { editStepId, changes, replay: fromFile ? undefined : { index, name: step.name, kind: step.kind } }
+  /** A joint's preview asks how each of its spots rates; a sliding joint has rails, not spots. */
+  private rated<T extends ClipJointEdit | SavedStepEdit>(edit: T): T {
+    if ('clipJoint' in edit) {
+      const { faces, inputs } = edit.clipJoint
+      return (SLIDE_STYLES as readonly string[]).includes(inputs.style) ? edit
+        : { clipJoint: { faces, inputs: { ...inputs, spots: true } } } as unknown as T
+    }
+    return this.placesJoints(edit.editStepId) ? { ...edit, changes: { ...edit.changes, spots: 'true' } } : edit
+  }
+
+  /** A hole's preview asks how each of its places rates. */
+  private ratedHole(step: ReturnType<EngineDocument['resolve']>): ReturnType<EngineDocument['resolve']> {
+    return 'faceOperation' in step && step.faceOperation === 'hole'
+      ? { ...step, settings: { ...step.settings, spots: 'true' } as unknown as typeof step.settings } : step
+  }
+
+  /** Whether the step places things by spots: a joint's (rails have none), or a hole's. */
+  private placesJoints(stepId: string): boolean {
+    const step = this.current.project.steps().find((step) => step.id === stepId)
+    return step?.kind === 'hole' || (step?.kind === 'clip_joint' && step.faceSettings?.rails === undefined)
+  }
+
+  private resolveStepSettings({ editStepId, changes }: SavedStepEdit): SavedStepEdit {
+    const editable = this.current.project.steps().some((step) => step.id === editStepId && (step.faceSettings || step.shapeSettings))
+    if (!editable) throw new Error('This history step has no editable settings.')
+    return { editStepId, changes }
   }
 
   /** The next point of the history: the body pushed or pulled, and the step recorded for saving. */
   private execute({ bodies, project }: State, step: Step, sources = this.imports): State {
+    /** The model before this step, to group what an action over several parts records. */
+    const start = project
     if ('sketchDraft' in step) {
       return this.rebuiltState(project.applySketchDraft(step.sketchDraft, this.shapes(bodies)))
     }
@@ -607,14 +1029,7 @@ export class EngineDocument {
       if (step.sketchSolid.kind !== 'path_pattern' && bodies.length >= MAX_BODIES) throw new Error('This project has reached its body limit.')
       return this.rebuiltState(project.applySketchSolid(step.sketchSolid, this.shapes(bodies)))
     }
-    if ('editStepId' in step) {
-      const steps = project.steps()
-      const replacement = step.replay ? steps[step.replay.index] : undefined
-      const id = steps.find((feature) => feature.id === step.editStepId)?.id ??
-        (replacement && replacement.name === step.replay?.name && replacement.kind === step.replay?.kind ? replacement.id : undefined)
-      if (!id) throw new Error('This history step is no longer available.')
-      return this.rebuiltState(project.editStepSettings(id, step.changes, this.shapes(bodies)))
-    }
+    if ('editStepId' in step) return this.rebuiltState(project.editStepSettings(step.editStepId, step.changes, this.shapes(bodies)))
     if ('keepStepId' in step) return this.rebuiltState(project.keepLastGood(step.keepStepId, this.shapes(bodies)))
     if ('repairStepId' in step) {
       const replacement = bodies[step.replacementBody]
@@ -647,7 +1062,7 @@ export class EngineDocument {
     }
     if ('sectionTarget' in step) {
       const [target, replacement] = [step.sectionTarget, step.sectionReplacement].map((face) => {
-        const pick = this.pick(face)
+        const pick = this.pick(face, bodies)
         return { body: bodies[pick.body].name, index: pick.face }
       })
       if (target.body === replacement.body) throw new Error('Pick the replacement on a different body from the target.')
@@ -660,13 +1075,13 @@ export class EngineDocument {
       })
       if ('mode' in step.inputs) return this.rebuiltState(project.addArrangement(names, JSON.stringify(step.inputs), this.shapes(bodies)))
       // A face pattern's picks, as each body's own face and edge numbers.
-      const face = (shown: number) => { const pick = this.pick(shown); return { body: bodies[pick.body].name, index: pick.face } }
+      const face = (shown: number) => { const pick = this.pick(shown, bodies); return { body: bodies[pick.body].name, index: pick.face } }
       const inputs: Record<string, unknown> = { ...step.inputs }
       if (step.target === 'plate') inputs.target = 'plate'
       else if (step.target !== undefined) inputs.target_face = face(step.target)
       if (step.contacts) inputs.contact_faces = step.contacts.map(face)
       if (step.edges) {
-        inputs.boundary_edges = step.edges.map((shown) => { const pick = this.pickEdge(shown); return { body: bodies[pick.body].name, index: pick.edge } })
+        inputs.boundary_edges = step.edges.map((shown) => { const pick = this.pickEdge(shown, bodies); return { body: bodies[pick.body].name, index: pick.edge } })
       }
       if ((step as ArrangeEdit & { preview?: boolean }).preview) inputs.preview = true
       const request = JSON.stringify(inputs)
@@ -675,8 +1090,8 @@ export class EngineDocument {
     }
     if ('construction' in step) {
       const named = (pick: { body: number }, index: number) => ({ body: bodies[pick.body].name, index })
-      const faces = step.faces.map((face) => { const pick = this.pick(face); return named(pick, pick.face) })
-      const edges = step.edges.map((edge) => { const pick = this.pickEdge(edge); return named(pick, pick.edge) })
+      const faces = step.faces.map((face) => { const pick = this.pick(face, bodies); return named(pick, pick.face) })
+      const edges = step.edges.map((edge) => { const pick = this.pickEdge(edge, bodies); return named(pick, pick.edge) })
       return this.rebuiltState(project.addConstruction(step.construction, faces, edges, JSON.stringify(step.inputs), this.shapes(bodies)))
     }
     if ('group' in step) {
@@ -687,14 +1102,47 @@ export class EngineDocument {
       return { bodies, project: project.group(names) }
     }
     if ('ungroup' in step) return { bodies, project: project.ungroup(step.ungroup) }
+    if ('rename' in step) {
+      const state = this.rebuiltState(project.renameBody(step.rename, step.to, this.shapes(bodies)))
+      // A part that was only known by its name keeps what was set for it (hidden, say) under the new one.
+      const was = bodies.find((body) => body.name === step.rename)
+      const now = state.bodies.find((body) => body.name === step.to)
+      if (was && now) {
+        const [before, after] = [this.visibilityKey(was), this.visibilityKey(now)]
+        if (before !== after && this.visibility.has(before)) {
+          this.visibility.set(after, this.visibility.get(before)!)
+          this.visibility.delete(before)
+        }
+      }
+      return state
+    }
+    if ('appearance' in step) {
+      const names = this.bodyNames(bodies, step.appearance)
+      return { bodies, project: project.setAppearance({ names, color: step.color ?? undefined, resetColor: step.color === null,
+        opacity: step.opacity ?? undefined, resetOpacity: step.opacity === null }) }
+    }
     if ('deleteBodies' in step) {
-      const names = step.deleteBodies.map((index) => {
-        if (!bodies[index]) throw new Error('Select a body to delete.')
-        return bodies[index].name
-      })
-      return this.rebuiltState(project.deleteBodies(names, step.deleteGroup, this.shapes(bodies)))
+      const names = this.bodyNames(bodies, step.deleteBodies)
+      return this.rebuiltState(step.dependents
+        ? project.deleteWith(names, step.deleteGroup, undefined, step.dependents === 'keep', this.shapes(bodies))
+        // As recorded before 0.7.0, which left the steps using a deleted part asking for repair.
+        : project.deleteBodies(names, step.deleteGroup, this.shapes(bodies)))
+    }
+    if ('deleteStepId' in step) {
+      return this.rebuiltState(project.deleteWith([], undefined, step.deleteStepId, step.dependents === 'keep', this.shapes(bodies)))
     }
     if ('plate' in step) return this.onPlate(project, bodies, step.plate)
+    if ('lineMoves' in step) {
+      let next = bodies
+      for (const { body, offset } of step.lineMoves) {
+        const shape = next[body]?.shape
+        if (!shape) throw new Error('Select bodies with geometry to line up.')
+        const moved = project.transform(next[body].name, shape, { kind: 'move', values: [String(offset[0]), String(offset[1]), String(offset[2])] })
+        project = moved.project
+        next = next.map((b, i) => i === body ? { ...b, shape: moved.shape } : b)
+      }
+      return { bodies: next, project: project.groupedSince(start, 'Align') }
+    }
     if ('moveBodies' in step) {
       let next = bodies
       for (const body of step.moveBodies) {
@@ -704,7 +1152,7 @@ export class EngineDocument {
         project = moved.project
         next = next.map((b, i) => i === body ? { ...b, shape: moved.shape } : b)
       }
-      return { bodies: next, project }
+      return { bodies: next, project: project.groupedSince(start, 'Move') }
     }
     if ('threadGauges' in step) {
       // fit_panel.generate_threads: the plug and gauges it adds, with its names, sizes and layout.
@@ -721,10 +1169,10 @@ export class EngineDocument {
         project = created.project
         next = [...next, { name: created.name, shape: created.shape }]
       }
-      return { bodies: next, project }
+      return { bodies: next, project: project.groupedSince(start, 'Calibration gauges') }
     }
     if ('threadedConnection' in step) {
-      const picks = step.threadedConnection.faces.map((face) => this.pick(face))
+      const picks = step.threadedConnection.faces.map((face) => this.pick(face, bodies))
       if (picks[0].body === picks[1].body) throw new Error('Select the shaft on one part and its mating hole on the other.')
       const holes = picks.map((pick) => bodies[pick.body].shape?.isHole(pick.face))
       if (holes.some((hole) => hole === null || hole === undefined)) throw new Error('A threaded connection needs a round face on each part.')
@@ -744,20 +1192,20 @@ export class EngineDocument {
         JSON.stringify(step.threadedConnection.inputs), this.shapes(next)))
     }
     if ('clipJoint' in step) {
-      const [a, b] = step.clipJoint.faces.map((face) => this.pick(face))
+      const [a, b] = step.clipJoint.faces.map((face) => this.pick(face, bodies))
       if (a.body === b.body) throw new Error('Joining needs faces on two different parts.')
       return this.rebuiltState(project.addClipJoint(bodies[a.body].name, a.face, bodies[b.body].name, b.face,
         JSON.stringify(step.clipJoint.inputs), this.shapes(bodies)))
     }
     if ('hinge' in step) {
-      const pick = this.pickEdge(step.hinge.edge)
+      const pick = this.pickEdge(step.hinge.edge, bodies)
       const swinging = bodies[step.hinge.swinging]
       if (!swinging?.shape || step.hinge.swinging === pick.body) throw new Error('Choose a different part to swing.')
       return this.rebuiltState(project.addHinge(bodies[pick.body].name, pick.edge, swinging.name, JSON.stringify(step.hinge.inputs),
         this.shapes(bodies)))
     }
     if ('edgeFinish' in step) {
-      const picks = step.edges.map((edge) => this.pickEdge(edge))
+      const picks = step.edges.map((edge) => this.pickEdge(edge, bodies))
       const body = picks[0].body
       if (picks.some((pick) => pick.body !== body)) throw new Error('Select edges of one body.')
       return this.rebuiltState(project.addEdgeFinish(step.edgeFinish, bodies[body].name, picks.map((pick) => pick.edge),
@@ -776,6 +1224,13 @@ export class EngineDocument {
     const body = 'target' in step ? step.moving.body : step.body
     const shape = bodies[body]?.shape
     if (!shape) throw new Error('That body has no geometry to edit.')
+    if ('target' in step && step.also?.length) {
+      const also = step.also.map((index) => {
+        if (!bodies[index]?.shape) throw new Error('Choose parts with geometry to stack.')
+        return bodies[index].name
+      })
+      return this.rebuiltState(project.addStack(this.stackRequest(bodies, step), also, this.shapes(bodies)))
+    }
     let next
     let stepNote: string | undefined
     if ('target' in step) {
@@ -795,8 +1250,12 @@ export class EngineDocument {
       if (hole?.untilBody !== undefined && (!target?.shape || hole.untilBody === body)) {
         throw new Error('Choose a different body to stop drilling at.')
       }
-      next = project.addFaceFeature(shape, { kind: step.faceOperation, body: bodies[body].name, face: step.face,
-        inputs: step.settings, position: hole?.position, target: target?.shape ? { name: target.name, shape: target.shape } : undefined })
+      const made = project.addFaceFeature(shape, { kind: step.faceOperation, body: bodies[body].name, face: step.face,
+        inputs: step.settings, position: hole?.position, target: target?.shape ? { name: target.name, shape: target.shape } : undefined,
+        also: step.faceOperation === 'face_texture' ? step.also : undefined })
+      // A previewed hole rates its places (`{joints}`).
+      if (made.note) stepNote = made.note
+      next = made
     }
     else next = project.pushPull(bodies[body].name, shape, step.face, step.distance)
     return { bodies: bodies.map((b, i) => i === body ? { ...b, shape: next.shape } : b), project: next.project, stepNote }
@@ -861,16 +1320,36 @@ export class EngineDocument {
   private place(project: Project, bodies: Body[], shape: Shape, step: StackStep) {
     const target = bodies[step.target.body]
     if (!target?.shape) throw new Error('The target body has no geometry to place against.')
+    return project.place(shape, target.shape, this.stackRequest(bodies, step))
+  }
+
+  private stackRequest(bodies: Body[], step: StackStep): StackRequest {
+    const target = bodies[step.target.body]
+    if (!target) throw new Error('The target body is gone.')
     const { view, ...settings } = step.settings
-    return project.place(shape, target.shape, {
+    return {
       ...settings, movingName: bodies[step.moving.body].name, movingFace: step.moving.face,
       targetName: target.name, targetFace: step.target.face, viewDirection: view?.direction, viewUp: view?.up
-    })
+    }
+  }
+
+  /** Let go of the states far from the shown one. */
+  private trim() {
+    const window = historyWindow()
+    for (let i = 1; i < this.states.length - 1; i++) {
+      const state = this.states[i]
+      if (state && Math.abs(i - this.cursor) > window) {
+        this.depths[i] = undoDepth(state)
+        this.states[i] = undefined
+      }
+    }
   }
 
   private advance() {
+    this.trim()
     this.revision++
     this.previewResult = undefined
+    this.planned = []
     const live = new Set<number>()
     for (const state of [...this.states, this.inherited]) for (const body of state?.bodies ?? []) if (body.shape) live.add(body.shape.key)
     for (const key of this.displays.keys()) if (!live.has(key)) this.displays.delete(key)
@@ -881,8 +1360,9 @@ export class EngineDocument {
   }
 
   private prepare(step: Exclude<Step, ImportRef>): State {
-    const cached = this.previewResult
-    if (cached && JSON.stringify(cached.step) === JSON.stringify(step)) return cached.state
+    const wanted = JSON.stringify(step)
+    const cached = [this.previewResult, ...this.planned].find((entry) => entry && JSON.stringify(entry.step) === wanted)
+    if (cached) return cached.state
     const state = this.execute(this.current, step)
     this.previewResult = { step, state }
     return state

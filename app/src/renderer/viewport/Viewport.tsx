@@ -1,14 +1,17 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import {
-  AmbientLight, Box3, BufferGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, GridHelper, LineBasicMaterial, LineSegments,
+  AmbientLight, AxesHelper, Box3, BufferGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, GridHelper, LineBasicMaterial, LineSegments,
   MOUSE, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, Quaternion, Raycaster, Scene,
   Vector2, Vector3, WebGLRenderer
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { ArrowUpDown } from 'lucide-react'
-import type { DisplayShape, Vec3, ViewFrame } from '@/shared/engine-protocol'
-import { bodiesInRect, edgeGeometry, faceAtTriangle, facePrism, indexedGeometry, surfaceGeometry } from './geometry'
-import { nearestSnap, snapPoints, type SnapKind, type SnapPoint } from './snapping'
+import type { DisplayShape, SnapCandidate, Vec3, ViewFrame } from '@/shared/engine-protocol'
+import { DEFAULT_PART_COLOUR, defaultMode, pickThrough, rangesIn, seeThrough, selectionColour, type PartLook, type ViewMode } from './display'
+import { isMac } from '../app/commands'
+import { clickActionFor, controlsAction, dragActionFor, effectiveMouse, mouseBindingOf, type MouseBindings } from '@/shared/controls'
+import { bodiesInRect, edgeGeometry, faceAtTriangle, facePrism, indexedGeometry, indicesOf, surfaceGeometry } from './geometry'
+import { crossings, kindLabel, nearRay, nearestSnap, onAxis, onGrid, partSnaps, type PartSnaps, type Segment, type SnapKind, type SnapPoint } from './snapping'
 import { viewportTransform, type TransformView } from './transform'
 
 /** A handle dragged on the model, shown at each of its points: along `axis` it reads millimetres along it;
@@ -21,21 +24,60 @@ export interface ModelHandle {
   axis?: Vec3
   /** What the drag reads beside the cursor. */
   reading: (value: number) => string
-  onDrag: (value: number, commit: boolean) => void
+  onDrag?: (value: number, commit: boolean) => void
+  /** Dragged across a plane instead: its two directions, each 1 mm long, and how far along each (`reading` gets the
+   * distance). `reach` is how near, in mm along each, a snap may catch (the same on screen both ways): none with Shift
+   * held. */
+  across?: [Vec3, Vec3]
+  onAcross?: (first: number, second: number, commit: boolean, reach: [number, number]) => void
+  /** How a placed joint rates: its dot's colour. */
+  tone?: 'ok' | 'thin' | 'invalid'
+  /** Ticked, to be worked on with others (drawn ringed), and what Ctrl or Cmd with a click does to that. */
+  ticked?: boolean
+  onTick?: () => void
   onCancel: () => void
 }
+
+/** The camera's field of view, degrees: in perspective, and as narrow as makes a view parallel to the eye. */
+const PERSPECTIVE_FOV = 35
+const PARALLEL_FOV = 1
+
+/** How near, on screen, a dragged joint snaps. */
+const SNAP_PIXELS = 8
+const tones = { ok: 'bg-success', thin: 'bg-warn', invalid: 'bg-danger' } as const
 
 /** The step a drag snaps to: 0.25 mm, free with Shift, 0.05 mm with Ctrl. */
 export const snapStep = (event: { shiftKey: boolean; ctrlKey: boolean }) => event.shiftKey ? 0 : event.ctrlKey ? 0.05 : 0.25
 export const snapped = (value: number, step: number) => Math.round((step ? Math.round(value / step) * step : value) * 100) / 100
 
 interface Props {
+  /** Guidance over an empty view; it takes no clicks. */
+  hint?: string
   shape?: DisplayShape
   shown?: DisplayShape
   selected?: number
-  placingBody?: number
+  /** The parts a Stack is moving: their ghosts stay where they were, and clicks there pick them only when nothing
+   * else is under the pointer. */
+  placingBodies?: number[]
   transform?: TransformView
-  showEdges: boolean
+  /** How each body is drawn, by index (`display.ts`); bodies it does not list are drawn the default way. */
+  modes: ViewMode[]
+  /** Each body's own colour and opacity, by index; a part without any looks as parts do by default. Parts drawn
+   * see-through or as wireframe keep their own look: opacity and X-ray are two settings. */
+  looks?: (PartLook | undefined)[]
+  xrayOpacity: number
+  /** A standard view: the camera goes round to look from this side when `key` changes, keeping its distance. */
+  look?: { key: number; from: Vec3 }
+  /** The view is parallel (orthographic): a very narrow view from far away, so parts are drawn the size they are. */
+  parallel?: boolean
+  /** The reference grid shows (it does unless this says not). */
+  showGrid?: boolean
+  /** What each button does (Settings > Controls); its defaults where not given. */
+  mouse?: MouseBindings
+  /** The parts the next Fit view frames (all of them, when none). */
+  fitBodies?: number[]
+  /** The view's own controls while it needs them, in its bottom left corner. */
+  corner?: ReactNode
   canPull: boolean
   frame: number
   readViewFrame: RefObject<(() => ViewFrame) | undefined>
@@ -52,7 +94,10 @@ interface Props {
   roles?: { kept?: number; tools: number[]; operation: string }
   /** 0.2.0's point-to-point Measure: the pointer snaps to corners, centres, midpoints and face centres; a click picks
    * the snapped point. The points picked so far are drawn with the line between them and its length. */
-  measurePoints?: { points: Vec3[]; format: (mm: number) => string; onPick: (point: Vec3) => void }
+  measurePoints?: { points: Vec3[]; format: (mm: number) => string; onPick: (snap: SnapPoint) => void }
+  /** What the pointer snaps to (`snapping.ts`): a part's points, fetched once, reference points, the kinds switched
+   * off and how near in pixels. */
+  snaps?: { load: (body: number) => Promise<SnapCandidate[]>; off: SnapKind[]; radius: number; references: Vec3[] }
   /** Words at model points, kept in place as the view turns: Stack & Place's guide lengths ("Left 3 mm"). */
   labels?: { at: Vec3; text: string }[]
   onDrag: (distance: number, commit: boolean) => void
@@ -75,6 +120,9 @@ interface Props {
   marked?: number[]
   /** Handles dragged on the model: an edge's round, a split plane's. */
   handles?: ModelHandle[]
+  /** While set (a name for what's being placed), the handles are kept out from under the tool's panel: the view moves
+   * when they appear there, or the panel grows over them. */
+  keepClear?: string
   /** A plane drawn through the model (Split's): its centre, normal and half-size. */
   plane?: { centre: Vec3; normal: Vec3; size: number }
   /** A click within a few pixels of an edge, while nothing is open: that edge, and whether to add. */
@@ -97,7 +145,7 @@ export function Viewport(props: Props) {
   const handleReading = useRef<HTMLSpanElement>(null)
   /** From model points to the view: where a point shows, and how many millimetres a pixel is at its depth. */
   const view = useRef<{ screen(point: Vec3): Vector2; mmPerPx(point: Vec3): number }>(undefined)
-  const handleDrag = useRef<{ key: string; pointer: number; start: Vector2; perMm?: Vector2; mmPerPx: number; escape: (e: KeyboardEvent) => void } | null>(null)
+  const handleDrag = useRef<{ key: string; pointer: number; start: Vector2; perMm?: Vector2; plane?: [Vector2, Vector2]; mmPerPx: number; escape: (e: KeyboardEvent) => void; tick?: boolean } | null>(null)
 
   useEffect(() => {
     const el = host.current!
@@ -120,12 +168,14 @@ export function Viewport(props: Props) {
     scene.add(new AmbientLight(0xffffff, 1.2))
     const light = new DirectionalLight(0xffffff, 2.2)
     scene.add(light)
-    const camera = new PerspectiveCamera(35, 1, 0.1, 10_000)
+    const camera = new PerspectiveCamera(PERSPECTIVE_FOV, 1, 0.1, 10_000)
     camera.up.set(0, 0, 1)
     const controls = new OrbitControls(camera, canvas)
-    // Left drag turns the view anywhere (Shift+left pans), middle drag pans (Shift+middle turns). A right drag draws
-    // the selection box instead (`press`), and a short right click opens the menu.
-    controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.PAN, RIGHT: -1 as MOUSE }
+    // What a press does is decided in `press` from the bindings in Settings (by default: left drag turns the view, Shift
+    // or Ctrl+left and middle pan it, a right drag draws the selection box, a short right click opens the menu); only
+    // that press's button is given to OrbitControls.
+    controls.mouseButtons = { LEFT: -1 as MOUSE, MIDDLE: -1 as MOUSE, RIGHT: -1 as MOUSE }
+    const mousePlan = () => current.current.mouse ?? effectiveMouse({})
     // A middle press would otherwise start the browser's autoscroll.
     const noAutoscroll = (event: MouseEvent) => { if (event.button === 1) event.preventDefault() }
     canvas.addEventListener('mousedown', noAutoscroll)
@@ -144,12 +194,17 @@ export function Viewport(props: Props) {
     grid.material.transparent = true
     grid.material.opacity = 0.45
     scene.add(grid)
+    // X red, Y green, Z blue, from the origin.
+    scene.add(new AxesHelper(25))
 
     const body = new Mesh(new BufferGeometry(), new MeshStandardMaterial({
       color: 0x9aa1ab, roughness: 0.7, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
     }))
     const committed = new Mesh(new BufferGeometry(), body.material)
     let committedShape: DisplayShape | undefined
+    /** The meshes of the solid parts that have a look of their own, one for each look. */
+    let lookMeshes: Mesh[] = []
+    const lookKey = (look?: PartLook) => look ? `${look.color ?? ''}|${look.opacity ?? 1}` : ''
     const highlight = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ color: 0xe8a33a, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))
     const hover = new Mesh(new BufferGeometry(), new MeshBasicMaterial({
       color: 0xe8a33a, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
@@ -230,7 +285,20 @@ export function Viewport(props: Props) {
     }))
     plane.renderOrder = 2
     plane.visible = false
-    scene.add(body, highlight, hover, edges, ghost, toolGhost, prism, chosen, edgeHover, outline, marked, parts, plane)
+    // What is drawn: the parts by how they are shown. `body` and `edges` hold the whole displayed shape, numbered as
+    // the engine numbers it, for picking and highlights; they are never drawn (a raycast finds hidden objects too).
+    body.visible = false
+    edges.visible = false
+    const solidParts = new Mesh(new BufferGeometry(), body.material)
+    const xrayParts = new Mesh(new BufferGeometry(), new MeshStandardMaterial({
+      color: 0x8fa6c9, roughness: 0.7, metalness: 0.05, transparent: true, opacity: 0.3, depthWrite: false, side: DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+    }))
+    const partEdges = new LineSegments(new BufferGeometry(), edges.material)
+    // See-through parts are read by their lines, often against the background: a mid blue shows on light and dark.
+    const wireEdges = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0x6d8fd1 }))
+    let modeKey = ''
+    scene.add(body, solidParts, xrayParts, partEdges, wireEdges, highlight, hover, edges, ghost, toolGhost, prism, chosen, edgeHover, outline, marked, parts, plane)
     // The selection box, drawn over the view while dragged from empty space.
     // Measure's snap indicator, rubber band and length, drawn over the view in window pixels.
     const measureLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -238,9 +306,23 @@ export function Viewport(props: Props) {
     measureLayer.dataset.testid = 'measure-layer'
     el.append(measureLayer)
     /** The snap drawn under the pointer, and the window point it was found at. */
-    let measureSnap: { point: Vec3; kind: SnapKind; x: number; y: number } | undefined
-    const snapCache = new Map<number, SnapPoint[]>()
-    let snapShape: DisplayShape | undefined
+    let measureSnap: (SnapPoint & { x: number; y: number }) | undefined
+    /** Each part's snap points for the shown shape, fetched the first time they are wanted. */
+    let snapParts: { shape: DisplayShape; parts: Map<number, PartSnaps | 'loading'> } | undefined
+    const snapsOf = (shape: DisplayShape, index: number): PartSnaps | undefined => {
+      if (snapParts?.shape !== shape) snapParts = { shape, parts: new Map() }
+      const held = snapParts.parts.get(index)
+      if (held) return held === 'loading' ? undefined : held
+      const wanted = snapParts
+      wanted.parts.set(index, 'loading')
+      void current.current.snaps?.load(index).then((candidates) => {
+        if (snapParts !== wanted) return
+        wanted.parts.set(index, partSnaps(shape, index, candidates))
+        // What the pointer rests on may now have more to snap to.
+        hoverSoon()
+      }, () => wanted.parts.delete(index))
+      return undefined
+    }
     const area = document.createElement('div')
     area.className = 'pointer-events-none absolute z-10 hidden border border-accent bg-accent/10'
     area.dataset.testid = 'selection-box'
@@ -249,6 +331,8 @@ export function Viewport(props: Props) {
     let hoveredEdge: number | undefined
     let displayed: DisplayShape | undefined
     let frame = -1
+    let sideKey = -1
+    let parallelNow = false
     let animation = 0
 
     // The view's size and place in the window, measured when it resizes: reading them while drawing laid out the
@@ -287,9 +371,12 @@ export function Viewport(props: Props) {
         at = pinned === 'dock' ? undefined : pinned
       } else pinned = undefined
       const tool = current.current.toolOverlay
+      // ponytail: the view's corner controls are one row, so a fixed 44 px keeps panels above them; measure them if
+      // they ever wrap.
+      const floor = height - (current.current.corner ? 44 : 0)
       // A tall panel scrolls inside the view rather than running off its bottom.
       const content = panel.firstElementChild as HTMLElement | null
-      const tallest = tool ? `${Math.max(120, height - 24)}px` : ''
+      const tallest = tool ? `${Math.max(120, floor - 24)}px` : ''
       if (content && content.style.maxHeight !== tallest) content.style.maxHeight = tallest
       // Its size as last observed (read once for a panel not yet observed).
       if (panelSize?.panel !== panel) panelSize = { panel, w: panel.offsetWidth, h: panel.offsetHeight }
@@ -306,12 +393,12 @@ export function Viewport(props: Props) {
       let x: number, y: number
       if (gizmo && gizmo.x >= 0 && gizmo.x <= width && gizmo.y >= 0 && gizmo.y <= height) {
         x = clamp(gizmo.x - w / 2, width - w)
-        const clear = (top: number) => top >= 8 && top + h <= height - 8 &&
+        const clear = (top: number) => top >= 8 && top + h <= floor - 8 &&
           !(at && at.x > x - 20 && at.x < x + w + 20 && at.y > top - 20 && at.y < top + h + 20)
-        y = [gizmo.y - gizmo.r - 8 - h, gizmo.y + gizmo.r + 8].find(clear) ?? height - h - 12
+        y = [gizmo.y - gizmo.r - 8 - h, gizmo.y + gizmo.r + 8].find(clear) ?? floor - h - 12
       } else {
         x = at ? clamp(at.x + 24, width - w) : tool ? Math.max(8, width - w - 12) : Math.max(8, (width - w) / 2)
-        y = at ? clamp(at.y + 24, height - h) : tool ? 12 : height - h - 12
+        y = at ? clamp(at.y + 24, height - h) : tool ? 12 : floor - h - 12
         // Kept into the view, it can land on the point it sits beside (a handle): then above it, else to its left.
         const covers = () => !!at && at.x > x - 20 && at.x < x + w + 20 && at.y > y - 20 && at.y < y + h + 20
         if (at && !tool && covers()) y = clamp(at.y - 24 - h, height - h)
@@ -323,11 +410,51 @@ export function Viewport(props: Props) {
     }
     let panelSize: { panel: HTMLElement; w: number; h: number } | undefined
     // The panel's own size changes (More… opened, a preview's note): keep it inside the view.
+    let grown = false
     const sized = new ResizeObserver((entries) => {
       const box = entries.at(-1)?.borderBoxSize?.[0]
       if (box && bar.current) panelSize = { panel: bar.current, w: box.inlineSize, h: box.blockSize }
+      grown = true
       draw()
     })
+    /** Handles under the tool's panel are brought beside it by moving the view: as they appear (or when they appear
+     * outside the view altogether), after Fit view, and whenever the panel changes size while it covers one, also after
+     * the user has turned the view. Never during a handle's drag, and not merely because the user turns the view. */
+    let cleared = ''
+    const clearHandles = () => {
+      const key = current.current.keepClear ?? ''
+      const panel = bar.current?.firstElementChild
+      const dots = current.current.handles?.flatMap((h) => h.at) ?? []
+      if (!key) cleared = ''
+      if (!key || !panel || !dots.length || handleDrag.current || (key === cleared && !grown)) return
+      const appearing = key !== cleared
+      cleared = key
+      grown = false
+      const [view_, box] = [canvas.getBoundingClientRect(), panel.getBoundingClientRect()]
+      // With a margin the size of a dot.
+      const [left, right, top, bottom] = [box.left - view_.left - 16, box.right - view_.left + 16, box.top - view_.top - 16, box.bottom - view_.top + 16]
+      const points = dots.map((dot) => toScreen(new Vector3(...dot)))
+      const covered = (at: Vector2) => at.x > left && at.x < right && at.y > top && at.y < bottom
+      const outside = (at: Vector2) => at.x < 0 || at.x > width || at.y < 0 || at.y > height
+      if (!points.some((at) => covered(at) || (appearing && outside(at)))) return
+      const room = left > width - right ? [0, left] : [right, width]
+      if (room[1] - room[0] < 60) return
+      // The view slides so the dots' middle lands in the middle of the room. Their depth is measured along the view:
+      // the straight-line distance to a point far off it is much longer, and the view overshot to the other side.
+      const middle = dots.reduce((sum, dot) => sum.add(new Vector3(...dot)), new Vector3()).divideScalar(dots.length)
+      const forward = camera.getWorldDirection(new Vector3())
+      const ahead = middle.clone().sub(camera.position).dot(forward)
+      // Dots behind the camera come to the distance the view turns about.
+      const depth = ahead > 0 ? ahead : camera.position.distanceTo(controls.target)
+      const perPixel = 2 * depth * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, height)
+      const wanted = camera.position.clone().addScaledVector(forward, depth)
+        .addScaledVector(new Vector3().setFromMatrixColumn(camera.matrixWorld, 0), ((room[0] + room[1]) / 2 - width / 2) * perPixel)
+      const by = middle.sub(wanted)
+      camera.position.add(by)
+      controls.target.add(by)
+      controls.update()
+      draw()
+    }
     let watched: Element | null = null
     /** While edges can be picked or clicked, a window point on each of the first edges, for scripted picks. */
     // The guide labels, as spans over the view.
@@ -356,29 +483,73 @@ export function Viewport(props: Props) {
       const at = new Vector3(...point).project(camera)
       return [(at.x + 1) / 2 * bounds.width, (1 - at.y) / 2 * bounds.height] as [number, number]
     }
-    /** The snap under window point (x, y): the named snaps of the part under it within 22 pixels, by 0.2.0's
-     * priorities, else the surface point itself. */
-    const snapAt = (x: number, y: number) => {
+    /** The snap under window point (x, y): the best of what is near it, by `snapping.ts`, from the part under it
+     * (fetched the first time), crossings of straight edges there, the origin, reference points, and on empty space
+     * the grid; else the surface or edge point under the pointer itself. `raw`, as with Shift, takes only that. */
+    const snapAt = (x: number, y: number, raw = false): SnapPoint | undefined => {
       const shape = current.current.shape
+      const settings = current.current.snaps
+      if (!shape || !settings || displayed !== shape) return
       const hit = faceAt(x, y)
       // Off every face but on an edge (a silhouette): that edge's part.
-      const edge = hit || !shape ? undefined : edgeAt(x, y)
-      if (!shape || (!hit && !edge)) return
-      if (snapShape !== shape) {
-        snapShape = shape
-        snapCache.clear()
-      }
-      const body = hit ? shape.faces[hit.face].body : shape.ranges.find(({ edges }) => edge!.edge >= edges[0] && edge!.edge < edges[1])?.body
-      if (body === undefined) return
-      if (!snapCache.has(body)) snapCache.set(body, snapPoints(shape, body))
+      const edge = hit ? undefined : edgeAt(x, y)
+      const owner = hit ? shape.faces[hit.face].body
+        : edge && shape.ranges.find(({ edges }) => edge.edge >= edges[0] && edge.edge < edges[1])?.body
+      const own: SnapPoint | undefined = hit ? { point: hit.point.toArray() as Vec3, kind: 'surface', body: owner, face: hit.face }
+        : edge ? { point: edge.point, kind: 'edge', body: owner, edge: edge.edge } : undefined
       const pointer: [number, number] = [x - bounds.left, y - bounds.top]
-      const named = snapCache.get(body)!.map((snap) => ({ ...snap, at: toView(snap.point) }))
-      const own = hit ? { point: hit.point.toArray() as Vec3, kind: 'surface' as const, body, at: pointer }
-        : { point: edge!.point, kind: 'edge' as const, body, at: pointer }
-      return nearestSnap([...named, own], pointer)
+      if (raw) return own
+      const candidates: SnapPoint[] = []
+      // The parts the ray passes through: the one taken, and any behind it whose edges may cross its own.
+      const under = new Set(owner === undefined ? [] : [owner])
+      for (const { face } of lastHits) {
+        if (under.size < 4) under.add(shape.faces[face].body)
+      }
+      // `edgeAt` may have run since: the pointer's ray again, for the points near it.
+      const rect = canvas.getBoundingClientRect()
+      camera.updateMatrixWorld()
+      ray.setFromCamera(new Vector2((x - rect.left) / rect.width * 2 - 1, 1 - (y - rect.top) / rect.height * 2), camera)
+      const [from, along] = [ray.ray.origin.toArray() as Vec3, ray.ray.direction.toArray() as Vec3]
+      // Millimetres per millimetre of depth that `radius` pixels reach, a little generously.
+      const reach = 2 * Math.tan((camera.fov * Math.PI) / 360) * (settings.radius + 4) / Math.max(1, rect.height) * 1.15
+      const lines: Segment[] = []
+      for (const index of under) {
+        const part = snapsOf(shape, index)
+        if (!part) continue
+        if (index === owner) {
+          for (const snap of part.points) if (nearRay(snap.point, from, along, reach)) candidates.push(snap)
+          for (const axis of part.axes) candidates.push(onAxis(axis, from, along))
+        }
+        for (const line of part.lines) {
+          const middle: Vec3 = [(line.a[0] + line.b[0]) / 2, (line.a[1] + line.b[1]) / 2, (line.a[2] + line.b[2]) / 2]
+          const half = Math.hypot(line.b[0] - line.a[0], line.b[1] - line.a[1], line.b[2] - line.a[2]) / 2
+          if (nearRay(middle, from, along, reach, half) && nearOnScreen(line, pointer, settings.radius)) lines.push(line)
+        }
+      }
+      candidates.push(...crossings(lines), { point: [0, 0, 0], kind: 'origin' },
+        ...settings.references.map((point): SnapPoint => ({ point, kind: 'reference' })))
+      const ground = !own && onGrid(from, along)
+      if (ground) candidates.push(ground)
+      const placed = candidates.map((snap) => ({ ...snap, at: toView(snap.point) }))
+      const found = nearestSnap(own ? [...placed, { ...own, at: pointer }] : placed, pointer, settings.radius, new Set(settings.off))
+      if (!found) return
+      const { at: _, ...snap } = found
+      return snap
+    }
+    const nearOnScreen = (line: Segment, [px, py]: [number, number], reach: number) => {
+      const [a, b] = [toView(line.a), toView(line.b)]
+      const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
+      const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / Math.max(1e-9, dx * dx + dy * dy)))
+      return Math.hypot(a[0] + dx * t - px, a[1] + dy * t - py) <= reach
     }
     const glyph = (kind: SnapKind, [x, y]: [number, number]) => ({
       vertex: `<rect x="${x - 2.5}" y="${y - 2.5}" width="5" height="5" fill="none" stroke-width="1.6"/>`,
+      intersection: `<path d="M${x - 3} ${y - 3}L${x + 3} ${y + 3}M${x - 3} ${y + 3}L${x + 3} ${y - 3}" stroke-width="1.6"/>`,
+      part: `<rect x="${x - 2.5}" y="${y - 2.5}" width="5" height="5" stroke-width="1"/>`,
+      axis: `<path d="M${x} ${y - 4}V${y + 4}" stroke-width="1.6" stroke-dasharray="3 1.5"/>`,
+      origin: `<path d="M${x - 4} ${y}H${x + 4}M${x} ${y - 4}V${y + 4}" stroke-width="1.6"/>`,
+      reference: `<path d="M${x} ${y - 3.5}L${x + 3.5} ${y + 3}L${x - 3.5} ${y + 3}Z" fill="none" stroke-width="1.6"/>`,
+      grid: `<path d="M${x - 3} ${y}H${x + 3}M${x} ${y - 3}V${y + 3}" stroke-width="1"/>`,
       center: `<circle cx="${x}" cy="${y}" r="2.5" fill="none" stroke-width="1.6"/>`,
       midpoint: `<path d="M${x} ${y - 3}L${x + 3} ${y}L${x} ${y + 3}L${x - 3} ${y}Z" fill="none" stroke-width="1.6"/>`,
       edge: `<path d="M${x - 2.5} ${y}H${x + 2.5}" stroke-width="1.6"/>`,
@@ -411,6 +582,10 @@ export function Viewport(props: Props) {
       if (measureSnap && points.length < 2) {
         const at = toView(measureSnap.point)
         parts.push(`<g data-snap="${measureSnap.kind}" stroke="var(--accent)" fill="var(--accent)"><circle cx="${at[0]}" cy="${at[1]}" r="6.5" fill="none" stroke-width="2"/>${glyph(measureSnap.kind, at)}</g>`)
+        const word = kindLabel[measureSnap.kind]
+        const [lx, ly] = [at[0] + 12, at[1] - 22]
+        parts.push(`<g data-testid="snap-label"><rect x="${lx}" y="${ly}" width="${10 + word.length * 6.4}" height="18" rx="6" fill="var(--elev)" stroke="var(--border)"/>` +
+          `<text x="${lx + 5}" y="${ly + 13}" font-size="11.5" fill="var(--text)">${word}</text></g>`)
       }
       const html = parts.join('')
       if (measureLayer.innerHTML !== html) measureLayer.innerHTML = html
@@ -467,7 +642,17 @@ export function Viewport(props: Props) {
       animation = requestAnimationFrame(() => {
         animation = 0
         light.position.copy(camera.position)
+        // A parallel view is a very narrow one from far away: the parts are never as far as the camera is.
+        const reach = camera.position.distanceTo(controls.target)
+        const [near, far] = parallelNow ? [Math.max(0.1, reach * 0.05), Math.max(10_000, reach * 4)] : [0.1, 10_000]
+        if (camera.near !== near || camera.far !== far) {
+          camera.near = near
+          camera.far = far
+          camera.updateProjectionMatrix()
+        }
         renderer.render(scene, camera)
+        canvas.dataset.calls = String(renderer.info.render.calls)
+        canvas.dataset.fov = String(Math.round(camera.fov * 1e5) / 1e5)
         // The renderer brings the camera's matrices up to date only when it draws (not while its context is lost);
         // what is published and drawn over the view below is projected through them, as a click's raycast is.
         camera.updateMatrixWorld()
@@ -483,6 +668,8 @@ export function Viewport(props: Props) {
         const busy = String(!displayed)
         if (canvas.getAttribute('aria-busy') !== busy) canvas.setAttribute('aria-busy', busy)
         placeHandles()
+        // Once the panel is placed, at the end of this frame.
+        queueMicrotask(clearHandles)
         if (bar.current !== watched) {
           if (watched) sized.unobserve(watched)
           watched = bar.current
@@ -515,7 +702,9 @@ export function Viewport(props: Props) {
     }
     controls.addEventListener('change', draw)
     const transform = viewportTransform(canvas, camera, scene, body.material, edges.material, draw,
-      (enabled) => { controls.enabled = enabled }, () => bounds)
+      (enabled) => { controls.enabled = enabled }, () => bounds,
+      // A drag's magnets: a part's points but for kinds switched off, once they are fetched.
+      (shape, index) => snapsOf(shape, index)?.points.filter((snap) => !current.current.snaps?.off.includes(snap.kind)) ?? [])
 
     /** Light up face `face` of the displayed shape under the pointer; undefined clears it. */
     const showHover = (face?: number) => {
@@ -547,7 +736,7 @@ export function Viewport(props: Props) {
     }
 
     sync.current = () => {
-      const { shape, shown, selected, showEdges, placingBody, transform: tool } = current.current
+      const { shape, shown, selected, modes, placingBodies, transform: tool } = current.current
       const next = shown ?? shape
       if (displayed !== next) {
         hovered = undefined
@@ -562,22 +751,22 @@ export function Viewport(props: Props) {
         edges.geometry = next ? edgeGeometry(next) : new BufferGeometry()
         displayed = next
       }
-      const ghostBody = shown ? placingBody ?? tool?.body : undefined
+      const ghostBodies = shown ? placingBodies ?? (tool?.body === undefined ? undefined : [tool.body]) : undefined
       const roles = current.current.roles
-      const pickShape = ghostBody !== undefined || roles ? shape : undefined
+      const pickShape = ghostBodies || roles ? shape : undefined
       if (pickShape !== committedShape) {
         committed.geometry.dispose()
         committed.geometry = pickShape ? surfaceGeometry(pickShape) : new BufferGeometry()
         committedShape = pickShape
       }
-      const range = pickShape?.ranges.find(({ body: index }) => index === ghostBody)
-      const key = range ? `${range.indices}:${committed.geometry.id}` : ''
+      const ghostRanges = pickShape?.ranges.filter(({ body: index }) => ghostBodies?.includes(index)) ?? []
+      const key = ghostRanges.length ? `${ghostRanges.map(({ indices }) => indices).join('|')}:${committed.geometry.id}` : ''
       if (key !== ghostKey) {
         ghost.geometry.dispose()
-        ghost.geometry = range ? indexedGeometry(committed.geometry, pickShape!.indices.subarray(...range.indices)) : new BufferGeometry()
+        ghost.geometry = ghostRanges.length ? indexedGeometry(committed.geometry, indicesOf(pickShape!, ghostRanges)) : new BufferGeometry()
         ghostKey = key
       }
-      ghost.visible = !!range
+      ghost.visible = !!ghostRanges.length
       const toolRanges = roles && pickShape ? pickShape.ranges.filter(({ body: index }) => roles.tools.includes(index)) : []
       const toolKey = toolRanges.length ? `${roles!.operation}:${toolRanges.map(({ indices }) => indices).join('|')}:${committed.geometry.id}` : ''
       if (toolKey !== toolGhostKey) {
@@ -593,7 +782,7 @@ export function Viewport(props: Props) {
       canvas.dataset.roles = roles ? JSON.stringify({ kept: roles.kept ?? null, tools: roles.tools, operation: roles.operation }) : ''
       // A live drag (transform.ts) owns the flag while it lasts.
       if (!canvas.dataset.ghost || canvas.dataset.ghost === 'preview') {
-        canvas.dataset.ghost = range ? 'preview' : ''
+        canvas.dataset.ghost = ghostRanges.length ? 'preview' : ''
       }
       if (current.current.outline !== outlineRings) {
         outlineRings = current.current.outline
@@ -619,7 +808,10 @@ export function Viewport(props: Props) {
       markedKey = tint(marked, next ? current.current.marked ?? [] : [], markedKey)
       partsKey = tint(parts, next && displayed === shape ? current.current.chosen ?? [] : [], partsKey)
       // A group drag (Arrange) moves bodies of the preview; any other moves the model's.
-      const transforming = transform.set(tool?.bodies ? next : shown ? undefined : shape, body.geometry, tool, showEdges)
+      const dragged = tool ? tool.bodies ?? [tool.body] : []
+      const modeOf = (index: number) => modes[index] ?? defaultMode
+      const transforming = transform.set(tool?.bodies ? next : shown ? undefined : shape, body.geometry, tool,
+        { edges: dragged.some((index) => modeOf(index) !== 'solid'), seeThrough: dragged.length > 0 && dragged.every((index) => seeThrough(modeOf(index))) })
       marked.visible = !!markedKey && !transforming
       parts.visible = !!partsKey && !transforming
       const cut = current.current.plane
@@ -630,8 +822,59 @@ export function Viewport(props: Props) {
         plane.scale.setScalar(cut.size)
       }
       const picking = !!current.current.onPickEdge
-      body.visible = !transforming
-      edges.visible = (showEdges || picking) && !transforming
+      // While parts are dragged the drag draws them; the others stay as they are.
+      const skip = transforming ? dragged : []
+      const looks = current.current.looks ?? []
+      const nextModeKey = `${body.geometry.id}:${modes.join(',')}:${skip.join(',')}:${picking}:${looks.map(lookKey).join(';')}`
+      if (nextModeKey !== modeKey) {
+        modeKey = nextModeKey
+        const wanted = (kinds: ViewMode[]) => next ? rangesIn(next, modes, kinds, skip) : []
+        const surface = (mesh: Mesh, kinds: ViewMode[], only: (range: { body: number }) => boolean = () => true) => {
+          const ranges = wanted(kinds).filter(only)
+          mesh.geometry.dispose()
+          mesh.geometry = ranges.length ? indexedGeometry(body.geometry, indicesOf(next!, ranges)) : new BufferGeometry()
+        }
+        const lines = (mesh: LineSegments, kinds: ViewMode[]) => {
+          mesh.geometry.dispose()
+          mesh.geometry = next ? edgeGeometry(next, wanted(kinds).map((range) => range.edges)) : new BufferGeometry()
+        }
+        // Solid parts with a colour or an opacity of their own are drawn apart, one mesh for each look.
+        const own = (index: number) => looks[index]?.color || (looks[index]?.opacity ?? 1) < 1 ? lookKey(looks[index]) : ''
+        surface(solidParts, ['solid', 'edges'], (range) => !own(range.body))
+        for (const mesh of lookMeshes) {
+          scene.remove(mesh)
+          mesh.geometry.dispose()
+          ;(mesh.material as MeshStandardMaterial).dispose()
+        }
+        lookMeshes = []
+        const byLook = new Map<string, DisplayShape["ranges"]>()
+        for (const range of wanted(['solid', 'edges'])) {
+          const key = own(range.body)
+          if (key) byLook.set(key, [...(byLook.get(key) ?? []), range])
+        }
+        for (const [key, ranges] of byLook) {
+          const [colour, opacity] = key.split('|')
+          const see = Number(opacity) < 1
+          const mesh = new Mesh(indexedGeometry(body.geometry, indicesOf(next!, ranges)), new MeshStandardMaterial({
+            color: colour || DEFAULT_PART_COLOUR, roughness: 0.7, metalness: 0.05, transparent: see, opacity: Number(opacity), depthWrite: !see,
+            polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+          }))
+          mesh.renderOrder = see ? 1 : 0
+          scene.add(mesh)
+          lookMeshes.push(mesh)
+        }
+        canvas.dataset.looks = JSON.stringify([...byLook].map(([key, ranges]) => [key, ranges.map((range) => range.body)]))
+        surface(xrayParts, ['xray'])
+        // While edges are being picked, every part shows its own.
+        lines(partEdges, picking ? ['solid', 'edges'] : ['edges'])
+        lines(wireEdges, ['xray', 'wireframe'])
+        // For scripted checks: how each shown body is drawn; the triangles drawn solid and see-through, and the edge
+        // segments drawn dark and blue.
+        canvas.dataset.display = next ? JSON.stringify(Object.fromEntries(next.ranges.map((range) => [range.body, modeOf(range.body)]))) : ''
+        canvas.dataset.drawn = [solidParts, xrayParts].map((mesh) => (mesh.geometry.index?.count ?? 0) / 3)
+          .concat([partEdges, wireEdges].map((mesh) => (mesh.geometry.getAttribute('position')?.count ?? 0) / 2)).join(',')
+      }
+      xrayParts.material.opacity = current.current.xrayOpacity
       // Picked edges show while a tool picks them, and a clicked edge while it is the selection.
       const picked = displayed === shape ? current.current.pickedEdges ?? [] : []
       const pickedKey = picked.length && shape ? `${picked.join(',')}:${shape.edgeStart.length}` : ''
@@ -641,6 +884,12 @@ export function Viewport(props: Props) {
         chosenKey = pickedKey
       }
       canvas.dataset.pickedEdges = String(picked.length)
+      // What marks the chosen parts and the chosen face is amber, unless the part is nearly that colour.
+      const looksNow = current.current.looks ?? []
+      parts.material.color.setHex(selectionColour((current.current.chosen ?? []).map((index) => looksNow[index]?.color)))
+      highlight.material.color.setHex(selectionColour([shape && selected !== undefined && shape.faces[selected] ? looksNow[shape.faces[selected].body]?.color : undefined]))
+      // For scripted checks: what marks the chosen parts, and the chosen face.
+      canvas.dataset.selection = JSON.stringify([parts.material.color.getHexString(), highlight.material.color.getHexString()])
       highlight.visible = !!shape && selected !== undefined && displayed === shape
       highlight.geometry.dispose()
       highlight.geometry = new BufferGeometry()
@@ -653,13 +902,56 @@ export function Viewport(props: Props) {
       }
       if (next && frame !== current.current.frame) {
         frame = current.current.frame
-        const box = new Box3().setFromObject(body)
+        const box = new Box3()
+        // Fit view starts the parallel view over at its own width.
+        if (parallelNow && camera.fov !== PARALLEL_FOV) {
+          camera.fov = PARALLEL_FOV
+          camera.updateProjectionMatrix()
+        }
+        const fit = current.current.fitBodies
+        if (fit?.length && next) {
+          const at = new Vector3()
+          for (const range of next.ranges.filter(({ body: index }) => fit.includes(index))) {
+            for (let i = range.indices[0]; i < range.indices[1]; i++) box.expandByPoint(at.fromArray(next.positions, next.indices[i] * 3))
+          }
+        } else box.setFromObject(body)
+        // An empty project is framed for a part of a few centimetres at the origin.
+        if (box.isEmpty()) box.setFromCenterAndSize(new Vector3(20, 15, 10), new Vector3(40, 30, 20))
         const radius = box.getSize(new Vector3()).length() / 2
         box.getCenter(controls.target)
         camera.position.copy(controls.target).addScaledVector(new Vector3(1, -1, 1).normalize(),
           radius / Math.sin((camera.fov * Math.PI) / 360) * 1.15)
         controls.update()
+        // Fit view centres the model, maybe under a tool's panel: a joint's or hole's dots are brought out again.
+        grown = true
       }
+      // How the view looks: parallel or in perspective, from a standard side, with the grid or without it.
+      const parallel = !!current.current.parallel
+      if (parallel !== parallelNow) {
+        parallelNow = parallel
+        // The camera goes as far (or as near) as keeps the parts the size they look: the wheel then narrows or widens the
+        // view instead of moving the camera, or perspective would come back as it zoomed in.
+        const wide = Math.tan((camera.fov * Math.PI) / 360)
+        const next = parallel ? PARALLEL_FOV : PERSPECTIVE_FOV
+        const away = camera.position.clone().sub(controls.target)
+        camera.position.copy(controls.target).addScaledVector(away, wide / Math.tan((next * Math.PI) / 360))
+        camera.fov = next
+        controls.enableZoom = !parallel
+        camera.updateProjectionMatrix()
+        controls.update()
+        grown = true
+      }
+      const look = current.current.look
+      if (look && look.key !== sideKey) {
+        sideKey = look.key
+        const distance = camera.position.distanceTo(controls.target)
+        camera.position.copy(controls.target).addScaledVector(new Vector3(...look.from).normalize(), distance)
+        controls.update()
+        grown = true
+      }
+      grid.visible = current.current.showGrid !== false
+      canvas.dataset.projection = parallelNow ? 'parallel' : 'perspective'
+      canvas.dataset.grid = grid.visible ? 'shown' : 'hidden'
       draw()
     }
 
@@ -675,10 +967,15 @@ export function Viewport(props: Props) {
     resize()
     const observer = new ResizeObserver(resize)
     observer.observe(el)
+    // A lost graphics context (a driver reset, sleep, a software GL starting up) comes back empty: three.js sets itself
+    // up again (its listener is first), but nothing would draw until the view was touched.
+    canvas.addEventListener('webglcontextrestored', () => draw())
     const ray = new Raycaster()
     const down = new Vector2()
     /** A selection box being dragged with the right button: where it started, and whether it adds. */
-    let box: { x: number; y: number; adding: boolean } | undefined
+    let box: { x: number; y: number; adding: boolean; button: number } | undefined
+    /** A zoom drag in the parallel view, where the camera controls' own zoom is off: it narrows or widens the view. */
+    let zoomDrag: { y: number } | undefined
     const endBox = () => {
       box = undefined
       area.classList.add('hidden')
@@ -686,10 +983,19 @@ export function Viewport(props: Props) {
     const press = (e: PointerEvent) => {
       down.set(e.clientX, e.clientY)
       const { onBoxSelect, onPickEdge, shape } = current.current
-      // A right drag draws a box anywhere, over the model too (a right press during a handle drag cancels the drag
-      // and never gets here); released within 4 px, it is a right click instead.
-      if (e.button !== 2 || !onBoxSelect || onPickEdge || !shape || displayed !== shape) return
-      box = { x: e.clientX, y: e.clientY, adding: e.shiftKey || e.ctrlKey || e.metaKey }
+      const binding = mouseBindingOf(e, isMac)
+      const drag = binding ? dragActionFor(mousePlan(), binding) : undefined
+      // OrbitControls takes this press's button only, and turns and pans swapped where Shift, Ctrl or Command is held.
+      const asked = drag === 'orbit' || drag === 'pan' || drag === 'zoom' ? MOUSE[controlsAction(drag, e.shiftKey || e.ctrlKey || e.metaKey)] : -1 as MOUSE
+      controls.mouseButtons = { LEFT: -1 as MOUSE, MIDDLE: -1 as MOUSE, RIGHT: -1 as MOUSE, [(['LEFT', 'MIDDLE', 'RIGHT'] as const)[e.button]]: asked }
+      if (drag === 'zoom' && parallelNow) {
+        zoomDrag = { y: e.clientY }
+        canvas.setPointerCapture(e.pointerId)
+      }
+      // A box drag draws a box anywhere, over the model too (a right press during a handle drag cancels the drag
+      // and never gets here); released within 4 px, it is a click instead.
+      if ((drag !== 'boxSelect' && drag !== 'boxAdd') || !onBoxSelect || onPickEdge || !shape || displayed !== shape) return
+      box = { x: e.clientX, y: e.clientY, adding: drag === 'boxAdd', button: e.button }
     }
     const drawBox = (e: PointerEvent) => {
       if (!box) return
@@ -701,18 +1007,28 @@ export function Viewport(props: Props) {
       area.style.borderStyle = e.clientX < box.x ? 'dashed' : 'solid'
       area.classList.toggle('hidden', right - left < 4 && bottom - top < 4)
     }
+    /** Every face the last `faceAt` ray passed through, front first. */
+    let lastHits: { face: number }[] = []
     /** The model face under a window point, or undefined. */
     const faceAt = (x: number, y: number) => {
-      const { shape, placingBody } = current.current
+      const { shape, placingBodies } = current.current
       if (!shape || (displayed !== shape && committedShape !== shape)) return
       const rect = canvas.getBoundingClientRect()
       camera.updateMatrixWorld()
       ray.setFromCamera(new Vector2((x - rect.left) / rect.width * 2 - 1, 1 - (y - rect.top) / rect.height * 2), camera)
+      const hits: { face: number; point: Vector3 }[] = []
+      const moving: { face: number; point: Vector3 }[] = []
       for (const hit of ray.intersectObject(displayed === shape ? body : committed)) {
         if (hit.faceIndex == null) continue
         const face = faceAtTriangle(shape.faceTriStart, hit.faceIndex)
-        if (face !== undefined && shape.faces[face]?.body !== placingBody) return { face, point: hit.point }
+        if (face === undefined) continue
+        ;(placingBodies?.includes(shape.faces[face]?.body) ? moving : hits).push({ face, point: hit.point })
       }
+      // Where to put them comes first; a click on a moving part alone picks the face to set down.
+      if (!hits.length) hits.push(...moving)
+      lastHits = hits
+      // A click goes through see-through parts to a solid one behind them.
+      return hits.length ? hits[pickThrough(hits.map((hit) => shape.faces[hit.face].body), current.current.modes)] : undefined
     }
     /** The model edge nearest a window point, within a few pixels, or undefined. */
     const edgeAt = (x: number, y: number) => {
@@ -737,8 +1053,13 @@ export function Viewport(props: Props) {
         ? edge : undefined
     }
     const pick = (e: PointerEvent) => {
+      zoomDrag = undefined
       const shape = current.current.shape
-      if (box && e.button === 2) {
+      const clicked = (() => {
+        const binding = mouseBindingOf(e, isMac)
+        return binding ? clickActionFor(mousePlan(), binding) : undefined
+      })()
+      if (box && e.button === box.button) {
         const started = box
         endBox()
         if (down.distanceTo(new Vector2(e.clientX, e.clientY)) > 4 && shape && displayed === shape) {
@@ -753,32 +1074,33 @@ export function Viewport(props: Props) {
           return
         }
       }
-      if (e.button === 2 && current.current.onContextMenu && !transform.claimed() &&
+      if (clicked === 'contextMenu' && current.current.onContextMenu && !transform.claimed() &&
         down.distanceTo(new Vector2(e.clientX, e.clientY)) <= 4) {
         current.current.onContextMenu(faceAt(e.clientX, e.clientY)?.face, e.clientX, e.clientY)
         return
       }
-      if (e.button === 0 && current.current.measurePoints && down.distanceTo(new Vector2(e.clientX, e.clientY)) <= 4) {
+      const selecting = clicked === 'select' || clicked === 'multiSelect'
+      if (selecting && current.current.measurePoints && down.distanceTo(new Vector2(e.clientX, e.clientY)) <= 4) {
         // As 0.2.0: the snap the indicator shows, if the pointer has moved 3 pixels or less since.
         const shown = measureSnap && Math.hypot(e.clientX - measureSnap.x, e.clientY - measureSnap.y) <= 3 ? measureSnap : undefined
-        const snap = shown ?? snapAt(e.clientX, e.clientY)
-        if (snap) current.current.measurePoints.onPick(snap.point)
+        const snap = shown ?? snapAt(e.clientX, e.clientY, e.shiftKey)
+        if (snap) current.current.measurePoints.onPick(snap)
         return
       }
-      if (e.button === 0 && current.current.onPickEdge && down.distanceTo(new Vector2(e.clientX, e.clientY)) <= 4) {
+      if (selecting && current.current.onPickEdge && down.distanceTo(new Vector2(e.clientX, e.clientY)) <= 4) {
         const hit = edgeAt(e.clientX, e.clientY)
         if (hit) current.current.onPickEdge(hit.edge, hit.point)
         return
       }
-      if (e.button !== 0 || transform.claimed() || down.distanceTo(new Vector2(e.clientX, e.clientY)) > 4 ||
+      if (!selecting || transform.claimed() || down.distanceTo(new Vector2(e.clientX, e.clientY)) > 4 ||
         (shape !== displayed && shape !== committedShape)) return
       const picked = faceAt(e.clientX, e.clientY)
       const edge = edgeOver(e.clientX, e.clientY, picked)
       if (edge) {
-        current.current.onSelectEdge!(edge.edge, edge.point, e.shiftKey || e.ctrlKey || e.metaKey)
+        current.current.onSelectEdge!(edge.edge, edge.point, clicked === 'multiSelect')
         return
       }
-      current.current.onSelect(picked?.face, picked?.point.toArray(), e.shiftKey || e.ctrlKey || e.metaKey)
+      current.current.onSelect(picked?.face, picked?.point.toArray(), clicked === 'multiSelect')
     }
     const open = (e: MouseEvent) => {
       const shape = current.current.shape
@@ -789,24 +1111,47 @@ export function Viewport(props: Props) {
       if (picked && shape) current.current.onOpenBody?.(shape.faces[picked.face].body)
     }
     // Hover: at most one pick per frame, and none while a button is held (orbiting).
-    let pointer: { x: number; y: number } | null = null
+    let pointer: { x: number; y: number; raw: boolean } | null = null
     let hoverFrame = 0
     const move = (e: PointerEvent) => {
       drawBox(e)
-      pointer = e.buttons ? null : { x: e.clientX, y: e.clientY }
+      if (zoomDrag) {
+        // Down widens the view (zooms out) and up narrows it, at the rate of the camera controls' own zoom drag.
+        camera.fov = Math.min(PARALLEL_FOV * 8, Math.max(PARALLEL_FOV / 400, camera.fov * 0.95 ** (-(e.clientY - zoomDrag.y) * 0.01)))
+        zoomDrag.y = e.clientY
+        camera.updateProjectionMatrix()
+        draw()
+      }
+      pointer = e.buttons ? null : { x: e.clientX, y: e.clientY, raw: e.shiftKey }
       if (!pointer) {
         showEdgeHover(undefined)
         return showHover(undefined)
       }
+      hoverSoon()
+    }
+    /** Held, Shift snaps to nothing but what is under the pointer; the indicator follows as it goes down and up. */
+    const shift = (e: KeyboardEvent) => {
+      if (e.key !== 'Shift' || !pointer || !current.current.measurePoints) return
+      pointer = { ...pointer, raw: e.type === 'keydown' }
+      hoverSoon()
+    }
+    window.addEventListener('keydown', shift)
+    window.addEventListener('keyup', shift)
+    function hoverSoon() {
       hoverFrame ||= requestAnimationFrame(() => {
         hoverFrame = 0
         if (!pointer) return
         const started = performance.now()
         if (current.current.measurePoints) {
-          const snap = snapAt(pointer.x, pointer.y)
-          measureSnap = snap && { point: snap.point, kind: snap.kind, x: pointer.x, y: pointer.y }
+          const snap = snapAt(pointer.x, pointer.y, pointer.raw)
+          measureSnap = snap && { ...snap, x: pointer.x, y: pointer.y }
           canvas.dataset.measureSnap = snap ? JSON.stringify({ kind: snap.kind, point: snap.point.map((v) => Math.round(v * 1000) / 1000) }) : ''
+          // What the snap is on lights up.
+          showEdgeHover(snap?.edge)
+          showHover(snap?.edge === undefined ? snap?.face : undefined)
           draw()
+          canvas.dataset.hoverMs = (performance.now() - started).toFixed(2)
+          return
         }
         // The edge a click would take lights up instead of its face.
         const face = faceAt(pointer.x, pointer.y)
@@ -824,6 +1169,16 @@ export function Viewport(props: Props) {
     }
     // Capturing, so a box can be started before the orbit controls see the press.
     canvas.addEventListener('pointerdown', press, true)
+    /** The wheel in a parallel view: the view narrows (or widens) about 5% a notch, as the camera would have moved in. */
+    const zoomParallel = (event: WheelEvent) => {
+      if (!parallelNow) return
+      event.preventDefault()
+      const notches = (event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY) * 0.01
+      camera.fov = Math.min(PARALLEL_FOV * 8, Math.max(PARALLEL_FOV / 400, camera.fov * 0.95 ** -notches))
+      camera.updateProjectionMatrix()
+      draw()
+    }
+    canvas.addEventListener('wheel', zoomParallel, { passive: false })
     canvas.addEventListener('pointerup', pick)
     canvas.addEventListener('pointercancel', endBox)
     canvas.addEventListener('dblclick', open)
@@ -837,6 +1192,7 @@ export function Viewport(props: Props) {
       transform.dispose()
       controls.dispose()
       canvas.removeEventListener('pointerdown', press, true)
+      canvas.removeEventListener('wheel', zoomParallel)
       canvas.removeEventListener('mousedown', noAutoscroll)
       canvas.removeEventListener('pointerup', pick)
       canvas.removeEventListener('pointercancel', endBox)
@@ -845,6 +1201,8 @@ export function Viewport(props: Props) {
       measureLayer.remove()
       labelLayer.remove()
       canvas.removeEventListener('pointermove', move)
+      window.removeEventListener('keydown', shift)
+      window.removeEventListener('keyup', shift)
       canvas.removeEventListener('pointerleave', leave)
       cancelAnimationFrame(hoverFrame)
       sweep.current = undefined
@@ -861,7 +1219,7 @@ export function Viewport(props: Props) {
     }
   }, [])
 
-  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, props.showEdges, props.frame, props.canPull, props.placingBody, props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, props.toolOverlay])
+  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, String(props.placingBodies), props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, props.toolOverlay, props.keepClear, JSON.stringify(props.looks ?? null), props.look?.key, props.parallel, props.showGrid, String(props.fitBodies)])
 
   /** The handle rides along the face normal with the drag, carrying the distance beside it. */
   const follow = (distance?: number) => {
@@ -901,8 +1259,12 @@ export function Viewport(props: Props) {
     const handle = props.handles?.find((h) => h.key === key)
     const at = handle?.at[index]
     if (e.button !== 0 || !handle || !at || !view.current) return
-    const perMm = handle.axis ? view.current.screen(at.map((v, i) => v + handle.axis![i]) as Vec3).sub(view.current.screen(at)) : undefined
+    const perMmAlong = (axis: Vec3) => view.current!.screen(at.map((v, i) => v + axis[i]) as Vec3).sub(view.current!.screen(at))
+    const perMm = handle.axis ? perMmAlong(handle.axis) : undefined
     if (perMm && perMm.lengthSq() < 0.01) return
+    const plane = handle.across?.map(perMmAlong) as [Vector2, Vector2] | undefined
+    // Seen edge on, a plane has no two directions to drag along.
+    if (plane && Math.abs(plane[0].cross(plane[1])) < 0.05) return
     const button = e.currentTarget
     const pointer = e.pointerId
     const escape = (event: KeyboardEvent) => {
@@ -914,15 +1276,32 @@ export function Viewport(props: Props) {
       if (button.hasPointerCapture(pointer)) button.releasePointerCapture(pointer)
     }
     window.addEventListener('keydown', escape, true)
-    handleDrag.current = { key, pointer, start: new Vector2(e.clientX, e.clientY), perMm, mmPerPx: view.current.mmPerPx(at), escape }
+    // Ctrl or Cmd with a click that doesn't move ticks the dot (or unticks it); moved, it is the drag it always was.
+    const tick = (e.ctrlKey || e.metaKey) && !!handle.onTick
+    handleDrag.current = { key, pointer, start: new Vector2(e.clientX, e.clientY), perMm, plane, mmPerPx: view.current.mmPerPx(at), escape, tick }
     button.setPointerCapture(pointer)
   }
   const moveHandle = (e: ReactPointerEvent<HTMLButtonElement>, commit: boolean) => {
     const active = handleDrag.current
     if (!active || active.pointer !== e.pointerId) return
     const delta = new Vector2(e.clientX, e.clientY).sub(active.start)
-    const value = snapped(active.perMm ? delta.dot(active.perMm) / active.perMm.lengthSq() : delta.length() * active.mmPerPx, snapStep(e))
-    const handle = props.handles?.find((h) => h.key === active.key)
+    // The latest handle: a drag that places something moves its own dot.
+    const handle = current.current.handles?.find((h) => h.key === active.key)
+    if (active.tick) {
+      if (delta.length() >= 3) active.tick = false
+      else if (!commit) return
+      else {
+        endHandle()
+        handle?.onTick?.()
+        return
+      }
+    }
+    const across = active.plane && [
+      delta.cross(active.plane[1]) / active.plane[0].cross(active.plane[1]),
+      active.plane[0].cross(delta) / active.plane[0].cross(active.plane[1])
+    ].map((v) => snapped(v, snapStep(e)))
+    const value = across ? snapped(Math.hypot(across[0], across[1]), 0.01)
+      : snapped(active.perMm ? delta.dot(active.perMm) / active.perMm.lengthSq() : delta.length() * active.mmPerPx, snapStep(e))
     const label = handleReading.current
     const box = frameRef.current?.getBoundingClientRect()
     if (label && box && handle) {
@@ -932,17 +1311,19 @@ export function Viewport(props: Props) {
       label.style.top = `${e.clientY - box.top + 16}px`
     }
     if (commit) endHandle()
-    handle?.onDrag(value, commit)
+    if (across) handle?.onAcross?.(across[0], across[1], commit, active.plane!.map((perMm) => e.shiftKey ? 0 : SNAP_PIXELS / perMm.length()) as [number, number])
+    else handle?.onDrag?.(value, commit)
   }
 
   return (
     <div ref={frameRef} className="relative min-h-0 flex-1 overflow-hidden bg-workspace">
       <div ref={host} className="absolute inset-0" />
+      {props.hint && <p data-testid="empty-hint" className="pointer-events-none absolute inset-x-4 bottom-4 text-center text-sm text-text-2">{props.hint}</p>}
       {props.handles?.flatMap((h) => h.at.map((_, index) => (
         // Hidden until the view places it on its next frame: until then it would sit in the view's corner.
         <button key={`${h.key}:${index}`} type="button" data-model-handle={h.key} data-index={index} hidden
           aria-label={index ? undefined : h.label} aria-hidden={index ? true : undefined} tabIndex={index ? -1 : undefined} title={h.label}
-          className="absolute z-10 grid size-6 -translate-x-1/2 -translate-y-1/2 touch-none place-items-center rounded-full border-2 border-white bg-accent shadow-md [cursor:grab] active:[cursor:grabbing] [&[hidden]]:hidden"
+          data-tone={h.tone} data-ticked={h.ticked ? 'true' : undefined} className={`absolute z-10 grid size-6 data-[ticked=true]:outline data-[ticked=true]:outline-[3px] data-[ticked=true]:outline-offset-2 data-[ticked=true]:outline-accent -translate-x-1/2 -translate-y-1/2 touch-none place-items-center rounded-full border-2 border-white ${h.tone ? tones[h.tone] : 'bg-accent'} shadow-md [cursor:grab] active:[cursor:grabbing] [&[hidden]]:hidden`}
           // A handle takes no focus: Enter after a drag still applies the tool.
           onMouseDown={(e) => e.preventDefault()}
           onPointerDown={(e) => startHandle(e, h.key, index)}
@@ -989,6 +1370,7 @@ export function Viewport(props: Props) {
         <ArrowUpDown className="size-4" />
         <span ref={reading} hidden aria-hidden className="pointer-events-none absolute left-9 whitespace-nowrap rounded-md bg-[#1c1c22]/90 px-2 py-1 text-[11.5px] font-medium tabular-nums text-white shadow-lg" />
       </button>
+      {props.corner && <div className="absolute bottom-2 left-2 z-10 max-w-[calc(100%-16px)]">{props.corner}</div>}
       {props.overlay && <div ref={bar} className="absolute z-20" style={{ left: 8, top: 8 }}>{props.overlay}</div>}
     </div>
   )

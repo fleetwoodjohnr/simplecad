@@ -1,19 +1,38 @@
-# SimpleCAD 0.5 preview (Electron + Rust on OCCT)
+# SimpleCAD desktop (`app/`) and engine (`engine/`)
 
-The next SimpleCAD: the same OCCT 8.0.1 geometry as the released app, driven from Rust, in the Simple Office
-shell. It runs beside the released app until it can open and edit every project.
+You need Node 24, Rust 1.99, cmake, ninja, a C++17 compiler, FreeType and RapidJSON.
 
-Build OCCT once (cmake, a C++17 compiler, FreeType and RapidJSON; about an hour), then run the preview:
+Build OCCT 8.0.1 and GEOS 3.13.1 once (about an hour):
 
-    ../engine/occt/build-occt.sh ~/.cache/simplecad-occt/8.0.1
-    npm ci
-    npm run engine        # OCCT_DIR defaults to ~/.cache/simplecad-occt/8.0.1
-    npm run dev
+```sh
+../engine/occt/build-occt.sh ~/.cache/simplecad-occt/8.0.1
+../engine/occt/build-geos.sh ~/.cache/simplecad-geos/3.13.1
+```
 
-File → Open project opens a `.scad3` saved by SimpleCAD 0.4 and shows its visible bodies as they were saved.
-Select a flat face in the viewport or the inspector, then type a signed distance or drag its handle: push/pull runs
-the same operation as the released app. Undo and redo work; saving and the rest of the modeling tools come with the
-history port.
+Run it:
 
-`npm run dist` builds an unpacked app with OCCT's libraries beside the addon; `npm run e2e:headless` tests the
-desktop under Xvfb on Linux. `cargo test --locked --workspace` in `engine/` tests the OCCT shim.
+```sh
+npm ci
+npm run engine    # builds the engine addon; OCCT_DIR and GEOS_DIR default to the folders above
+npm run dev
+```
+
+Test it:
+
+```sh
+export OCCT_DIR=$HOME/.cache/simplecad-occt/8.0.1
+(cd ../engine && cargo fmt --all --check && cargo clippy --locked --workspace --all-targets -- -D warnings \
+  && cargo test --locked --workspace)
+npm run typecheck && npm test
+npm run e2e:headless    # window tests under Xvfb
+```
+
+On a Wayland desktop, keep the window tests off your display:
+
+```sh
+npm run build && env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 SIMPLECAD_UPDATE_CHECK=0 \
+  xvfb-run -a -s "-screen 0 1600x1000x24" npx playwright test
+```
+
+`npm run dist` builds an unpacked app with OCCT's libraries beside the addon; set `SCAD_PACKAGED` to its
+executable to run the window tests against it. Installers: [../docs/release.md](../docs/release.md).

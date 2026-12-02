@@ -1,5 +1,11 @@
+import { COMMAND_IDS, DEFAULT_SHORTCUTS, type MouseActionId } from './commands'
+import { sanitiseMouse, sanitiseShortcuts } from './controls'
+
 export type Theme = 'light' | 'dark' | 'system'
 export type DisplayUnit = 'mm' | 'cm' | 'm' | 'in'
+/** What a pointer can snap to (`viewport/snapping.ts`); a raw edge or surface point is where nothing else is near. */
+export const SNAP_KINDS = ['vertex', 'intersection', 'center', 'reference', 'origin', 'midpoint', 'face', 'part', 'axis', 'edge', 'grid', 'surface'] as const
+export type SnapKind = typeof SNAP_KINDS[number]
 
 export interface Preferences {
   theme: Theme
@@ -7,12 +13,36 @@ export interface Preferences {
   snap: boolean
   moveStep: number
   rotationSnap: number
+  /** Snap targets switched off, and how near, in screen pixels, the pointer must come to one. */
+  snapOff: SnapKind[]
+  snapRadius: number
   /** Look for a new release by itself, as the rest of the Simple suite does. */
   updateCheck: boolean
+  /** The colours last given to parts, as `#rrggbb`, newest first. */
+  recentColors: string[]
+  /** The reference grid shows, and the view is parallel (orthographic) rather than in perspective. */
+  grid: boolean
+  parallel: boolean
+  /** The shortcuts people have set, by command (`controls.ts`): empty where a command was given none; commands not named
+   * have their own. */
+  shortcuts: Record<string, string>
+  /** What the mouse does in the view, by action: the bindings people have set; actions not named have their own. */
+  mouse: Partial<Record<MouseActionId, string[]>>
+}
+
+/** The most recent colours kept. */
+export const MOST_RECENT_COLOURS = 8
+/** A colour as `#rrggbb` in lower case, from `#rgb` or `#rrggbb`; none for anything else. */
+export function cleanColour(value: unknown): string | undefined {
+  if (typeof value !== 'string') return
+  const digits = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(value.trim())?.[1]
+  if (!digits) return
+  const full = digits.length === 3 ? digits.split('').map((digit) => digit + digit).join('') : digits
+  return `#${full.toLowerCase()}`
 }
 
 export const defaults: Preferences = {
-  theme: 'system', displayUnit: 'mm', snap: false, moveStep: 1, rotationSnap: 15, updateCheck: true
+  theme: 'system', displayUnit: 'mm', snap: false, moveStep: 1, rotationSnap: 15, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: [], grid: true, parallel: false, shortcuts: {}, mouse: {}
 }
 
 export function sanitisePreferences(data: Partial<Preferences>): Preferences {
@@ -24,7 +54,15 @@ export function sanitisePreferences(data: Partial<Preferences>): Preferences {
     snap: typeof data.snap === 'boolean' ? data.snap : defaults.snap,
     moveStep: numeric(data.moveStep, 0.01, 100, defaults.moveStep),
     rotationSnap: numeric(data.rotationSnap, 1, 180, defaults.rotationSnap),
-    updateCheck: typeof data.updateCheck === 'boolean' ? data.updateCheck : defaults.updateCheck
+    snapOff: Array.isArray(data.snapOff) ? SNAP_KINDS.filter((kind) => data.snapOff!.includes(kind)) : [],
+    snapRadius: numeric(data.snapRadius, 6, 60, defaults.snapRadius),
+    updateCheck: typeof data.updateCheck === 'boolean' ? data.updateCheck : defaults.updateCheck,
+    recentColors: Array.isArray(data.recentColors)
+      ? [...new Set(data.recentColors.flatMap((colour) => cleanColour(colour) ?? []))].slice(0, MOST_RECENT_COLOURS) : [],
+    grid: typeof data.grid === 'boolean' ? data.grid : defaults.grid,
+    parallel: typeof data.parallel === 'boolean' ? data.parallel : defaults.parallel,
+    shortcuts: sanitiseShortcuts(data.shortcuts, COMMAND_IDS, DEFAULT_SHORTCUTS).overrides,
+    mouse: sanitiseMouse(data.mouse).overrides
   }
 }
 

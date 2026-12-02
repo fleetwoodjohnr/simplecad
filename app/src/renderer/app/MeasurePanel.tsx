@@ -20,7 +20,7 @@ interface Props {
 }
 
 export function MeasurePanel({ kind, selections, readings, loading, displayUnit, onKind, onRemove, onClose }: Props) {
-  return <section aria-label="Measure" className="grid max-h-[45%] shrink-0 gap-2 overflow-auto text-xs">
+  return <section aria-label="Measure" className="grid shrink-0 gap-2 text-xs">
     <label className="grid gap-1">Measure selection
       <select className={inputCls} value={kind} onChange={(event) => onKind(event.target.value as MeasureKind)}>
         <option value="point">Points</option>
@@ -53,6 +53,8 @@ export function MeasurePanel({ kind, selections, readings, loading, displayUnit,
         </div>
       })}
     </dl>
-    <Btn size="sm" type="button" className="justify-self-start" onClick={onClose}>Close</Btn>
+    <div className="panel-actions flex gap-2">
+      <Btn size="sm" type="button" onClick={onClose}>Close</Btn>
+    </div>
   </section>
 }

@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { edgePoints, errors, expect, launch, scratchDir, test, command, searchCommand, more } from './helpers'
+import { edgePoints, errors, expect, launch, scratchDir, test, command, searchCommand, more, stackOnto } from './helpers'
 
 test('patterns a body, edits the count from History in one step, and keeps it through restart and reopen', async () => {
   const scratch = await mkdtemp(path.join(os.tmpdir(), 'simplecad-pattern-'))
@@ -431,19 +431,19 @@ test('edits a saved Pull and a saved placement from History', async () => {
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await faces.selectOption({ label: (await faces.locator('option', { hasText: /^Cylinder · Bottom/ }).innerText()).trim() })
   await command(page, 'Stack & Place')
-  await page.getByLabel('Target face').selectOption({ label: (await page.getByLabel('Target face').locator('option', { hasText: /^Box · Top/ }).innerText()).trim() })
+  await stackOnto(page, /^Box · Top/)
   const place = page.getByRole('button', { name: 'Place', exact: true })
   await expect(place).toBeEnabled()
   await place.click()
-  await expect(steps).toHaveText(['Box', 'Pull', 'Cylinder', 'Align'])
+  await expect(steps).toHaveText(['Box', 'Pull', 'Cylinder', 'Stack'])
 
-  await page.getByRole('button', { name: 'Edit Align' }).click()
-  const align = page.getByRole('form', { name: 'Align', exact: true })
+  await page.getByRole('button', { name: 'Edit Stack' }).click()
+  const align = page.getByRole('form', { name: 'Stack', exact: true })
   await align.getByLabel('Offset', { exact: true }).fill('4 mm')
   await align.getByRole('button', { name: 'Apply' }).click()
   await expect(errors(page)).toHaveCount(0)
-  await page.getByRole('button', { name: 'Edit Align' }).click()
-  await expect(page.getByRole('form', { name: 'Align', exact: true }).getByLabel('Offset', { exact: true })).toHaveValue('4 mm')
+  await page.getByRole('button', { name: 'Edit Stack' }).click()
+  await expect(page.getByRole('form', { name: 'Stack', exact: true }).getByLabel('Offset', { exact: true })).toHaveValue('4 mm')
 })
 
 test('hinges a lid to the box along its top back edge, and edits the knuckles from History', { tag: '@viewport' }, async () => {
@@ -811,7 +811,7 @@ test('Stack & Place shows its gaps on the face and drags the part, catching flus
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await faces.selectOption({ label: (await faces.locator('option', { hasText: /^Cylinder · Bottom/ }).innerText()).trim() })
   await command(page, 'Stack & Place')
-  await page.getByLabel('Target face').selectOption({ label: (await page.getByLabel('Target face').locator('option', { hasText: /^Box · Top/ }).innerText()).trim() })
+  await stackOnto(page, /^Box · Top/)
   await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
   const labels = page.getByTestId('guide-labels').locator('span')
   await expect(labels).toHaveText([/^Centre 0 mm$/, /^Centre 0 mm$/])
@@ -859,6 +859,6 @@ test('Stack & Place shows its gaps on the face and drags the part, catching flus
   const fields = [await page.getByLabel('Horizontal gap').inputValue(), await page.getByLabel('Vertical gap').inputValue()].map(Number)
   expect(fields).toContain(gap)
   await page.getByRole('button', { name: 'Place', exact: true }).click()
-  await expect(steps).toHaveText(['Box', 'Cylinder', 'Align'])
+  await expect(steps).toHaveText(['Box', 'Cylinder', 'Stack'])
   await expect(errors(page)).toHaveCount(0)
 })

@@ -1,8 +1,10 @@
 // 0.6.0's new ways of making a step, each saved: with SCAD_KEEP_SAVES=<folder> the projects are kept, for the release
-// check that 0.4.4 opens them and rebuilds what 0.6.0 shows (scripts/compare_projects.py --rebuild).
+// check that 0.4.4 opens them and rebuilds what 0.6.0 shows (legacy-python:scripts/compare_projects.py --rebuild).
+import { once } from 'node:events'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
-import { addBox, edgePoints, expect, handleAt, launch, partAt, scratchDir, test } from './helpers'
+import { addBox, edgePoints, expect, handleAt, launch, partAt, scratchDir, test, stackOnto } from './helpers'
 
 async function saveAs(app: ElectronApplication, page: Page, name: string) {
   const target = path.join(scratchDir('simplecad-saves-'), name)
@@ -164,14 +166,20 @@ test('a part placed on a face and dragged there saves as an Align step', { tag: 
   await page.getByRole('button', { name: 'Command search' }).click()
   await page.getByLabel('Search commands').fill('Stack & Place')
   await page.getByRole('dialog', { name: 'Command search' }).getByRole('button', { name: /^Stack & Place/ }).first().click()
-  await page.getByLabel('Target face').selectOption({ label: (await page.getByLabel('Target face').locator('option', { hasText: /^Box · Top/ }).innerText()).trim() })
-  await expect(canvas).toHaveAttribute('data-handles', /"x"/)
-  await page.waitForTimeout(300)
-  const [hx, hy] = (JSON.parse((await canvas.getAttribute('data-handles'))!) as Record<string, [number, number]>).x
+  await stackOnto(page, /^Box · Top/)
+  // The handles are taken down while the preview is redrawn, so wait until they hold still.
+  let handles = ''
+  await expect.poll(async () => {
+    const now = await canvas.getAttribute('data-handles') ?? ''
+    const still = now.includes('"x"') && now === handles
+    handles = now
+    return still
+  }, { intervals: [300] }).toBe(true)
+  const [hx, hy] = (JSON.parse(handles) as Record<string, [number, number]>).x
   await drag(page, [hx, hy], [30, 8])
   await expect.poll(async () => [await page.getByLabel('Horizontal gap').inputValue(), await page.getByLabel('Vertical gap').inputValue()].some((v) => Number(v) !== 0)).toBe(true)
   await page.getByRole('button', { name: 'Place', exact: true }).click()
-  await expect(steps).toHaveText(['Box', 'Cylinder', 'Align'])
+  await expect(steps).toHaveText(['Box', 'Cylinder', 'Stack'])
   await saveAs(app, page, 'Stack drag.scad3')
 })
 
@@ -198,4 +206,66 @@ test('Matching Part on a flat face saves a threaded Hole', async () => {
   await page.getByRole('form', { name: 'Hole' }).getByRole('button', { name: 'Apply' }).click()
   await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread', 'Hole'])
   await saveAs(app, page, 'Threaded hole.scad3')
+})
+
+test('Quit during a save, then Save in the unsaved-changes box, writes the file and closes', async () => {
+  const { app, page } = await launch()
+  await addBox(page, '60')
+  // Save is off, and its shortcut ignored, until the move is done.
+  await expect(page.getByRole('list', { name: 'Model history' }).locator('li')).toHaveText(['Box', 'Box2', 'Move'])
+  const target = path.join(scratchDir('simplecad-saves-'), 'Quit.scad3')
+  // The first save's dialog stays open until released, so that save is certainly still running when Quit arrives.
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = () => new Promise((resolve) => {
+      Object.assign(globalThis, { releaseSave: () => resolve({ filePath, canceled: false }) })
+    })
+    // 0 is Save.
+    dialog.showMessageBoxSync = () => { Object.assign(globalThis, { asked: true }); return 0 }
+  }, target)
+  const exited = once(app.process(), 'exit')
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect.poll(() => app.evaluate(() => 'releaseSave' in globalThis)).toBe(true)
+  await app.evaluate(({ app }) => { setImmediate(() => app.quit()) })
+  await expect.poll(() => app.evaluate(() => 'asked' in globalThis)).toBe(true)
+  // The answer has to reach the page while it is still busy saving.
+  await page.waitForTimeout(500)
+  await app.evaluate(() => { (globalThis as unknown as { releaseSave: () => void }).releaseSave() })
+  let left: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([exited, new Promise((_, reject) => { left = setTimeout(() => reject(new Error('SimpleCAD stayed open')), 20_000) })])
+  clearTimeout(left)
+  expect(existsSync(target)).toBe(true)
+})
+
+// A close can arrive the moment the title changes: whether it must ask has to be right by then, not a frame later.
+test('closing asks about unsaved work from the moment the title says it is unsaved, and only until it says saved', async () => {
+  const { app, page } = await launch()
+  await expect(page.getByTestId('engine-status')).toContainText('24000 mm³')
+  /** Resolves, as the title first reads `title`, with whether a close then would be held back to ask. */
+  const askedWhenTitled = (title: string) => page.evaluate((title) => new Promise<boolean>((resolve) => {
+    const header = document.querySelector('header')!
+    new MutationObserver((_, observer) => {
+      if (![...header.querySelectorAll('span')].some((span) => span.textContent === title)) return
+      observer.disconnect()
+      const closing = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(closing)
+      resolve(closing.defaultPrevented)
+    }).observe(header, { subtree: true, childList: true, characterData: true })
+  }), title)
+  const target = path.join(scratchDir('simplecad-guard-'), 'Guard.scad3')
+  await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ filePath, canceled: false }) }, target)
+
+  for (let round = 1; round <= 5; round++) {
+    // An edit: the title gains its mark.
+    const unsaved = askedWhenTitled(round === 1 ? 'Untitled •' : 'Guard.scad3 •')
+    const field = page.getByLabel('Pull distance')
+    await page.getByLabel('Planar face').selectOption({ label: await page.getByLabel('Planar face').locator('option', { hasText: 'Top · ' }).first().innerText() })
+    await field.fill('1')
+    await field.press('Enter')
+    expect(await unsaved, `round ${round}: asks as soon as the title shows unsaved work`).toBe(true)
+    // A save: the mark goes.
+    const saved = askedWhenTitled('Guard.scad3')
+    await page.keyboard.press(round === 1 ? 'ControlOrMeta+Shift+s' : 'ControlOrMeta+s')
+    expect(await saved, `round ${round}: no longer asks once the title shows it saved`).toBe(false)
+  }
+  await app.close()
 })

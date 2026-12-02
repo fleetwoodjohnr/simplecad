@@ -20,37 +20,19 @@ A zip archive containing:
 
 ## Rules
 
-- **Additive only.** A new feature input is optional, and its absence means the
-  old behaviour. For example, a `move` without `axis` builds bit-for-bit as
-  before (`tests/test_transform_constraints.py`).
-- **Bump `FORMAT_VERSION`** whenever an older build would *silently* build a
-  newer file differently: by ignoring a new input, or by failing on an unknown
-  feature type. `load` refuses a newer format with "saved by a newer SimpleCAD"
-  instead of opening it wrongly.
-- **Migrations.** Reading v1–v3 needs no conversion step. If one is ever
-  needed, convert the `model.json` payload in `project.load` before
-  `Document.from_dict`, keyed on the old `format`, and add a fixture file of
-  that version to the tests.
-- **Damage.**
-  - A file that is not a zip, or has unreadable `model.json`, raises a
-    `CadError` saying so.
-  - A damaged geometry or asset entry is skipped; the body rebuilds from its
-    recipe.
-- **Unknown feature types** are refused by name ("uses a feature type this
-  version does not know: 'hinge'"), never dropped.
+- **Old projects must open.** Every earlier format opens and edits in the current version. Newer files need not open
+  in older versions (decided for 0.7.0).
+- **A fix that changes what an existing step builds applies only to new steps**, chosen by a field the new step
+  carries; its absence means the old behaviour, so saved projects rebuild exactly as before.
+- **Migrations.** Reading v1–v3 needs no conversion step. If one is ever needed, convert the `model.json` payload
+  when it is read (`engine/scad/src/project.rs`), keyed on the old `format`, with a fixture of that version.
+- **Cached results** are keyed by `CACHE_VERSION`. Changing it makes every saved project rebuild from its recipe,
+  which an import whose source file has moved cannot do. A test pins it.
+- **Damage.** A file that is not a zip, or has an unreadable `model.json`, is refused with a reason. A damaged
+  geometry entry is rebuilt from the recipe.
+- **Unknown step types** are refused, never dropped.
 
 ## Compatibility checking
 
-```sh
-.venv/bin/python scripts/compare_projects.py --old /path/to/previous/checkout ~/Desktop/**/*.scad3
-```
-
-This opens every file read-only in both trees and compares body volume, box and
-face count at each stage:
-
-- loaded
-- cached rebuild
-- undo all
-- redo all
-- Save As + reopen
-- recipe-only rebuild
+[test-plan.md](test-plan.md) describes `scripts/oracle.mjs`: it compares what two engine versions load, rebuild,
+undo, redo and re-save for real projects, reading them only.

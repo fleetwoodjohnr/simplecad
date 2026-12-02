@@ -28,7 +28,8 @@ export const test = base.extend<{ cleanup: void }>({
           /* a test that quit the app itself */
         }
         const exited = !child || child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : once(child, 'exit').then(() => {})
-        await Promise.race([a.evaluate(({ app }) => app.exit(0)).catch(() => {}), new Promise((r) => setTimeout(r, 5000))])
+        // What a test copied is left behind on Windows and macOS when the app exits, for the next test to paste.
+        await Promise.race([a.evaluate(({ app, clipboard }) => { clipboard.clear(); app.exit(0) }).catch(() => {}), new Promise((r) => setTimeout(r, 5000))])
         try {
           if (child?.exitCode === null) child.kill('SIGKILL')
         } catch {
@@ -84,7 +85,17 @@ export async function quitCleanly(application: ElectronApplication) {
   }
 }
 
-export async function launch(opts: { env?: Record<string, string>; args?: string[]; userData?: string } = {}): Promise<Launched> {
+/** Makes a 40 × 30 × 20 box, as a user would, in an empty project. */
+export async function addFirstBox(page: Page) {
+  await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Shape', exact: true }).click()
+  const shape = page.getByRole('form', { name: 'Create shape' })
+  await shape.getByRole('button', { name: 'Create' }).click()
+  await expect(shape).toBeHidden()
+  await expect(page.getByTestId('engine-status')).toContainText('24000 mm³')
+}
+
+/** New projects start with the 40 × 30 × 20 box most tests are written on; `empty` starts them as users get them. */
+export async function launch(opts: { env?: Record<string, string>; args?: string[]; userData?: string; empty?: boolean } = {}): Promise<Launched> {
   const userData = opts.userData ?? scratchDir('scad-profile-')
   // SCAD_PACKAGED=path/to/binary runs the specs against an electron-builder output instead of the dev build.
   const packaged = process.env.SCAD_PACKAGED
@@ -93,7 +104,7 @@ export async function launch(opts: { env?: Record<string, string>; args?: string
     ...(packaged ? { executablePath: packaged, args } : { args: ['.', ...args] }),
     // Never the user's own recovery folder, which SimpleCAD 0.4 shares.
     // SCAD_WINDOW=1024x700 runs as on the Windows and macOS runners, whose small screens shrink the window.
-    env: { ...process.env, ...(process.env.SCAD_WINDOW ? { SIMPLECAD_WINDOW: process.env.SCAD_WINDOW } : {}), SIMPLECAD_TIMING: '1', SIMPLECAD_UPDATE_CHECK: '0', SIMPLECAD_RECOVERY_DIR: scratchDir('scad-recovery-'), SIMPLECAD_LEGACY_SETTINGS: path.join(userData, 'legacy-settings.json'), SIMPLECAD_PRINTER_PROFILE: path.join(userData, 'printer-profile.json'), ...opts.env, SIMPLECAD_USER_DATA: userData }
+    env: { ...process.env, ...(process.env.SCAD_WINDOW ? { SIMPLECAD_WINDOW: process.env.SCAD_WINDOW } : {}), SIMPLECAD_TIMING: '1', SIMPLECAD_UPDATE_CHECK: '0', SIMPLECAD_STARTER_BOX: opts.empty ? '0' : '1', SIMPLECAD_RECOVERY_DIR: scratchDir('scad-recovery-'), SIMPLECAD_LEGACY_SETTINGS: path.join(userData, 'legacy-settings.json'), SIMPLECAD_PRINTER_PROFILE: path.join(userData, 'printer-profile.json'), ...opts.env, SIMPLECAD_USER_DATA: userData }
   })
   if (process.env.SCAD_DEBUG) {
     app.process().stdout?.on('data', (d) => process.stdout.write(`main: ${d}`))
@@ -168,13 +179,25 @@ export async function handleAt(handle: Locator): Promise<[number, number]> {
   return [box.x + box.width / 2, box.y + box.height / 2]
 }
 
+/** With Stack open: where to put the parts, chosen from the keyboard's face list. */
+export async function stackOnto(page: Page, face: string | RegExp) {
+  const faces = page.getByLabel('Planar face')
+  await faces.focus()
+  await faces.selectOption({ label: (await faces.locator('option', { hasText: face }).first().innerText()).trim() })
+  await faces.blur()
+}
+
 /** Opens a tool through command search, as 0.6.0's short ribbon leaves most of them (S, or the search button). */
 export async function command(page: Page, label: string) {
   await page.getByRole('button', { name: 'Command search' }).click()
   const search = page.getByRole('dialog', { name: 'Command search' })
   await search.getByLabel('Search commands').fill(label)
   await search.getByRole('button', { name: label, exact: true }).click()
-  await expect(search).toHaveCount(0)
+  // A dialog that stays open once was seen on a CI Mac and not explained: if it does again, say what it held.
+  await expect(search).toHaveCount(0).catch(async (error) => {
+    const held = await search.evaluate((dialog) => dialog.outerHTML.slice(0, 1200)).catch(() => 'it had gone')
+    throw new Error(`Command search stayed open after choosing "${label}": ${held}\n${String(error)}`)
+  })
 }
 
 /** Where part `index` shows in the window: the view publishes a point on each part's top face on small models. */
@@ -213,6 +236,8 @@ export async function addBox(page: Page, x: string) {
   await move.getByLabel('Body').selectOption({ index: (await move.getByLabel('Body').locator('option').count()) - 1 })
   await move.getByLabel('X (mm)').fill(x)
   await move.getByRole('button', { name: 'Apply' }).click()
+  // The move done first: on a slow machine, an Escape or a click while it runs does something else.
+  await expect(move).toHaveCount(0)
   await page.keyboard.press('Escape')
 }
 

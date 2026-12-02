@@ -1,13 +1,16 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { freemem, totalmem } from 'node:os'
 import path from 'node:path'
-import { checkRendererRequest, type BodyHealth, type EngineResponse, type Measurement, type MeshFormat, type ModelResult } from '../shared/engine-protocol'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
+import { checkRendererRequest, type BodyHealth, type EngineResponse, type EngineWarning, type Measurement, type MeshFormat, type ModelResult } from '../shared/engine-protocol'
 import { defaultPrinter } from '../shared/printing'
-import { EngineDocument, type Project, type Shape } from './document'
+import { EngineDocument, type Base, type Project, type Shape } from './document'
 import { partsToSend } from '../shared/display'
 
 interface PortLike {
   on(ev: 'message', cb: (e: { data: unknown; ports: PortLike[] }) => void): void
-  postMessage(message: EngineResponse): void
+  postMessage(message: EngineResponse | EngineWarning): void
   start(): void
   close(): void
 }
@@ -15,6 +18,7 @@ interface PortLike {
 type AddonProject = { bodies: { id?: string; name: string; visible: boolean; shape: Shape | null }[]; notes: string[]; project: Project }
 interface Addon {
   newProject(): AddonProject
+  starterProject(): AddonProject
   openProject(data: Buffer): AddonProject
   exportMesh(format: MeshFormat, parts: ReturnType<EngineDocument['meshParts']>): Buffer
   exportStep(parts: Shape[]): Buffer
@@ -36,10 +40,57 @@ const opened = ({ bodies, notes, project }: AddonProject) => ({
   bodies: bodies.map(({ id, name, shape }) => ({ id, name, shape: shape ?? null })),
   visible: bodies.map((b) => b.visible), notes, project
 })
-const document = new EngineDocument(() => opened(addon.newProject()), (data) => opened(addon.openProject(buffer(data))))
-timing('new box made')
+const autosaveFile = process.env.SIMPLECAD_AUTOSAVE_FILE
+/** The newest autosave kept as this session's base, so a restarted engine replays only the edits after it. */
+const baseFile = autosaveFile && `${autosaveFile}.base`
+function dropBase() {
+  // The description first: a base without one is never read.
+  if (baseFile) for (const file of [`${baseFile}.json`, baseFile]) rmSync(file, { force: true })
+}
+function readBase(): Base | undefined {
+  try {
+    return { meta: JSON.parse(readFileSync(`${baseFile}.json`, 'utf8')), data: readFileSync(baseFile!) }
+  } catch {
+    return undefined
+  }
+}
+// A new project is empty. Most tests were written on the box it used to hold, and ask for it.
+const newProject = () => process.env.SIMPLECAD_STARTER_BOX === '1' ? addon.starterProject() : addon.newProject()
+const document = new EngineDocument(() => opened(newProject()), (data) => opened(addon.openProject(buffer(data))),
+  () => {
+    try { dropBase() } catch { /* the document's own check still refuses a base that does not match */ }
+  })
+timing('new project made')
 let port: PortLike | null = null
 let served = false
+
+// The geometry lives outside the JavaScript heap, so V8 saw little reason to collect, and what the history let go
+// stayed in memory: 3,000 moves on a copy of a 560-step project passed 4 GB. Every tenth request or replayed edit
+// collects; what it frees goes on the next turn of the event loop.
+setFlagsFromString('--expose-gc')
+const collect = runInNewContext('gc') as () => void
+let uncollected = 0
+function reclaim() {
+  if (++uncollected < 10) return false
+  uncollected = 0
+  collect()
+  return true
+}
+
+/** While a session is replayed, which does not yet look unsaved: autosave must not remove its recovery file. */
+let restoring = false
+async function restore(...args: Parameters<EngineDocument['replay']>) {
+  restoring = true
+  try {
+    const steps = document.replay(...args)
+    let next
+    while (!(next = steps.next()).done) if (reclaim()) await new Promise((resolve) => setImmediate(resolve))
+    timing(`restored ${args[0].edits.length} edits, ${document.keptEdits} of them from the base`)
+    return next.value
+  } finally {
+    restoring = false
+  }
+}
 
 /** Named fits rebuild with the printer's saved calibration, as in SimpleCAD 0.4; read again after each save. */
 function calibrate() {
@@ -72,7 +123,7 @@ function forWindow(result: unknown) {
   return { ...rest, parts: out.sent }
 }
 
-function onRenderer(channel: PortLike, data: unknown) {
+async function onRenderer(channel: PortLike, data: unknown) {
   const rawId = data && typeof data === 'object' && 'id' in data ? data.id : undefined
   const id = typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId >= 0 ? rawId : -1
   const started = performance.now()
@@ -82,7 +133,7 @@ function onRenderer(channel: PortLike, data: unknown) {
     switch (req.op) {
       case 'model': result = document.model(); break
       case 'reset': result = document.reset(req.revision); break
-      case 'restore': result = document.restore(req.checkpoint, req.data, req.imports); break
+      case 'restore': result = await restore(req.checkpoint, req.data, req.imports, readBase()); break
       case 'open': result = document.open(req.data, req.name, req.revision, req.recovered); break
       case 'preview':
       case 'previewFace':
@@ -97,10 +148,14 @@ function onRenderer(channel: PortLike, data: unknown) {
       case 'previewArrange':
       case 'previewSectionReplace':
       case 'previewSketchSolid':
-      case 'previewStack': result = document.preview(req, req.revision); break
+      case 'previewStack':
+      case 'previewLineUp': result = document.preview(req, req.revision); break
+      case 'connectFaces': result = document.connectFaces(req.revision, req.bodies, req.threaded); break
+      case 'copyParts': result = document.copyParts(req.revision, req.bodies); break
       case 'apply':
       case 'applyFace':
       case 'applyStack':
+      case 'applyLineUp':
       case 'applyTransform':
       case 'applyBodyOperation':
       case 'applyEdgeFinish':
@@ -115,7 +170,10 @@ function onRenderer(channel: PortLike, data: unknown) {
       case 'threadGauges':
       case 'moveBodies':
       case 'ungroup':
+      case 'appearance':
+      case 'rename':
       case 'deleteBodies':
+      case 'deleteStep':
       case 'importModel':
       case 'repairInput':
       case 'keepLastGood':
@@ -124,11 +182,16 @@ function onRenderer(channel: PortLike, data: unknown) {
       case 'applySketchSolid':
       case 'createShape': result = document.apply(req, req.revision); break
       case 'readSketch': result = document.readSketch(req.revision, req.sketchId); break
+      case 'snapPoints': result = document.snapPoints(req.revision, req.body); break
+      case 'closestPoint': result = document.closestPoint(req.revision, req.face, req.edge, req.point); break
+      case 'deletePlan': result = document.deletePlan(req.revision, req); break
       case 'solveSketch': result = document.solveSketch(req.revision, req.recipe); break
       case 'show': result = document.setVisible(req.body, req.visible, req.revision); break
       case 'save': result = new Uint8Array(document.save(req.revision)); break
       case 'measure': result = addon.measureShapes(document.measurementPicks(req.revision, req.picks)); break
       case 'roundFaces': result = document.roundFaces(req.revision, req.faces); break
+      case 'holeSteps': result = document.holeSteps(req.revision, req.face); break
+      case 'textureStep': result = document.isTextureOf(req.revision, req.face, req.step) ? 'yes' : ''; break
       case 'calibrate': calibrate(); result = ''; break
       case 'calibrationModel': result = new Uint8Array(addon.calibrationModel()); break
       case 'health': result = document.exportShapes(req.revision).map(({ name, shape }) => ({ name, ...addon.bodyHealth(shape, defaultPrinter.minFeature) })); break
@@ -138,6 +201,13 @@ function onRenderer(channel: PortLike, data: unknown) {
       case 'saved': result = document.markSaved(req.revision); break
       case 'undo': result = document.step(-1, req.revision); break
       case 'redo': result = document.step(1, req.revision); break
+      case 'restartEngine':
+        // The newest work becomes the base the next engine starts from; a failed copy still leaves the older one.
+        if (autosaveFile) autosave(autosaveFile)
+        result = 'restarting'
+        // After the reply. The window restores the session in the engine that is started in this one's place.
+        setTimeout(() => process.exit(1), 100)
+        break
       case 'crash':
         if (process.env.SIMPLECAD_ENGINE_DRILL !== '1') throw new Error('Not available')
         // A real segfault inside the OCCT shim, not an orderly exit.
@@ -149,6 +219,8 @@ function onRenderer(channel: PortLike, data: unknown) {
     // Each request's cost, by stage, for profiling a large project (SIMPLECAD_TIMING=1).
     else timing(`${req.op}: handled in ${Math.round(handled - started)} ms, posted in ${Math.round(performance.now() - handled)} ms`)
     served = true
+    // After the reply, so the window does not wait on it.
+    if (reclaim()) checkMemory()
     // The window shows the project first; the next request waits at most this long.
     if (req.op === 'open' || req.op === 'restore') setImmediate(() => document.warm())
   } catch (err) {
@@ -158,27 +230,83 @@ function onRenderer(channel: PortLike, data: unknown) {
 
 // Unsaved work goes to this session's recovery file every so often, beside the requests: written whole and
 // moved into place, so a crash mid-write leaves the last one. Saved work needs none.
-const autosaveFile = process.env.SIMPLECAD_AUTOSAVE_FILE
+/** The model last written: writing a large project holds up every request, so not again until it changes. */
+let autosaved: number | undefined
 function autosave(file: string) {
+  if (restoring) return
   try {
-    if (!document.unsaved) return rmSync(file, { force: true })
+    if (!document.unsaved) {
+      autosaved = undefined
+      warn('autosave', '')
+      return rmSync(file, { force: true })
+    }
+    if (document.version === autosaved) return warn('autosave', '')
     mkdirSync(path.dirname(file), { recursive: true })
     writeFileSync(`${file}.part`, document.snapshot())
     renameSync(`${file}.part`, file)
-  } catch {
-    // Autosave must never interrupt the work it protects.
+    keepBase(file)
+    autosaved = document.version
+    warn('autosave', '')
+  } catch (error) {
+    // Autosave must never interrupt the work it protects, but the user has to know it is not protected.
+    const reason = (error as NodeJS.ErrnoException).code === 'ENOSPC' ? 'The disk is full.' : (error as Error).message
+    warn('autosave', `SimpleCAD could not write its recovery copy. Save your project now: work since the last copy would be lost if SimpleCAD closed unexpectedly. ${reason}`)
   }
 }
-if (autosaveFile) setInterval(() => autosave(autosaveFile), Number(process.env.SIMPLECAD_AUTOSAVE_SECONDS) * 1000 || 90_000)
+
+/** What the window has been told is wrong, so each thing is said once while it lasts. */
+const warned = new Set<EngineWarning['warning']>()
+function warn(warning: EngineWarning['warning'], message: string) {
+  if (!port || warned.has(warning) === !!message) return
+  if (message) warned.add(warning)
+  else warned.delete(warning)
+  port.postMessage({ warning, message })
+}
+
+/** Little memory left to the system, or half of it held by this engine: said before an edit fails for want of it. */
+function checkMemory() {
+  const limit = Number(process.env.SIMPLECAD_MEMORY_WARN_MB) * 1e6 || totalmem() / 2
+  // macOS counts memory it can reclaim at once as in use, so only the engine's own size is judged there.
+  const short = process.platform !== 'darwin' && freemem() < 400e6
+  warn('memory', short || process.memoryUsage().rss > limit
+    ? 'SimpleCAD is running short of memory. Save your project. Restarting the engine frees memory and keeps your work and its history.'
+    : '')
+}
+/** The autosave just written is also the base when it holds the newest point: linked, so it costs no second write. */
+function keepBase(file: string) {
+  const meta = document.baseMeta()
+  if (!meta) return
+  dropBase()
+  rmSync(`${baseFile}.part`, { force: true })
+  try {
+    linkSync(file, `${baseFile}.part`)
+  } catch {
+    // A file system without hard links.
+    copyFileSync(file, `${baseFile}.part`)
+  }
+  renameSync(`${baseFile}.part`, baseFile!)
+  writeFileSync(`${baseFile}.json.part`, JSON.stringify(meta))
+  renameSync(`${baseFile}.json.part`, `${baseFile}.json`)
+  document.keptBase(meta)
+  timing(`base kept at edit ${meta.edits}`)
+}
+setInterval(() => {
+  if (autosaveFile) autosave(autosaveFile)
+  checkMemory()
+}, Number(process.env.SIMPLECAD_AUTOSAVE_SECONDS) * 1000 || 90_000)
+
+// One request at a time: a replay pauses, and nothing may see or change the half-restored session.
+let requests = Promise.resolve()
 
 parent.on('message', (e) => {
   const m = e.data as { type?: string }
   if (m?.type !== 'port') return
   port?.close()
-  // A new window holds no parts yet.
+  // A new window holds no parts yet, and has been warned of nothing.
   held = new Set()
+  warned.clear()
   const channel = e.ports[0]
   port = channel
-  channel.on('message', (ev) => onRenderer(channel, ev.data))
+  channel.on('message', (ev) => { requests = requests.then(() => onRenderer(channel, ev.data)) })
   channel.start()
 })

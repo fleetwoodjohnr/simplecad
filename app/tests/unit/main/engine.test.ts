@@ -8,7 +8,13 @@ class FakeShape implements Shape {
   pulls: [number, number][] = []
   constructor(readonly volume: number, readonly faces = 2) {}
   bounds() { return [0, 0, 0, 1, 1, 1] }
+  extents() { return this.bounds() }
   isHole() { return null }
+  bore() { return null }
+  hasBore() { return false }
+  hasFace() { return false }
+  snapPoints() { return [] }
+  closestPoint(_face?: number, _edge?: number, point: number[] = []) { return point }
   partner() { return this.key }
   placement() { return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] }
   display(): PartDisplay {
@@ -44,9 +50,14 @@ class FakeProject implements Project {
   addThreadedConnection(): never { throw new Error('Threaded connections are covered in the packaged app.') }
   addEdgeFinish(): never { throw new Error('Edge finishes are covered in the packaged app.') }
   groups() { return [] }
+  appearances() { return [] }
+  setAppearance(): never { throw new Error('Appearance is covered in the packaged app.') }
+  renameBody(): never { throw new Error('Renaming is covered in the packaged app.') }
   group(): never { throw new Error('Groups are covered in the packaged app.') }
   ungroup(): never { throw new Error('Groups are covered in the packaged app.') }
   deleteBodies(): never { throw new Error('Deleting is covered in the packaged app.') }
+  deletePlan(): never { throw new Error('Deleting is covered in the packaged app.') }
+  deleteWith(): never { throw new Error('Deleting is covered in the packaged app.') }
   addConstruction(): never { throw new Error('Construction tools are covered in the packaged app.') }
   addArrangement(): never { throw new Error('Arrangements are covered in the packaged app.') }
   editArrangement(): never { throw new Error('Arrangements are covered in the packaged app.') }
@@ -60,7 +71,12 @@ class FakeProject implements Project {
     throw new Error('Not a STEP test')
   }
   pushPull(body: string, shape: Shape, face: number, distance: number) {
-    return { project: new FakeProject([...this.made, `${body} ${face} ${distance}`]), shape: (shape as FakeShape).pushPull(face, distance) }
+    const project = new FakeProject([...this.made, `${body} ${face} ${distance}`])
+    const next = (shape as FakeShape).pushPull(face, distance)
+    this.latest ??= shape
+    project.before = { project: this, shape, body }
+    project.latest = next
+    return { project, shape: next }
   }
   transform(_body: string, shape: Shape, _request: Parameters<Project['transform']>[2]) {
     return { project: this, shape }
@@ -69,15 +85,47 @@ class FakeProject implements Project {
     const name = `${request.movingName} ${request.movingFace} to ${request.targetName} ${request.targetFace}`
     return { project: new FakeProject([...this.made, name]), shape: moving }
   }
+  stackContact(_parts: Shape[], _target: Shape, _targetFace: number, _concentric: boolean) {
+    return { part: 0, face: 0 }
+  }
+  addStack(): never { throw new Error('Stacks of several parts are covered in the engine and the packaged app.') }
+  connectFaces(_first: Shape, _second: Shape, _threaded: boolean) { return null }
+  copyParts() { return { data: new Uint8Array(), solid: [] } }
   steps() {
     return this.made.map((name, index) => ({ id: String(index), name, kind: 'push_pull', state: 'ok' }))
   }
-  historyDepth() { return { undo: 0, redo: 0 } }
-  moveHistory(): never { throw new Error('No saved history in this fixture.') }
+  /** Each pull is one engine step, with the model as it was before it, as the engine's undo history has it. */
+  before?: { project: FakeProject; shape: Shape; body: string }
+  undone: { project: FakeProject; shape: Shape; body: string }[] = []
+  historyDepth() {
+    let undo = 0
+    for (let at = this.before; at; at = at.project.before) undo++
+    return { undo, redo: this.undone.length }
+  }
+  moveHistory(offset: number): ReturnType<Project['moveHistory']> {
+    let project: FakeProject = this
+    let shown: { name: string; shape: Shape } | undefined
+    for (let step = 0; step < Math.abs(offset); step++) {
+      const to = offset < 0 ? project.before : project.undone.at(-1)
+      if (!to) throw new Error('There is no such history point.')
+      const next = new FakeProject(to.project.made)
+      next.before = offset < 0 ? to.project.before : { project, shape: project.latest!, body: to.body }
+      next.undone = offset < 0 ? [...project.undone, { project, shape: shown?.shape ?? project.latest!, body: to.body }]
+        : project.undone.slice(0, -1)
+      next.latest = to.shape
+      shown = { name: to.body, shape: to.shape }
+      project = next
+    }
+    return { project, bodies: [{ name: shown!.name, shape: shown!.shape }] }
+  }
+  /** The shape this point of the history shows. */
+  latest?: Shape
   warm() {}
   repairInput(): never { throw new Error('No missing inputs in this fixture.') }
   keepLastGood(): never { throw new Error('No missing inputs in this fixture.') }
   bodySteps() { return [] }
+  stepsSince(): string[] { return [] }
+  groupedSince(): Project { return this }
   editStepSettings(): never { throw new Error('No face features in this fixture.') }
   save(undone: number) {
     const kept = this.made.length - undone
@@ -104,6 +152,44 @@ describe('combine', () => {
   })
 })
 
+describe('a long session', () => {
+  const box = () => ({ bodies: [{ name: 'Box', shape: new FakeShape(6000, 6) }], visible: [true], notes: [], project: new FakeProject() })
+
+  it('has no history limit, and undoes and redoes all of it past the states it keeps whole', () => {
+    process.env.SIMPLECAD_HISTORY_WINDOW = '3'
+    try {
+      const doc = new EngineDocument(box, box)
+      let model = doc.model()
+      for (let i = 1; i <= 250; i++) model = doc.apply({ face: 0, distance: 1 }, model.revision)
+      expect(model.shape.volume).toBe(6250)
+      const kept = () => (doc as unknown as { states: unknown[] }).states.filter(Boolean).length
+      expect(kept()).toBeLessThanOrEqual(6)
+      const checkpoint = model.checkpoint
+      for (let i = 249; i >= 0; i--) {
+        model = doc.step(-1, model.revision)
+        expect(model.shape.volume).toBe(6000 + i)
+      }
+      expect(model.canUndo).toBe(false)
+      for (let i = 1; i <= 250; i++) {
+        model = doc.step(1, model.revision)
+        expect(model.shape.volume).toBe(6000 + i)
+      }
+      expect(model.canRedo).toBe(false)
+      expect(kept()).toBeLessThanOrEqual(6)
+      // A restarted engine takes the whole session back, and an edit made far back drops what followed it.
+      expect(new EngineDocument(box, box).restore(checkpoint).shape.volume).toBe(6250)
+      for (let i = 249; i >= 150; i--) {
+        model = doc.step(-1, model.revision)
+        expect([i, model.shape.volume]).toEqual([i, 6000 + i])
+      }
+      model = doc.apply({ face: 0, distance: 1000 }, model.revision)
+      expect([model.shape.volume, model.canRedo, model.checkpoint.edits.length]).toEqual([7150, false, 151])
+    } finally {
+      delete process.env.SIMPLECAD_HISTORY_WINDOW
+    }
+  })
+})
+
 describe('EngineDocument', () => {
   const box = () => ({ bodies: [{ name: 'Box', shape: new FakeShape(6000, 6) }], visible: [true], notes: [], project: new FakeProject(['new']) })
   // A, then a hidden C, then B; and one body the file had no geometry for.
@@ -119,14 +205,14 @@ describe('EngineDocument', () => {
     const doc = new EngineDocument(box, opened)
     let model = doc.open(new Uint8Array(1), 'Atlas.scad3', doc.model().revision)
     expect(model.bodies).toEqual([
-      { name: 'A', visible: true, empty: false }, { name: 'C', visible: false, empty: false },
-      { name: 'B', visible: true, empty: false }, { name: 'Empty', visible: true, empty: true }])
+      { name: 'A', key: 'A', visible: true, empty: false }, { name: 'C', key: 'C', visible: false, empty: false },
+      { name: 'B', key: 'B', visible: true, empty: false }, { name: 'Empty', key: 'Empty', visible: true, empty: true }])
     expect(model.shape.volume).toBe(15)
     expect(model.notes).toHaveLength(1)
     // Face 3 of the shown model is B's second face.
     model = doc.apply({ face: 3, distance: 2 }, model.revision)
     expect(model.shape.volume).toBe(17)
-    expect(model.checkpoint.edits).toEqual([{ body: 2, face: 1, distance: 2 }])
+    expect(model.checkpoint.edits).toEqual([{ body: 2, face: 1, distance: 2, hidden: [1] }])
     model = doc.step(-1, model.revision)
     expect(model.shape.volume).toBe(15)
     model = doc.step(1, model.revision)
@@ -150,8 +236,9 @@ describe('EngineDocument', () => {
     let model = doc.open(new Uint8Array(1), 'Atlas.scad3', doc.model().revision)
     model = doc.apply({ face: 0, distance: 3 }, model.revision)
     model = doc.step(-1, model.revision)
+    // No moving face: the engine chooses it, and the recorded step names it.
     const edit = {
-      moving: 0, target: 2, settings: {
+      bodies: [0] as number[], target: 2, settings: {
         operation: 'stack', horizontal: 'center', vertical: 'center',
         horizontalGap: 0, verticalGap: 0, offset: 0, rotation: 0, flip: false
       }

@@ -61,7 +61,7 @@ export function DraftPanel({ busy, picked, onClear, onChange, onPreview, onApply
         </label>)}
       </fieldset>
       </More>
-      <div className="flex gap-1">
+      <div className="panel-actions flex gap-1">
         <Btn type="submit" size="sm" variant="primary" disabled={!ready || busy}>Apply</Btn>
         <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
       </div>

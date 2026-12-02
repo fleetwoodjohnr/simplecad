@@ -330,6 +330,33 @@ impl Names {
     }
 }
 
+/// A saved project's parts, each at the shape the file holds for it, as importing it places them.
+pub fn parts(source: &Project) -> Result<Vec<Body>, String> {
+    source
+        .bodies
+        .iter()
+        .map(|body| {
+            let brep = body.brep.as_deref().ok_or_else(|| {
+                format!(
+                    "\"{}\" has no saved geometry. Repair the source project first.",
+                    body.name
+                )
+            })?;
+            let shape = occt::read_brep(brep)
+                .and_then(|shape| match &body.location {
+                    Some(matrix) => occt::located(&shape, matrix),
+                    None => Ok(shape),
+                })
+                .map_err(|error| error.what().to_owned())?;
+            Ok(Body {
+                id: body.id.clone(),
+                name: body.name.clone(),
+                shape: Some(std::rc::Rc::new(shape)),
+            })
+        })
+        .collect()
+}
+
 fn random_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
@@ -452,6 +479,17 @@ impl Model {
                     clone["type"] = json!("embedded_import");
                     clone["inputs"] = json!({ "asset": sha });
                     cached = None;
+                }
+                "kept" => {
+                    // One saved shape for each part it keeps, listed by the part's name, so renamed with it.
+                    let mut listed = Map::new();
+                    for (part, sha) in step["inputs"]["assets"].as_object().ok_or(INVALID)? {
+                        let sha = sha.as_str().ok_or(INVALID)?;
+                        assets.read("assets", sha)?;
+                        candidate.add_project_asset(sha)?;
+                        listed.insert(name(&names.bodies, part), json!(sha));
+                    }
+                    clone["inputs"] = json!({ "assets": listed });
                 }
                 _ => {}
             }

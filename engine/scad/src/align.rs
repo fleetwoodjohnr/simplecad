@@ -1,5 +1,5 @@
 //! Placing one body against another, as the Python app's `AlignFeature`
-//! (`simplecad/kernel/operations.py`) and `simplecad/kernel/align.py` do it:
+//! (`legacy-python:simplecad/kernel/operations.py`) and `legacy-python:simplecad/kernel/align.py` do it:
 //! the same vector arithmetic in the same order, and every `gp_Trsf` composed
 //! in OCCT itself, so a placement re-solves to the same bits.
 
@@ -8,6 +8,7 @@ use crate::rebuild::{Context, Shape, StepError, failed};
 use crate::vector::{V, add, cross, dot, length, perpendicular, scale, sub, unit};
 use occt::{CylinderData, PlaneFrame, Trsf, UniquePtr};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// An extent along one axis: low, high.
@@ -140,6 +141,67 @@ impl Frame {
             self.center[i] + self.x_axis[i] * x + self.y_axis[i] * y + self.normal[i] * normal
         })
     }
+}
+
+/// A flat face's middle, its two directions (the joints' and holes' places are measured along them), its normal, and
+/// how far it reaches along each from the middle: the lowest of both, then the highest.
+pub(crate) struct FaceFrame {
+    pub(crate) center: V,
+    pub(crate) u: V,
+    pub(crate) v: V,
+    pub(crate) normal: V,
+    pub(crate) extent: [f64; 4],
+}
+
+impl FaceFrame {
+    pub(crate) fn point(&self, u: f64, v: f64) -> V {
+        std::array::from_fn(|i| self.center[i] + self.u[i] * u + self.v[i] * v)
+    }
+
+    /// A point on the face as its two numbers.
+    pub(crate) fn place(&self, point: V) -> [f64; 2] {
+        let from: V = std::array::from_fn(|i| point[i] - self.center[i]);
+        [dot(from, self.u), dot(from, self.v)]
+    }
+}
+
+pub(crate) fn face_frame(shape: &occt::Shape, index: u32) -> Result<FaceFrame, StepError> {
+    let frame = planar_frame(&Face::read(shape, index)?)?;
+    let [(low_u, high_u), (low_v, high_v)] = [frame.x_bounds, frame.y_bounds];
+    Ok(FaceFrame {
+        center: frame.center,
+        u: frame.x_axis,
+        v: frame.y_axis,
+        normal: frame.normal,
+        extent: [low_u, low_v, high_u, high_v],
+    })
+}
+
+/// The low and high corner (x, y, z, then x, y, z) of the shape's own geometry. `occt::bounds` measures the
+/// display mesh once a part has been drawn, and is then off by up to the mesh's tolerance on round parts.
+pub fn exact_bounds(shape: &occt::Shape) -> Result<[f64; 6], String> {
+    let mut found = [0.0; 6];
+    for axis in 0..3 {
+        let mut along = [0.0; 3];
+        along[axis] = 1.0;
+        let (low, high) = extent_along(shape, along, [0.0; 3]).map_err(|e| e.message)?;
+        found[axis] = low;
+        found[axis + 3] = high;
+    }
+    Ok(found)
+}
+
+/// `projected_bounds`, measuring a part that is only triangles by them: the exact measure looks at surfaces, and for
+/// such a part gives nothing.
+fn extent_along(shape: &occt::Shape, axis: V, center: V) -> Result<(f64, f64), StepError> {
+    if !occt::is_display_only(shape) {
+        return projected_bounds(shape, axis, center);
+    }
+    let rotate = rotation_between(axis, [1.0, 0.0, 0.0], center)?;
+    let turned = occt::transform_shape(shape, &rotate, true).map_err(kernel)?;
+    let found = occt::bounds(&turned).map_err(kernel)?;
+    let from = point(&rotate, center)[0];
+    Ok((found[0] - from, found[3] - from))
 }
 
 /// `_projected_bounds`: the shape's extent along `axis`, from `center`.
@@ -360,8 +422,8 @@ fn moving_bounds(
     let outline = occt::transform_shape(body, &rotate, false).map_err(kernel)?;
     let center = point(&rotate, moving.center);
     Ok((
-        projected_bounds(&outline, frame.x_axis, center)?,
-        projected_bounds(&outline, frame.y_axis, center)?,
+        extent_along(&outline, frame.x_axis, center)?,
+        extent_along(&outline, frame.y_axis, center)?,
     ))
 }
 
@@ -622,6 +684,12 @@ fn solve_faces(
     target_face: Face,
 ) -> Result<(Shape, String, Placement), StepError> {
     let body = ctx.shape("body")?;
+    // A stack of several parts: the others move with the first, and are measured with it, each on its own.
+    let also = group(ctx)?;
+    let parts: Vec<&occt::Shape> = std::iter::once(&body)
+        .chain(also.iter().map(|(_, shape)| shape))
+        .map(|shape| &***shape)
+        .collect();
     let value = |key: &str| ctx.value(key, 0.0, Dimension::Length);
     let input = |key: &str| ctx.input(key);
     let operation = match input("operation") {
@@ -745,8 +813,18 @@ fn solve_faces(
         {
             return Err(failed("Choose a valid face side for placement."));
         }
-        let (moving_u, moving_v) =
-            moving_bounds(&frame, &body, Some(moving), &operation, flip, rotation)?;
+        let mut spans = (
+            (f64::INFINITY, f64::NEG_INFINITY),
+            (f64::INFINITY, f64::NEG_INFINITY),
+        );
+        for part in &parts {
+            let (u, v) = moving_bounds(&frame, part, Some(moving), &operation, flip, rotation)?;
+            spans = (
+                (spans.0.0.min(u.0), spans.0.1.max(u.1)),
+                (spans.1.0.min(v.0), spans.1.1.max(v.1)),
+            );
+        }
+        let (moving_u, moving_v) = spans;
         let coordinate = |target: (f64, f64), object: (f64, f64), side: &str, gap: f64| match side {
             "left" | "bottom" => target.0 + gap - object.0,
             "right" | "top" => target.1 - gap - object.1,
@@ -757,16 +835,16 @@ fn solve_faces(
         let rotate = seating_rotation(moving, target.normal, flip, rotation, operation == "stack")?;
         let destination = frame.point(cu, cv, offset);
         let shift = translation(sub(destination, moving.center));
+        let mut transform = then(&rotate, &shift);
+        if !also.is_empty() && operation == "stack" && !flip {
+            transform = above(&parts, transform, &target, offset)?;
+        }
         let note = serde_json::json!({
             "center": frame.center, "normal": frame.normal, "u": frame.x_axis, "v": frame.y_axis,
             "face_u": [frame.x_bounds.0, frame.x_bounds.1], "face_v": [frame.y_bounds.0, frame.y_bounds.1],
             "part_u": [moving_u.0, moving_u.1], "part_v": [moving_v.0, moving_v.1], "at": [cu, cv], "offset": offset,
         });
-        return done(
-            then(&rotate, &shift),
-            "Placed from face edges.".into(),
-            Some(note),
-        );
+        return done(transform, "Placed from face edges.".into(), Some(note));
     }
     if moving_anchor.is_some() || target_anchor.is_some() || u.is_some() || v.is_some() {
         let pick = |a: &Option<String>| match a.as_deref() {
@@ -774,7 +852,7 @@ fn solve_faces(
             _ => "center".to_string(),
         };
         let (from, to) = (pick(&moving_anchor), pick(&target_anchor));
-        let transform = anchor_transform(
+        let mut transform = anchor_transform(
             &moving_face,
             &target_face,
             [&from, &to],
@@ -783,6 +861,9 @@ fn solve_faces(
             rotation,
             operation != "center",
         )?;
+        if !also.is_empty() && operation == "stack" && !flip {
+            transform = above(&parts, transform, &target, offset)?;
+        }
         let description = format!("Placed {from} anchor on {to}{}.", offset_text(offset));
         return done(transform, description, None);
     }
@@ -811,6 +892,113 @@ fn solve_faces(
         format!("Stacked face to face{gap}.")
     };
     done(then(&rotate, &shift), description, None)
+}
+
+/// The face a new stack sets down on face `target`, as (part, face). Of the parts' flat faces already facing it,
+/// the lowest (any other would sink its part into the target), then the largest, then the nearest. With none facing
+/// it, the first part's largest flat face, which turns to meet it. `concentric` takes the round face that fits best.
+pub fn contact(
+    parts: &[&occt::Shape],
+    target: (&occt::Shape, u32),
+    concentric: bool,
+) -> Result<(usize, u32), String> {
+    let message = |error: occt::Exception| error.what().to_owned();
+    let face = Face::read(target.0, target.1).map_err(|error| error.message)?;
+    if concentric {
+        let round = occt::cylinder_data(&face.shape).map_err(message)?;
+        let mut best: Option<(f64, usize, u32)> = None;
+        for (part, shape) in parts.iter().enumerate() {
+            for index in 0..occt::faces(shape).map_err(message)?.len() as u32 {
+                let moving = occt::sub_face(shape, index).map_err(message)?;
+                let data = occt::cylinder_data(&moving).map_err(message)?;
+                let apart = (data.radius - round.radius).abs();
+                if data.cylindrical
+                    && data.internal != round.internal
+                    && best.is_none_or(|(closest, ..)| apart < closest)
+                {
+                    best = Some((apart, part, index));
+                }
+            }
+        }
+        return best
+            .filter(|_| round.cylindrical)
+            .map(|(_, part, index)| (part, index))
+            .ok_or_else(|| "Concentric needs a round shaft and a round hole: pick the round face to go into or around.".into());
+    }
+    let Some(plane) = face.planar() else {
+        return Err(
+            "Stack onto a flat face. For a round one, choose Concentric under More.".into(),
+        );
+    };
+    // (how far down, area, distance from the target plane)
+    let mut best: Option<([f64; 3], usize, u32)> = None;
+    let mut first = Vec::new();
+    for (part, shape) in parts.iter().enumerate() {
+        let faces = occt::faces(shape).map_err(message)?;
+        for (index, data) in faces.iter().enumerate() {
+            if !data.planar || dot(data.normal, plane.normal) > -0.999 {
+                continue;
+            }
+            let key = [
+                -dot(data.center, plane.normal),
+                data.area,
+                -dot(sub(data.center, plane.center), plane.normal).abs(),
+            ];
+            let better = best.is_none_or(|(held, ..)| {
+                key.iter()
+                    .zip(held)
+                    .find(|(new, old)| (*new - old).abs() > 1e-6)
+                    .is_some_and(|(new, old)| *new > old)
+            });
+            if better {
+                best = Some((key, part, index as u32));
+            }
+        }
+        if part == 0 {
+            first = faces;
+        }
+    }
+    best.map(|(_, part, index)| (part, index))
+        .or_else(|| {
+            support_face(&first, Some((plane.center, plane.normal))).map(|index| (0, index as u32))
+        })
+        .ok_or_else(|| {
+            "That part has no flat face to set down. Choose Concentric under More for round faces, or move it instead.".into()
+        })
+}
+
+/// The other parts of a stack of several, in the order the step lists them.
+fn group(ctx: &Context) -> Result<Vec<(String, Shape)>, StepError> {
+    ctx.input("also")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|value| {
+            let name = crate::rebuild::alias(value);
+            let shape = ctx.named_body(&name)?;
+            Ok((name, shape))
+        })
+        .collect()
+}
+
+/// `transform`, lifted if need be so that none of `parts` ends up below the target face: in a group, a part may
+/// reach further down than the face set on it.
+fn above(
+    parts: &[&occt::Shape],
+    transform: UniquePtr<Trsf>,
+    target: &Planar,
+    offset: f64,
+) -> Result<UniquePtr<Trsf>, StepError> {
+    let mut lowest = f64::INFINITY;
+    for part in parts {
+        let placed = occt::transform_shape(part, &transform, true).map_err(kernel)?;
+        lowest = lowest.min(extent_along(&placed, target.normal, target.center)?.0);
+    }
+    if lowest >= offset - 1e-6 {
+        return Ok(transform);
+    }
+    let up = translation(scale(target.normal, offset - lowest));
+    Ok(then(&transform, &up))
 }
 
 /// The current body and the face the user picked on it.
@@ -859,19 +1047,14 @@ pub(crate) fn reframe_target(
     Ok(())
 }
 
-/// Solve a new placement directly on picked faces and record its editable recipe.
-pub fn place(
-    model: &mut crate::document::Model,
-    moving: PickedFace<'_>,
-    target: PickedFace<'_>,
-    mut inputs: Value,
-) -> Result<(UniquePtr<occt::Shape>, Option<Value>), String> {
-    if moving.name == target.name {
-        return Err("Pick a face on each of two different parts.".into());
-    }
-    let error = |e: StepError| e.message;
-    let moving_face = Face::read(moving.shape, moving.index).map_err(error)?;
-    let target_face = Face::read(target.shape, target.index).map_err(error)?;
+/// A new placement's inputs: the window's settings, with the faces picked and the frame its sides are named in.
+pub(crate) fn stack_inputs(
+    model: &crate::document::Model,
+    moving: &PickedFace<'_>,
+    target: &PickedFace<'_>,
+    inputs: &mut Value,
+) -> Result<(), String> {
+    let target_face = Face::read(target.shape, target.index).map_err(|e| e.message)?;
     let view = inputs.as_object_mut().and_then(|inputs| {
         let direction = inputs.shift_remove("view_direction");
         let up = inputs.shift_remove("view_up");
@@ -881,7 +1064,7 @@ pub fn place(
             .zip(vector(up.as_ref()).ok().flatten())
     });
     if inputs["placement_mode"] == "edge_gap" {
-        store_target_frame(&mut inputs, &target_face, view).map_err(error)?;
+        store_target_frame(inputs, &target_face, view).map_err(|e| e.message)?;
     }
     let reference = |picked: &PickedFace<'_>| -> Result<Value, String> {
         let f =
@@ -896,14 +1079,48 @@ pub fn place(
         )
     };
     inputs["body"] = serde_json::json!({ "__body__": moving.name });
-    inputs["moving_face"] = reference(&moving)?;
-    inputs["target_face"] = reference(&target)?;
+    inputs["moving_face"] = reference(moving)?;
+    inputs["target_face"] = reference(target)?;
+    Ok(())
+}
+
+/// Where prepared `inputs` put `moving` (with `also` beside it), as the step will: the part itself and the move.
+pub(crate) fn solve_new(
+    inputs: &Value,
+    moving: &PickedFace<'_>,
+    also: &[(&str, &occt::Shape)],
+    target: &PickedFace<'_>,
+) -> Result<(Shape, Placement), String> {
+    let error = |e: StepError| e.message;
+    let copy = |shape: &occt::Shape| {
+        occt::transform_shape(shape, &identity(), false)
+            .map(Rc::new)
+            .map_err(|e| e.what().to_string())
+    };
     let feature = serde_json::json!({ "inputs": inputs });
-    let shape = occt::transform_shape(moving.shape, &identity(), false)
-        .map_err(|e| e.what().to_string())?;
     let parameters = std::collections::HashMap::new();
-    let context = Context::placement(&feature, moving.name, Rc::new(shape), &parameters);
+    let mut context = Context::placement(&feature, moving.name, copy(moving.shape)?, &parameters);
+    for (name, shape) in also {
+        context.add_body(name, copy(shape)?);
+    }
+    let moving_face = Face::read(moving.shape, moving.index).map_err(error)?;
+    let target_face = Face::read(target.shape, target.index).map_err(error)?;
     let (body, _, placement) = solve_faces(&context, moving_face, target_face).map_err(error)?;
+    Ok((body, placement))
+}
+
+/// Solve a new placement directly on picked faces and record its editable recipe.
+pub fn place(
+    model: &mut crate::document::Model,
+    moving: PickedFace<'_>,
+    target: PickedFace<'_>,
+    mut inputs: Value,
+) -> Result<(UniquePtr<occt::Shape>, Option<Value>), String> {
+    if moving.name == target.name {
+        return Err("Pick a face on each of two different parts.".into());
+    }
+    stack_inputs(model, &moving, &target, &mut inputs)?;
+    let (body, placement) = solve_new(&inputs, &moving, &[], &target)?;
     let placed = occt::transform_shape(&body, &placement.transform, true)
         .map_err(|e| e.what().to_string())?;
     let brep = occt::write_brep(&placed).map_err(|e| e.what().to_string())?;
@@ -917,14 +1134,21 @@ pub fn place(
     Ok((placed, placement.note))
 }
 
-/// The step itself: the body placed, geometry copied (`occ.transformed`).
-pub fn execute(ctx: &Context) -> Result<(String, Shape), StepError> {
+/// The step itself: the body placed, and any others stacked with it moved the same way, geometry copied
+/// (`occ.transformed`).
+pub fn execute(ctx: &Context) -> Result<BTreeMap<String, Shape>, StepError> {
     let (body, name, placement) = solve(ctx)?;
     // ponytail: the overlap warning (`interference_volume`) is only a hint in
     // the window, never saved; it comes with the app's Stack & Place panel.
     ctx.set_message(placement.description);
-    let placed = occt::transform_shape(&body, &placement.transform, true).map_err(kernel)?;
-    Ok((name, Rc::new(placed)))
+    std::iter::once((name, body))
+        .chain(group(ctx)?)
+        .map(|(name, shape)| {
+            let placed =
+                occt::transform_shape(&shape, &placement.transform, true).map_err(kernel)?;
+            Ok((name, Rc::new(placed)))
+        })
+        .collect()
 }
 
 #[cfg(test)]

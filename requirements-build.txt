@@ -1,6 +1,0 @@
-# Building the installable packages (packaging/build.py).
--r requirements.txt
-pyinstaller==6.22.3
-pyinstaller-hooks-contrib==2026.9
-# Multi-size .ico and .icns from the SVG (Qt writes only one size).
-pillow==13.0.0

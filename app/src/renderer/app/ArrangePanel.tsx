@@ -253,7 +253,7 @@ export function ArrangePanel({ busy, names, preset, pattern, target, plate, role
         {note?.suggestions.map((offer) => <Btn key={offer.label} type="button" size="sm" className="justify-self-start" disabled={busy}
           onClick={() => suggest(offer.patch)}>Try: {offer.label}</Btn>)}
       </>}
-      <div className="flex gap-1">
+      <div className="panel-actions flex gap-1">
         <Btn type="submit" size="sm" variant="primary" disabled={!valid || busy}>Apply</Btn>
         <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
       </div>

@@ -4,7 +4,7 @@
 use serde_json::Value;
 use std::sync::{OnceLock, RwLock};
 
-const FITS: &str = include_str!("../../../simplecad/data/fits.json");
+const FITS: &str = include_str!("../../../data/fits.json");
 
 /// The saved user profile, `printers/<id>.json` in 0.4's data folder, if the printer was calibrated.
 static MEASURED: RwLock<Option<Value>> = RwLock::new(None);

@@ -76,7 +76,7 @@ export function ConstructionPanel({ kind, busy, picked, axisFrom, preset, onAxis
         <input className={inputCls} value={values[key]} maxLength={255} disabled={busy}
           onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} />
       </label>)}
-      <div className="flex gap-1">
+      <div className="panel-actions flex gap-1">
         <Btn type="submit" size="sm" variant="primary" disabled={!valid || busy}>Apply</Btn>
         <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
       </div>

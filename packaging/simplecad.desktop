@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=SimpleCAD
+GenericName=Parametric CAD
+Comment=Modern parametric CAD for mechanical design and 3D printing
+Exec=SIMPLECAD_LAUNCHER %f
+TryExec=SIMPLECAD_LAUNCHER
+Icon=simplecad
+Terminal=false
+Categories=Graphics;3DGraphics;Engineering;
+Keywords=CAD;3D;model;parametric;print;STEP;STL;3MF;
+MimeType=application/x-simplecad-project;
+StartupNotify=true
+StartupWMClass=SimpleCAD
+SingleMainWindow=true
+X-GNOME-SingleWindow=true

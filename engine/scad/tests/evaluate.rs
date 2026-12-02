@@ -1,5 +1,5 @@
 //! Expressions evaluate as the Python app evaluates them (`params.evaluate`):
-//! the same value to the bit, or the same error. `scripts/engine_oracles.py`
+//! the same value to the bit, or the same error. `legacy-python:scripts/engine_oracles.py`
 //! writes `data/evaluate.json`, on Linux: elsewhere the system's maths library
 //! (which Python uses there too) may differ in the last bits of `sin`, `asin`,
 //! `pow`..., so there values agree to a few ulps and messages up to their numbers.

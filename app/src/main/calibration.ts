@@ -3,8 +3,8 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import fits from '../../../simplecad/data/fits.json'
-import printer from '../../../simplecad/data/printers/elegoo_centauri_carbon_2.json'
+import fits from '../../../data/fits.json'
+import printer from '../../../data/printers/elegoo_centauri_carbon_2.json'
 import type { Calibration } from '../shared/ipc-types'
 
 /** 0.4's data_dir()/printers/<id>.json; SIMPLECAD_PRINTER_PROFILE names another file (tests). */

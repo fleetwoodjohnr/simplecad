@@ -36,7 +36,38 @@ export interface DisplayShape extends MeshData {
   arrangement?: ArrangementNote
   /** Stack & Place by face edges: what its drag and guides are drawn from. */
   placement?: PlacementNote
+  /** A Stack preview's face being set down, as a display face. */
+  contact?: number
+  /** The parts an Align preview moves. */
+  moved?: number[]
+  /** A joint preview's spots on the second part's face, each rated, for placing joints by hand. */
+  joints?: JointNote
+  /** A preview of a hole in a round side: where it goes, and how that rates. */
+  round?: RoundNote
 }
+
+/** A hole aimed at a cylinder's axis: `around` degrees about it and `along` mm up it from the face's lower end (the
+ * face is `length` long), with that point in the model and the axis. */
+export interface RoundNote {
+  at: Vec3; axis: Vec3; around: number; along: number; length: number; radius: number
+  status: JointSpot['status']; why: string
+}
+
+/** Where a joint goes: its two numbers on the face (from its centre, along `u` and `v` of the note), the same point in
+ * the model, the way its footprint's first side runs, and how it rates; `why` says why one won't fit. */
+export interface JointSpot { uv: [number, number]; at: Vec3; along: Vec3; status: 'ok' | 'thin' | 'invalid'; why: string }
+export interface JointNote {
+  origin: Vec3; u: Vec3; v: Vec3; normal: Vec3
+  /** The shared area along `u` and `v`: lowest u and v, then highest. */
+  extent: [number, number, number, number]
+  footprint: [number, number]; spots: JointSpot[]
+  /** Where the shown numbers are measured from, when it isn't the middle of `extent` (a hole's face: its own 0, 0). */
+  middle?: [number, number]
+  /** Placed by hand, rather than laid out automatically. */
+  byHand: boolean
+}
+/** The most joints placed by hand on one face, as the engine takes them. */
+export const MAX_SPOTS = 64
 
 /** The target face's frame (its centre, normal and in-face axes u and v) with its extent along each from the centre,
  * the placed part's extent about its mounting face's centre, and where that centre went (u, v) and how far off the face. */
@@ -47,13 +78,32 @@ export interface PlacementNote {
   at: [number, number]; offset: number
 }
 
+/** A point a part offers for snapping, from its exact geometry (flat faces' centres come with its faces). An axis and a
+ * straight edge run from `point` to `end`; `face` and `edge` number them within the part. */
+/** The Hole steps behind a round hole's wall, and where its axis is. */
+export interface HoleWall { steps: string[]; point: number[]; direction: number[] }
+
+export interface SnapCandidate {
+  kind: 'vertex' | 'midpoint' | 'center' | 'axis' | 'line' | 'part'
+  point: Vec3
+  end?: Vec3
+  radius?: number
+  face?: number
+  edge?: number
+}
+
 export interface BodyInfo {
   name: string
+  /** Stays the part's own through edits, Undo and an engine restart: what the window keys its view settings by. */
+  key: string
   visible: boolean
   /** The file has no readable geometry for it. */
   empty: boolean
   /** The step that last wrote it. */
   producer?: string
+  /** Its own colour as `#rrggbb`, where one was set, and how solid it is (absent: fully). */
+  color?: string
+  opacity?: number
   /** The step to keep as it is or repair before it can change: the earliest one it waits on that lost an input. */
   blockedBy?: string
 }
@@ -75,7 +125,6 @@ export interface ReferenceRepair {
 export interface SavedStepEdit { editStepId: string; changes: Record<string, string> }
 /** Keep a step that lost an input as it last built: a placement as a Move to where it was, anything else as its shape. */
 export interface KeepEdit { keepStepId: string }
-export type SavedStep = SavedStepEdit & { replay?: { index: number; name: string; kind: string } }
 export type Vec3 = [number, number, number]
 type Expressions = [string, string, string]
 export type Transform = { kind: 'move'; values: Expressions } |
@@ -158,7 +207,22 @@ export interface ClipJointEdit {
   clipJoint: {
     faces: [number, number]
     inputs: {
-      style: 'snap_tab' | 'connector' | 'tab_slot' | typeof SLIDE_STYLES[number]; male: 'a' | 'b'
+      style: 'snap_tab' | 'connector' | 'tab_slot' | 'peg' | 'screw' | 'hook' | typeof SLIDE_STYLES[number]; male: 'a' | 'b'
+      /** A hook joint's slide direction, in degrees around the joined face. */
+      turn?: typeof HOOK_TURNS[number]
+      /** How a clip is turned from the way the seam runs, in degrees; along it when absent. */
+      rotation?: string
+      /** A peg's own diameter and length; the size's when absent. */
+      peg_diameter?: string; peg_length?: string
+      /** A screw joint's: the size, the length ('0': the shortest standard one that holds) and a recess for heads. */
+      screw?: typeof SCREW_SIZES[number]; screw_length?: string; counterbore?: boolean
+      /** Joints placed by hand, each as two numbers on the second face from its centre; laid out along the seam when
+       * absent. */
+      anchors?: [number, number][]
+      /** A preview's look at the two parts apart; never applied. */
+      apart?: boolean
+      /** The snap's pull-off ramp, in degrees; the retention's own when absent. */
+      removal_angle?: string
       size: 'small' | 'medium' | 'large'; retention: 'easy' | 'standard' | 'firm'; material: 'pla' | 'petg'
       clearance: string; clearance_preset: 'snug' | 'sliding' | 'loose' | 'press'; depth_clearance: string; min_wall: string
       lead_in: string; count: number; spacing: string; edge_offset: string; seat: boolean
@@ -178,6 +242,8 @@ export interface ThreadedConnectionEdit {
     inputs: { designation: string; clearance: ThreadSettings['clearance']; form: ThreadSettings['form']; length: string }
   }
 }
+export const HOOK_TURNS = ['0', '90', '180', '270'] as const
+export const SCREW_SIZES = ['M2', 'M2.5', 'M3', 'M4'] as const
 export const HINGE_TYPES = ['pin', 'knuckle', 'snap', 'living'] as const
 /** SimpleCAD 0.4's settings for a hinge: its type, a named fit or a clearance, and the rest as expressions. */
 export const HINGE_SETTINGS = ['clearance', 'knuckles', 'knuckle_od', 'pin', 'length', 'axial_clearance', 'open_max', 'flex', 'flex_length'] as const
@@ -193,9 +259,27 @@ export interface ThreadGaugeEdit { threadGauges: 'P30' }
 /** Move several bodies (display indices) by one offset, mm: a keyboard nudge, one Move each, one undo step. */
 export interface MoveBodiesEdit { moveBodies: number[]; offset: Vec3 }
 export interface UngroupEdit { ungroup: string }
-/** Delete bodies (body indices) with the steps that make them, as SimpleCAD 0.4 deletes; `deleteGroup`: a group
- * deleted with its members, which `deleteBodies` lists. */
-export interface DeleteEdit { deleteBodies: number[]; deleteGroup?: string }
+/** New colours or opacities for parts (display indices): a colour as `#rrggbb` and an opacity from 0.05 to 1; `null` puts
+ * one back to the default, absent leaves it. One step of the history. */
+/** A part or a group given another name; everything that names it follows. One step of the history. */
+export interface RenameEdit { rename: string; to: string }
+export interface AppearanceEdit { appearance: number[]; color?: string | null; opacity?: number | null }
+/** The least opaque a part can be. */
+export const MOST_SEE_THROUGH = 0.05
+/** What to do with the steps that use something being deleted: delete them too, or keep what they built as it is. */
+export type DependentChoice = 'delete' | 'keep'
+/** Delete bodies (body indices) with the steps that make them; `deleteGroup`: a group deleted with its members, which
+ * `deleteBodies` lists. Without `dependents` (an edit recorded before 0.7.0) the delete runs as SimpleCAD 0.4's. */
+export interface DeleteEdit { deleteBodies: number[]; deleteGroup?: string; dependents?: DependentChoice }
+/** Delete one History step. */
+export interface DeleteStepEdit { deleteStepId: string; dependents: DependentChoice }
+/** What a delete takes, to ask what it would do to the steps that use it. */
+export type DeleteTarget = { deleteBodies: number[]; deleteGroup?: string } | { deleteStepId: string }
+/** What one choice does besides the delete itself, by name. */
+export interface DeleteConsequences { steps: string[]; deleted: string[]; restored: string[]; changed: string[]; kept: string[] }
+/** The steps that use what is being deleted (`users`), and what each choice would do; `keepError`: why their shapes
+ * cannot be kept. */
+export interface DeletePlan { users: string[]; delete: DeleteConsequences; keep?: DeleteConsequences; keepError?: string }
 /** Round or bevel edges of one body; `edges` index the display's edges across every shown body. */
 export interface EdgeFinishEdit { edgeFinish: 'fillet' | 'chamfer'; edges: number[]; value: string }
 export const BODY_OPERATIONS = ['mirror', 'rectangular_pattern', 'circular_pattern', 'scale', 'boolean', 'split', 'draft'] as const
@@ -227,7 +311,14 @@ export interface StackSettings {
   verticalGap: number
   view?: ViewFrame
 }
-export interface StackEdit { moving: number; target: number; settings: StackSettings }
+export type LineUpReference = 'all' | 'first' | 'last'
+export interface LineUpOp { axis: 0 | 1 | 2; side: 'min' | 'centre' | 'max' | 'spread' }
+/** Align: `items` are parts, or groups moved as one, in the order chosen; `gap` is a fixed clearance when spacing. */
+export interface LineUpEdit { lineUp: { items: number[][]; ops: LineUpOp[]; reference: LineUpReference; gap?: number } }
+/** A recorded Align: each part that moves and how far, so a replay doesn't measure again. */
+export interface LineMovesStep { lineMoves: { body: number; offset: Vec3 }[] }
+/** Stack `bodies` onto display face `target`. `moving` is the display face to set down; without one it is chosen. */
+export interface StackEdit { moving?: number; bodies: number[]; target: number; settings: StackSettings }
 export interface TextSettings {
   text: string
   font_family: 'sans-serif' | 'serif' | 'monospace'
@@ -260,6 +351,8 @@ export interface ThreadSettings {
   left_hand: 'true' | 'false'
   length: string
   resize: 'true' | 'false'
+  /** Blank or absent: the size's own. Absent in edits recorded before 0.7.0. */
+  tooth_depth?: string
 }
 export interface HoleSettings extends Omit<ThreadSettings, 'length' | 'resize'> {
   style: 'simple' | 'counterbore' | 'countersink' | 'threaded'
@@ -271,6 +364,11 @@ export interface HoleSettings extends Omit<ThreadSettings, 'length' | 'resize'> 
   countersink_diameter: string
   countersink_angle: string
   thread_length: string
+  /** The holes' places on the face as JSON pairs, from its middle; the middle when absent. */
+  positions?: string
+  /** On a round side instead: the angle about its axis and the distance up it. Where it was clicked when absent. */
+  around?: string
+  along?: string
 }
 export type FaceOperation =
   | { faceOperation: 'offset_plane'; settings: { distance: string } }
@@ -280,9 +378,10 @@ export type FaceOperation =
   /** Push/Pull on a round face: moves it along its radius, positive adding material. */
   | { faceOperation: 'resize_round'; settings: { delta: string } }
   /** A thread matching another one, cut into a round face of an existing part. */
-  | { faceOperation: 'matching_thread'; settings: Pick<ThreadSettings, 'designation' | 'clearance' | 'form' | 'left_hand' | 'resize'> }
+  | { faceOperation: 'matching_thread'; settings: Pick<ThreadSettings, 'designation' | 'clearance' | 'form' | 'left_hand' | 'resize' | 'tooth_depth'> }
   | { faceOperation: 'text'; settings: TextSettings }
-  | { faceOperation: 'face_texture'; settings: TextureSettings }
+  /** `also`: other faces of the same part to texture with it, in one step. */
+  | { faceOperation: 'face_texture'; settings: TextureSettings; also?: number[] }
   | { faceOperation: 'hole'; settings: HoleSettings; position?: Vec3; untilBody?: number }
   | { faceOperation: 'thread'; settings: ThreadSettings }
 export type FaceEdit = { face: number } & FaceOperation
@@ -294,6 +393,9 @@ function isImportFormat(format: unknown): format is ImportFormat | undefined {
     format === 'gltf' || format === 'glb' || isMeshFormat(format)
 }
 export interface ImportSource { importId: string; data: Uint8Array }
+/** Copied parts: a project holding them with their history (pasting imports it), their names, and those copied as solids
+ * because a step of theirs needs repair. */
+export interface CopiedParts { data: Uint8Array; names: string[]; solid: string[] }
 export type ImportRequest = ModelImport & Pick<ImportSource, 'importId'>
 export type ImportRef = Omit<ImportRequest, 'data'> & { against: number[] }
 export type MeshFormat = 'stl' | 'obj' | '3mf'
@@ -302,10 +404,15 @@ export const isMeshFormat = (format: unknown): format is MeshFormat =>
   format === 'stl' || format === 'obj' || format === '3mf'
 export const isExportFormat = (format: unknown): format is ExportFormat =>
   format === 'step' || isMeshFormat(format)
-export type StackStep = { moving: FacePick; target: FacePick; settings: StackSettings }
-export type Step = (FacePick & (PullEdit | FaceEdit)) | StackStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStep | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | DeleteEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit
+/** A recorded Stack; `also` are the other parts that move with `moving`'s (none before 0.7.0). */
+export type StackStep = { moving: FacePick; target: FacePick; settings: StackSettings; also?: number[] }
+/** `hidden`: the bodies hidden when the step was made, by index. Faces and edges picked by their number on screen
+ * are numbered over the bodies shown then. */
+export type Step = { hidden?: number[]; made?: string[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | AppearanceEdit | RenameEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | LineMovesStep | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
 
 export interface Checkpoint {
+  /** The opened document's own ID: a kept base is only used for the session that wrote it. */
+  session?: string
   source: Source
   edits: Step[]
   /** The saved history position where this session's first edit was made, relative to open. */
@@ -332,6 +439,8 @@ export interface StepInfo {
   shapeSettings?: Record<string, string>
   matchingThread?: Record<string, string>
   constructionPlane?: SketchPlane
+  /** A construction plane's, axis's or point's own point, to snap to. */
+  referencePoint?: Vec3
   /** Undone in this session; redo brings it back. */
   undone: boolean
 }
@@ -359,17 +468,25 @@ export interface ModelResult {
 }
 
 export type RendererCommand =
-  | { op: 'model' | 'crash' }
+  | { op: 'model' | 'crash' | 'restartEngine' }
   | { op: 'reset'; revision: number }
   | { op: 'restore'; checkpoint: Checkpoint; data?: Uint8Array; imports?: ImportSource[] }
   /** `recovered`: work from a session that crashed, opened as unsaved. */
   | { op: 'open'; data: Uint8Array; name: string; revision: number; recovered?: boolean }
   | ({ op: 'preview' | 'apply'; revision: number } & PullEdit)
   | ({ op: 'previewStack' | 'applyStack'; revision: number } & StackEdit)
+  | ({ op: 'previewLineUp' | 'applyLineUp'; revision: number } & LineUpEdit)
+  /** The faces Connect would join two parts on: touching flat faces, or a shaft in a hole. */
+  | { op: 'connectFaces'; revision: number; bodies: [number, number]; threaded: boolean }
+  | { op: 'copyParts'; revision: number; bodies: number[] }
   | ({ op: 'previewFace' | 'applyFace'; revision: number } & FaceEdit)
   | { op: 'measure'; revision: number; picks: MeasurePick[] }
   /** Each face: a hole (true), a shaft (false), or not round (null). */
   | { op: 'roundFaces'; revision: number; faces: number[] }
+  /** The Hole steps that made the round hole whose wall this is. */
+  | { op: 'holeSteps'; revision: number; face: number }
+  /** Whether Texture step `step` made the clicked face what it is (answered 'yes', or ''). */
+  | { op: 'textureStep'; revision: number; face: number; step: string }
   | ({ op: 'applyTransform' | 'previewTransform'; revision: number } & TransformEdit)
   | ({ op: 'applyBodyOperation' | 'previewBodyOperation'; revision: number } & BodyOperationEdit)
   | ({ op: 'applyEdgeFinish' | 'previewEdgeFinish'; revision: number } & EdgeFinishEdit)
@@ -387,11 +504,18 @@ export type RendererCommand =
   | ({ op: 'applyArrange' | 'previewArrange'; revision: number } & ArrangeEdit)
   | ({ op: 'applySectionReplace' | 'previewSectionReplace'; revision: number } & SectionReplaceEdit)
   | ({ op: 'ungroup'; revision: number } & UngroupEdit)
+  | ({ op: 'appearance'; revision: number } & AppearanceEdit)
+  | ({ op: 'rename'; revision: number } & RenameEdit)
   | ({ op: 'deleteBodies'; revision: number } & DeleteEdit)
+  | ({ op: 'deleteStep'; revision: number } & DeleteStepEdit)
+  | ({ op: 'deletePlan'; revision: number } & DeleteTarget)
   | ({ op: 'createShape' | 'previewShape'; revision: number } & ShapeEdit)
   | ({ op: 'applySketchDraft'; revision: number } & SketchDraftEdit)
   | ({ op: 'previewSketchSolid' | 'applySketchSolid'; revision: number } & SketchSolidEdit)
   | { op: 'readSketch'; revision: number; sketchId: string }
+  | { op: 'snapPoints'; revision: number; body: number }
+  /** The exact point of a display face or edge nearest one picked on its mesh. */
+  | { op: 'closestPoint'; revision: number; face?: number; edge?: number; point: Vec3 }
   | { op: 'solveSketch'; revision: number; recipe: string }
   | ({ op: 'importModel'; revision: number } & ImportRequest)
   | ({ op: 'repairInput'; revision: number } & ReferenceRepair)
@@ -403,13 +527,19 @@ export type RendererCommand =
   | { op: 'undo' | 'redo'; revision: number }
 
 export type RendererRequest = RendererCommand & { id: number }
+/** Sent unasked: the session's work is at risk. An empty message takes the warning back. */
+export interface EngineWarning { warning: 'autosave' | 'memory'; message: string }
+
 export type EngineResponse =
-  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] }
+  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | DeletePlan | SnapCandidate[] | HoleWall | Vec3 | [number, number] | CopiedParts | null }
   | { id: number; ok: false; error: string }
 
-export const MAX_EDITS = 100
 export const MAX_BODIES = 10_000
+/** Imported source files and exports. */
 export const MAX_PROJECT_BYTES = 256 * 1024 * 1024
+/** A saved or recovered project: what Node can read in one piece. A project grows with its history, so this must
+ * stay above anything a session can save, or a file would save and then not open. */
+export const MAX_SAVED_PROJECT_BYTES = 2 ** 31 - 1
 
 function isIndex(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
@@ -428,6 +558,8 @@ function isSource(value: unknown): value is Source {
 function isData(value: unknown): value is Uint8Array {
   return value instanceof Uint8Array && value.byteLength <= MAX_PROJECT_BYTES
 }
+const isProjectData = (value: unknown): value is Uint8Array =>
+  value instanceof Uint8Array && value.byteLength <= MAX_SAVED_PROJECT_BYTES
 
 function isEdit(value: unknown): value is PullEdit {
   if (!value || typeof value !== 'object') return false
@@ -449,13 +581,14 @@ function isKeep(value: unknown): value is KeepEdit {
   return !!value && typeof value === 'object' && isName((value as Partial<KeepEdit>).keepStepId)
 }
 
-function isSavedStep(value: unknown): value is SavedStep {
+function isSavedStep(value: unknown): value is SavedStepEdit {
   if (!value || typeof value !== 'object') return false
-  const { editStepId, changes, replay } = value as Partial<SavedStep>
+  const { editStepId, changes } = value as Partial<SavedStepEdit>
   if (!isName(editStepId) || !changes || typeof changes !== 'object' || Array.isArray(changes)) return false
   const entries = Object.entries(changes)
-  return entries.length <= 14 && entries.every(([key, value]) => /^[a-z_]{1,32}$/.test(key) && typeof value === 'string' && value.length <= 256) &&
-    (replay === undefined || (!!replay && typeof replay === 'object' && isIndex(replay.index) && isName(replay.name) && isName(replay.kind)))
+  // A joint's hand-placed spots are a list: up to 64 pairs of numbers.
+  return entries.length <= 16 && entries.every(([key, value]) => /^[a-z_]{1,32}$/.test(key) && typeof value === 'string' &&
+    value.length <= (key === 'anchors' || key === 'positions' ? 4096 : 256))
 }
 
 function isTransformEdit(value: unknown): value is TransformEdit {
@@ -579,13 +712,27 @@ const isClipJoint = (value: unknown): value is ClipJointEdit => {
     ['', '+u', '-u', '+v', '-v'].includes(r.insertion!) && ['auto', 'cut', 'raised'].includes(r.female_mode!) &&
     typeof r.stop === 'boolean' && typeof r.detent === 'boolean' &&
     [r.rail_width, r.rail_height, r.rail_angle, r.rail_length].every(text) && Object.keys(r).length === 9
-  const extra = (i.slide === undefined ? 0 : 1) + (i.slid_apart === undefined ? 0 : 1)
-  return ['snap_tab', 'connector', 'tab_slot', ...SLIDE_STYLES].includes(i.style!) && (i.male === 'a' || i.male === 'b') &&
+  const screwed = i.style === 'screw'
+  if (screwed !== (i.screw !== undefined) || (screwed && (!SCREW_SIZES.includes(i.screw!) || !text(i.screw_length) || typeof i.counterbore !== 'boolean'))) return false
+  if (!screwed && (i.screw_length !== undefined || i.counterbore !== undefined)) return false
+  const hook = i.style === 'hook'
+  if (hook !== (i.turn !== undefined) || (hook && !HOOK_TURNS.includes(i.turn!))) return false
+  if (i.rotation !== undefined && (!['snap_tab', 'connector', 'tab_slot'].includes(i.style!) || !text(i.rotation))) return false
+  const pegSizes = [i.peg_diameter, i.peg_length].filter((v) => v !== undefined)
+  if (pegSizes.length && (i.style !== 'peg' || !pegSizes.every(text))) return false
+  const number = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e6
+  if (i.anchors !== undefined && (sliding || !Array.isArray(i.anchors) || !i.anchors.length || i.anchors.length > MAX_SPOTS ||
+    !i.anchors.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(number)))) return false
+  if (i.apart !== undefined && (sliding || typeof i.apart !== 'boolean')) return false
+  const extra = (i.slide === undefined ? 0 : 1) + (i.slid_apart === undefined ? 0 : 1) + (i.removal_angle === undefined ? 0 : 1) + (screwed ? 3 : 0) + (hook ? 1 : 0) +
+    (i.anchors === undefined ? 0 : 1) + (i.apart === undefined ? 0 : 1) + pegSizes.length + (i.rotation === undefined ? 0 : 1)
+  return ['snap_tab', 'connector', 'tab_slot', 'peg', 'screw', 'hook', ...SLIDE_STYLES].includes(i.style!) && (i.male === 'a' || i.male === 'b') &&
     ['small', 'medium', 'large'].includes(i.size!) && ['easy', 'standard', 'firm'].includes(i.retention!) &&
     ['pla', 'petg'].includes(i.material!) && ['snug', 'sliding', 'loose', 'press'].includes(i.clearance_preset!) &&
     [i.clearance, i.depth_clearance, i.min_wall, i.lead_in, i.spacing, i.edge_offset].every(text) &&
     Number.isInteger(i.count) && i.count! >= 0 && i.count! <= 64 && typeof i.seat === 'boolean' && slideOk &&
-    (i.slid_apart === undefined || (sliding && typeof i.slid_apart === 'boolean')) && Object.keys(i).length === 14 + extra
+    (i.slid_apart === undefined || (sliding && typeof i.slid_apart === 'boolean')) &&
+    (i.removal_angle === undefined || text(i.removal_angle)) && Object.keys(i).length === 14 + extra
 }
 const isHinge = (value: unknown): value is HingeEdit => {
   const hinge = (value as Partial<HingeEdit> | null)?.hinge
@@ -598,11 +745,28 @@ const isHinge = (value: unknown): value is HingeEdit => {
 const isThreadGauges = (value: unknown): value is ThreadGaugeEdit => (value as Partial<ThreadGaugeEdit> | null)?.threadGauges === 'P30'
 const isPlate = (value: unknown): value is PlateEdit => ['drop', 'center', 'orient'].includes((value as Partial<PlateEdit> | null)?.plate!)
 const isUngroup = (value: unknown): value is UngroupEdit => isName((value as Partial<UngroupEdit> | null)?.ungroup)
+const isRename = (value: unknown): value is RenameEdit => {
+  const edit = value as Partial<RenameEdit> | null
+  return isName(edit?.rename) && typeof edit?.to === 'string' && edit.to.length <= 256
+}
+export const isColour = (value: unknown): value is string => typeof value === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value)
+const isAppearance = (value: unknown): value is AppearanceEdit => {
+  const edit = value as Partial<AppearanceEdit> | null
+  return !!edit && Array.isArray(edit.appearance) && edit.appearance.length > 0 && edit.appearance.length <= MAX_BODIES &&
+    edit.appearance.every(isIndex) && (edit.color === undefined || edit.color === null || isColour(edit.color)) &&
+    (edit.opacity === undefined || edit.opacity === null || (typeof edit.opacity === 'number' && edit.opacity >= MOST_SEE_THROUGH && edit.opacity <= 1)) &&
+    (edit.color !== undefined || edit.opacity !== undefined)
+}
+const isChoice = (value: unknown): value is DependentChoice => value === 'delete' || value === 'keep'
 const isDelete = (value: unknown): value is DeleteEdit => {
-  const { deleteBodies, deleteGroup } = (value ?? {}) as Partial<DeleteEdit>
+  const { deleteBodies, deleteGroup, dependents } = (value ?? {}) as Partial<DeleteEdit>
   return Array.isArray(deleteBodies) && deleteBodies.length >= 1 && deleteBodies.length <= MAX_BODIES &&
     deleteBodies.every((body) => isIndex(body) && body < MAX_BODIES) && new Set(deleteBodies).size === deleteBodies.length &&
-    (deleteGroup === undefined || isName(deleteGroup))
+    (deleteGroup === undefined || isName(deleteGroup)) && (dependents === undefined || isChoice(dependents))
+}
+const isDeleteStep = (value: unknown): value is DeleteStepEdit => {
+  const { deleteStepId, dependents } = (value ?? {}) as Partial<DeleteStepEdit>
+  return isName(deleteStepId) && isChoice(dependents)
 }
 
 const isRecipe = (value: unknown): value is string =>
@@ -620,12 +784,31 @@ function isSketchSolid(value: unknown): value is SketchSolidEdit {
     isRecipe(solid.inputs)
 }
 
+function isLineMoves(value: unknown): value is LineMovesStep {
+  const moves = (value as Partial<LineMovesStep> | null)?.lineMoves
+  return Array.isArray(moves) && moves.length > 0 && isBodyList(moves.map((move) => move?.body)) &&
+    moves.every((move) => Array.isArray(move.offset) && move.offset.length === 3 && move.offset.every(isSize))
+}
+
+function isLineUp(value: unknown): value is LineUpEdit['lineUp'] {
+  if (!value || typeof value !== 'object') return false
+  const { items, ops, reference, gap } = value as Partial<LineUpEdit['lineUp']>
+  return Array.isArray(items) && items.length >= 2 && items.length <= MAX_BODIES &&
+    items.every((members) => isBodyList(members) && members.length > 0) && isBodyList(items.flat()) &&
+    Array.isArray(ops) && ops.length >= 1 && ops.length <= 3 &&
+    ops.every((op) => [0, 1, 2].includes(op?.axis) && ['min', 'centre', 'max', 'spread'].includes(op.side)) &&
+    ['all', 'first', 'last'].includes(reference ?? '') && (gap === undefined || isSize(gap))
+}
+
+const isSize = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1e9
+
 function isStep(value: unknown): value is Step {
-  if (isShapeEdit(value) || isImportRef(value) || isReferenceRepair(value) || isKeep(value) || isSavedStep(value) || isTransformEdit(value) || isSketchDraft(value) || isSketchSolid(value) || isBodyOperation(value) || isEdgeFinish(value) || isGroup(value) || isPlate(value) || isThreadGauges(value) || isMoveBodies(value) || isHinge(value) || isClipJoint(value) || isThreadedConnection(value) || isUngroup(value) || isDelete(value) || isConstruction(value) || isArrange(value) || isSectionReplace(value)) return true
+  if (isLineMoves(value) || isShapeEdit(value) || isImportRef(value) || isReferenceRepair(value) || isKeep(value) || isSavedStep(value) || isTransformEdit(value) || isSketchDraft(value) || isSketchSolid(value) || isBodyOperation(value) || isEdgeFinish(value) || isGroup(value) || isPlate(value) || isThreadGauges(value) || isMoveBodies(value) || isHinge(value) || isClipJoint(value) || isThreadedConnection(value) || isUngroup(value) || isDelete(value) || isDeleteStep(value) || isConstruction(value) || isArrange(value) || isSectionReplace(value)) return true
   if (isEdit(value) || isFaceEdit(value)) return isPick(value)
   if (!value || typeof value !== 'object') return false
   const step = value as Partial<StackStep>
-  return isPick(step.moving) && isPick(step.target) && step.moving.body !== step.target.body && isStackSettings(step.settings)
+  return isPick(step.moving) && isPick(step.target) && step.moving.body !== step.target.body && isStackSettings(step.settings) &&
+    (step.also === undefined || (isBodyList(step.also) && !step.also.includes(step.moving.body) && !step.also.includes(step.target.body)))
 }
 
 function isFaceEdit(value: unknown): value is FaceEdit {
@@ -656,26 +839,33 @@ function isFaceEdit(value: unknown): value is FaceEdit {
     const s = edit.settings
     return isName(s.pattern) && (s.mode === 'raised' || s.mode === 'recessed' || s.mode === 'through') &&
       [s.size, s.spacing, s.depth, s.offset_u, s.offset_v, s.rotation,
-        s.edge_clearance, s.hole_clearance, s.text_clearance, s.other_clearance].every(short)
+        s.edge_clearance, s.hole_clearance, s.text_clearance, s.other_clearance].every(short) &&
+      (edit.also === undefined || (Array.isArray(edit.also) && edit.also.length <= 64 &&
+        edit.also.every((other) => isIndex(other) && other <= 0xffffffff && other !== edit.face)))
   }
   const hasThreadOptions = (s: Pick<ThreadSettings, 'designation' | 'clearance' | 'form' | 'from_end' | 'left_hand'>) =>
     short(s.designation) && ['tight', 'normal', 'loose', 'very_loose'].includes(s.clearance) &&
     ['printed', 'iso'].includes(s.form) && ['top', 'bottom'].includes(s.from_end) &&
     (s.left_hand === 'true' || s.left_hand === 'false')
+  const hasToothDepth = (s: Pick<ThreadSettings, 'tooth_depth'>) => s.tooth_depth === undefined || short(s.tooth_depth)
   if (edit.faceOperation === 'matching_thread') {
     const { designation, clearance, form, left_hand: leftHand, resize } = edit.settings
-    return short(designation) && !!designation.trim() && ['tight', 'normal', 'loose', 'very_loose'].includes(clearance) &&
+    return hasToothDepth(edit.settings) && short(designation) && !!designation.trim() && ['tight', 'normal', 'loose', 'very_loose'].includes(clearance) &&
       ['printed', 'iso'].includes(form) && ['true', 'false'].includes(leftHand) && ['true', 'false'].includes(resize)
   }
   if (edit.faceOperation === 'thread') {
-    return hasThreadOptions(edit.settings) && short(edit.settings.length) && ['true', 'false'].includes(edit.settings.resize)
+    return hasThreadOptions(edit.settings) && hasToothDepth(edit.settings) && short(edit.settings.length) && ['true', 'false'].includes(edit.settings.resize)
   }
   if (edit.faceOperation === 'hole') {
     const h = edit.settings
-    return hasThreadOptions(h) && ['simple', 'counterbore', 'countersink', 'threaded'].includes(h.style) &&
+    return hasThreadOptions(h) && hasToothDepth(h) && ['simple', 'counterbore', 'countersink', 'threaded'].includes(h.style) &&
       ['through', 'blind', 'to_object'].includes(h.depth_mode) &&
       [h.diameter, h.depth, h.counterbore_diameter, h.counterbore_depth,
         h.countersink_diameter, h.countersink_angle, h.thread_length].every(short) &&
+      (h.positions === undefined || (typeof h.positions === 'string' && h.positions.length <= 4096)) &&
+      [h.around, h.along].every((value) => value === undefined || short(value)) &&
+      // How places rate is a preview's question, asked by the engine's side; never the window's to send.
+      !('spots' in h) &&
       (h.depth_mode === 'to_object' ? isIndex(edit.untilBody) && edit.untilBody < MAX_BODIES : edit.untilBody === undefined) &&
       (edit.position === undefined || (Array.isArray(edit.position) && edit.position.length === 3 &&
         edit.position.every((value) => typeof value === 'number' && Number.isFinite(value))))
@@ -699,7 +889,7 @@ function isImportSource(value: unknown): value is ImportSource {
 }
 
 function isImportList(value: unknown): value is ImportSource[] {
-  return Array.isArray(value) && value.length <= MAX_EDITS && value.every(isImportSource) &&
+  return Array.isArray(value) && value.every(isImportSource) &&
     value.reduce((size, source) => size + source.data.byteLength, 0) <= MAX_PROJECT_BYTES
 }
 function isShapeEdit(value: unknown): value is ShapeEdit {
@@ -726,6 +916,9 @@ function isStackSettings(value: unknown): value is StackSettings {
     (s.view === undefined || isViewFrame(s.view))
 }
 
+const isBodyList = (value: unknown): value is number[] => Array.isArray(value) && value.length <= MAX_BODIES &&
+  value.every((body) => isIndex(body) && body < MAX_BODIES) && new Set(value).size === value.length
+
 function isViewFrame(value: unknown): value is ViewFrame {
   if (!value || typeof value !== 'object') return false
   const view = value as Partial<ViewFrame>
@@ -737,9 +930,12 @@ function isViewFrame(value: unknown): value is ViewFrame {
 export function isCheckpoint(value: unknown): value is Checkpoint {
   if (!value || typeof value !== 'object') return false
   const model = value as Partial<Checkpoint>
+  if (model.session !== undefined && !(typeof model.session === 'string' && model.session.length <= 64)) return false
   const offset = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && Math.abs(n) <= 0x7fffffff
-  return isSource(model.source) && Array.isArray(model.edits) && model.edits.length <= MAX_EDITS &&
-    model.edits.every(isStep) && offset(model.historyOffset) && offset(model.cursor) &&
+  return isSource(model.source) && Array.isArray(model.edits) &&
+    model.edits.every((step) => isStep(step) && (step.hidden === undefined ||
+      (Array.isArray(step.hidden) && step.hidden.length <= MAX_BODIES && step.hidden.every(isIndex))) &&
+      (step.made === undefined || (Array.isArray(step.made) && step.made.length <= 4096 && step.made.every(isName)))) && offset(model.historyOffset) && offset(model.cursor) &&
     (model.source.kind === 'file' || (model.historyOffset === 0 && isIndex(model.cursor) && model.cursor <= model.edits.length)) &&
     (!model.edits.length || model.cursor! <= model.edits.length) &&
     Array.isArray(model.shown) && model.shown.length <= MAX_BODIES &&
@@ -761,38 +957,49 @@ function isMeasurePick(value: unknown): value is MeasurePick {
 export function checkRendererRequest(data: unknown): RendererRequest {
   const m = data as Record<string, unknown> | null
   if (!m || typeof m !== 'object' || !isIndex(m.id)) throw new Error('Malformed engine request.')
-  if (m.op === 'model' || m.op === 'crash' || m.op === 'calibrate' || m.op === 'calibrationModel' ||
-      (m.op === 'restore' && isCheckpoint(m.checkpoint) && (m.data === undefined || isData(m.data)) &&
+  if (m.op === 'model' || m.op === 'crash' || m.op === 'restartEngine' || m.op === 'calibrate' || m.op === 'calibrationModel' ||
+      (m.op === 'restore' && isCheckpoint(m.checkpoint) && (m.data === undefined || isProjectData(m.data)) &&
         (m.imports === undefined || isImportList(m.imports))) ||
       (isIndex(m.revision) && (
         m.op === 'undo' || m.op === 'redo' || m.op === 'reset' || m.op === 'save' || m.op === 'saved' ||
         (m.op === 'export' && isExportFormat(m.format)) ||
         (m.op === 'measure' && Array.isArray(m.picks) && m.picks.length <= MAX_BODIES && m.picks.every(isMeasurePick)) ||
+        (m.op === 'holeSteps' && isIndex(m.face) && (m.face as number) <= 0xffffffff) ||
+        (m.op === 'textureStep' && isIndex(m.face) && (m.face as number) <= 0xffffffff && isName(m.step)) ||
         (m.op === 'roundFaces' && Array.isArray(m.faces) && m.faces.length <= 16 && m.faces.every((face) => isIndex(face) && (face as number) <= 0xffffffff)) ||
-        (m.op === 'open' && isData(m.data) && isName(m.name) && (m.recovered === undefined || typeof m.recovered === 'boolean')) ||
+        (m.op === 'open' && isProjectData(m.data) && isName(m.name) && (m.recovered === undefined || typeof m.recovered === 'boolean')) ||
         (m.op === 'show' && isIndex(m.body) && (m.body as number) < MAX_BODIES && typeof m.visible === 'boolean') ||
         ((m.op === 'preview' || m.op === 'apply') && isEdit(m)) ||
         ((m.op === 'previewFace' || m.op === 'applyFace') && isFaceEdit(m)) ||
-        ((m.op === 'previewStack' || m.op === 'applyStack') && isIndex(m.moving) && isIndex(m.target) &&
-          m.moving !== m.target && isStackSettings(m.settings)) ||
+        ((m.op === 'previewLineUp' || m.op === 'applyLineUp') && isLineUp(m.lineUp)) ||
+        (m.op === 'connectFaces' && isBodyList(m.bodies) && m.bodies.length === 2 && typeof m.threaded === 'boolean') ||
+        (m.op === 'copyParts' && isBodyList(m.bodies) && m.bodies.length > 0) ||
+        ((m.op === 'previewStack' || m.op === 'applyStack') && (m.moving === undefined || isIndex(m.moving)) &&
+          isBodyList(m.bodies) && m.bodies.length > 0 && isIndex(m.target) && m.moving !== m.target && isStackSettings(m.settings)) ||
         ((m.op === 'applyTransform' || m.op === 'previewTransform') && isTransformEdit(m)) ||
         ((m.op === 'applyBodyOperation' || m.op === 'previewBodyOperation') && isBodyOperation(m)) ||
         ((m.op === 'applyEdgeFinish' || m.op === 'previewEdgeFinish') && isEdgeFinish(m)) ||
         ((m.op === 'applyHinge' || m.op === 'previewHinge') && isHinge(m)) ||
         ((m.op === 'applyClipJoint' || m.op === 'previewClipJoint') && isClipJoint(m)) ||
         ((m.op === 'applyThreadedConnection' || m.op === 'previewThreadedConnection') && isThreadedConnection(m)) ||
-        (m.op === 'group' && isGroup(m)) || (m.op === 'plate' && isPlate(m)) || (m.op === 'threadGauges' && isThreadGauges(m)) || (m.op === 'moveBodies' && isMoveBodies(m)) || (m.op === 'health' && isIndex(m.revision)) || (m.op === 'ungroup' && isUngroup(m)) || (m.op === 'deleteBodies' && isDelete(m)) ||
+        (m.op === 'group' && isGroup(m)) || (m.op === 'plate' && isPlate(m)) || (m.op === 'threadGauges' && isThreadGauges(m)) || (m.op === 'moveBodies' && isMoveBodies(m)) || (m.op === 'health' && isIndex(m.revision)) || (m.op === 'ungroup' && isUngroup(m)) || (m.op === 'appearance' && isAppearance(m)) || (m.op === 'rename' && isRename(m)) || (m.op === 'deleteBodies' && isDelete(m)) || (m.op === 'deleteStep' && isDeleteStep(m)) ||
+        (m.op === 'deletePlan' && (isDelete(m) || isName((m as { deleteStepId?: unknown }).deleteStepId))) ||
         (m.op === 'applyConstruction' && isConstruction(m)) ||
         ((m.op === 'applyArrange' || m.op === 'previewArrange') && isArrange(m)) ||
         ((m.op === 'applySectionReplace' || m.op === 'previewSectionReplace') && isSectionReplace(m)) ||
         ((m.op === 'createShape' || m.op === 'previewShape') && isShapeEdit(m)) ||
         (m.op === 'readSketch' && isName(m.sketchId)) ||
+        (m.op === 'snapPoints' && isIndex(m.body) && (m.body as number) < MAX_BODIES) ||
+        (m.op === 'closestPoint' && (isIndex(m.face) || isIndex(m.edge)) && Array.isArray(m.point) && m.point.length === 3 &&
+          m.point.every((v: unknown) => typeof v === 'number' && Number.isFinite(v))) ||
         (m.op === 'solveSketch' && isRecipe(m.recipe)) ||
         (m.op === 'applySketchDraft' && isSketchDraft(m)) ||
         ((m.op === 'previewSketchSolid' || m.op === 'applySketchSolid') && isSketchSolid(m)) ||
         (m.op === 'repairInput' && isReferenceRepair(m)) ||
         (m.op === 'keepLastGood' && isKeep(m)) ||
-        ((m.op === 'previewSavedStep' || m.op === 'editSavedStep') && isSavedStep(m) && m.replay === undefined) ||
+        // What a preview asks (how joints rate, the parts apart) is never saved into a step.
+        (m.op === 'previewSavedStep' && isSavedStep(m)) ||
+        (m.op === 'editSavedStep' && isSavedStep(m) && !['spots', 'apart'].some((key) => key in (m as SavedStepEdit).changes)) ||
         (m.op === 'importModel' && isName(m.importName) && isImportFormat(m.importFormat) && isImportSource(m))
       ))) return m as RendererRequest
   throw new Error('Invalid geometry command or arguments.')

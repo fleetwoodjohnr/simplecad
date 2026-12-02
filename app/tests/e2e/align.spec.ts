@@ -1,0 +1,160 @@
+// Align (brief §5): line parts up or space them out, previewed by pointing and applied by a click as one Undo. Each
+// moved part gets a Move step, whose settings in History say exactly how far it went.
+import type { Page } from '@playwright/test'
+import { addBox, command, errors, expect, launch, test } from './helpers'
+
+const history = (page: Page) => page.getByRole('list', { name: 'Model history' }).locator('li')
+const bodies = (page: Page) => page.getByRole('list', { name: 'Bodies', exact: true })
+const part = (page: Page, name: string) => bodies(page).getByRole('button', { name, exact: true })
+const panel = (page: Page) => page.getByRole('region', { name: 'Align' })
+const moves = (page: Page) => panel(page).getByRole('status', { name: 'What moves' })
+const button = (page: Page, name: string) => panel(page).getByRole('button', { name, exact: true })
+const undone = /text-text-3/
+
+/** Box (x 0 to 40), Box2 (x 60 to 80) and Box3 (x 90 to 110); the last two 20 × 20 × 10. Nothing chosen. */
+async function threeParts(env: Record<string, string> = {}) {
+  const launched = await launch({ env })
+  const { page } = launched
+  await expect(page.getByTestId('engine-status')).toContainText('24000 mm³')
+  await addBox(page, '60')
+  await addBox(page, '90')
+  await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Box3', 'Move2'])
+  return launched
+}
+
+async function choose(page: Page, ...names: string[]) {
+  await part(page, names[0]).click()
+  // A click on the chosen part alone lets it go: make sure it is chosen.
+  if (await part(page, names[0]).getAttribute('aria-pressed') !== 'true') await part(page, names[0]).click()
+  for (const name of names.slice(1)) await part(page, name).click({ modifiers: ['ControlOrMeta'] })
+}
+
+/** The X distance the Move step `name` moved its part, as History's settings show it. */
+async function movedX(page: Page, name: string) {
+  await page.getByRole('button', { name: `Edit ${name}`, exact: true }).click()
+  const value = await page.getByRole('form', { name, exact: true }).getByLabel('Move X').inputValue()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('form', { name, exact: true })).toHaveCount(0)
+  return value
+}
+
+test('pointing previews, a click lines up as one Undo, and what is lined up already says so', { tag: '@viewport' }, async () => {
+  const { page } = await threeParts()
+  await choose(page, 'Box', 'Box2', 'Box3')
+  await command(page, 'Align')
+  await expect(moves(page)).toHaveText('Lining up Box, Box2 and Box3.')
+
+  await button(page, 'Left').hover()
+  await expect(moves(page)).toHaveText('Moves Box2 and Box3; Box stays put.')
+  await expect(page.locator('canvas')).toHaveAttribute('data-ghost', 'preview')
+  await expect(history(page)).toHaveCount(5)
+  if (process.env.ALIGN_SHOTS) await page.screenshot({ path: `${process.env.ALIGN_SHOTS}/preview-left.png` })
+  await moves(page).hover()
+  await expect(moves(page)).toHaveText('Lining up Box, Box2 and Box3.')
+
+  await button(page, 'Left').click()
+  await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Box3', 'Move2', 'Move3', 'Move4'])
+  // The panel stays open after a click, with the same parts, for the next alignment.
+  await expect(moves(page)).toContainText('Box, Box2 and Box3')
+  expect(await movedX(page, 'Move3')).toBe('-60')
+  expect(await movedX(page, 'Move4')).toBe('-90')
+  // Opening a step's settings from History closed Align. Again, on parts lined up already: nothing to do.
+  await choose(page, 'Box', 'Box2', 'Box3')
+  await command(page, 'Align')
+  await button(page, 'Left').hover()
+  await expect(moves(page)).toHaveText('Already lined up.')
+  await button(page, 'Left').click()
+  await expect(history(page)).toHaveCount(7)
+  await expect(errors(page)).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(history(page).nth(6)).toHaveClass(undone)
+  await expect(history(page).nth(5)).toHaveClass(undone)
+  await expect(history(page).nth(4)).not.toHaveClass(undone)
+  await page.getByRole('button', { name: 'Redo', exact: true }).click()
+  await expect(history(page).nth(6)).not.toHaveClass(undone)
+})
+
+test('with the first chosen as the reference, it stays put', { tag: '@viewport' }, async () => {
+  const { page } = await threeParts()
+  await choose(page, 'Box2', 'Box')
+  await command(page, 'Align')
+  await panel(page).getByRole('radio', { name: 'First chosen' }).click()
+  await button(page, 'Right').hover()
+  await expect(moves(page)).toHaveText('Moves Box; Box2 stays put.')
+  await button(page, 'Right').click()
+  await expect(history(page)).toHaveCount(6)
+  // Box's right side, at 40, goes to Box2's, at 80.
+  expect(await movedX(page, 'Move3')).toBe('40')
+  await expect(errors(page)).toHaveCount(0)
+})
+
+test('parts selected all at once have no first or last to line up with', { tag: '@viewport' }, async () => {
+  const { page } = await threeParts()
+  await page.keyboard.press('ControlOrMeta+a')
+  await expect(part(page, 'Box3')).toHaveAttribute('aria-pressed', 'true')
+  await command(page, 'Align')
+  await expect(panel(page).getByRole('radiogroup', { name: 'Line up with' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  // Chosen again one at a time, there is an order.
+  await choose(page, 'Box2', 'Box')
+  await command(page, 'Align')
+  await expect(panel(page).getByRole('radio', { name: 'First chosen' })).toBeVisible()
+})
+
+test('spacing: even gaps need three; a set gap works from the first, with two', { tag: '@viewport' }, async () => {
+  const { page } = await threeParts()
+  await choose(page, 'Box', 'Box2')
+  await command(page, 'Align')
+  await expect(button(page, 'Space along X')).toBeDisabled()
+  await expect(button(page, 'Space along X')).toHaveAttribute('title', /three parts or groups/)
+  await panel(page).getByLabel('Gap (mm)').fill('5')
+  await expect(button(page, 'Space along X')).toBeEnabled()
+  await page.keyboard.press('Escape')
+
+  await choose(page, 'Box', 'Box2', 'Box3')
+  await command(page, 'Align')
+  // Even: 110 long, 80 of parts, two gaps of 15, so Box2 goes from 60 to 55.
+  await button(page, 'Space along X').click()
+  await expect(history(page)).toHaveCount(6)
+  expect(await movedX(page, 'Move3')).toBe('-5')
+  // Five apart: Box2 to 45 and Box3 to 70.
+  await choose(page, 'Box', 'Box2', 'Box3')
+  await command(page, 'Align')
+  await panel(page).getByLabel('Gap (mm)').fill('5')
+  await button(page, 'Space along X').click()
+  await expect(history(page)).toHaveCount(8)
+  expect(await movedX(page, 'Move4')).toBe('-10')
+  expect(await movedX(page, 'Move5')).toBe('-20')
+  await expect(errors(page)).toHaveCount(0)
+})
+
+test('a group lines up as one, and replays after the engine restarts', { tag: '@viewport' }, async () => {
+  const { page } = await threeParts({ SIMPLECAD_ENGINE_DRILL: '1' })
+  await choose(page, 'Box2', 'Box3')
+  await page.getByRole('button', { name: 'Group', exact: true }).click()
+  await expect(bodies(page).getByRole('list', { name: 'Group' })).toBeVisible()
+  // A plain click on a member takes the whole group; Box is added to it.
+  await bodies(page).getByRole('list', { name: 'Group' }).getByRole('button', { name: 'Box3', exact: true }).click()
+  if (await bodies(page).getByRole('list', { name: 'Group' }).getByRole('button', { name: 'Box2', exact: true }).getAttribute('aria-pressed') !== 'true') {
+    await bodies(page).getByRole('list', { name: 'Group' }).getByRole('button', { name: 'Box3', exact: true }).click()
+  }
+  await part(page, 'Box').click({ modifiers: ['ControlOrMeta'] })
+  await command(page, 'Align')
+  await expect(moves(page)).toHaveText('Lining up Group and Box.')
+  await button(page, 'Left').click()
+  await expect(history(page).filter({ hasText: /^Move\d*$/ })).toHaveCount(4)
+  // The group's own left, 60, goes to 0: both move 60, and keep their places in the group.
+  const names = await history(page).filter({ hasText: /^Move\d*$/ }).allTextContents()
+  for (const name of names.slice(-2)) expect(await movedX(page, name.trim())).toBe('-60')
+
+  const before = await history(page).allTextContents()
+  await page.evaluate(() =>
+    (window as unknown as { simplecadDrill: { crashEngine(): Promise<unknown> } }).simplecadDrill.crashEngine().catch(() => {}))
+  await expect(page.getByTestId('engine-connections')).toHaveText('2')
+  await expect(history(page)).toHaveText(before)
+  // The connection is counted before the project is back, and History ignores a click until then.
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled({ timeout: 30_000 })
+  expect(await movedX(page, names.at(-1)!.trim())).toBe('-60')
+  await expect(errors(page)).toHaveCount(0)
+})

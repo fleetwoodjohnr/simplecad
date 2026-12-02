@@ -34,6 +34,27 @@ impl Selected<'_> {
             .unwrap_or(self.body)
     }
 
+    /// A picked cylinder's axis: a point on it and its direction.
+    fn axis(&self) -> Result<Option<Line>, occt::Exception> {
+        let (Some(face), Some(index)) = (&self.face, self.index) else {
+            return Ok(None);
+        };
+        if occt::face_fingerprint(self.body, index)?.geometry != "cylinder" {
+            return Ok(None);
+        }
+        let cylinder = occt::cylinder_data(face)?;
+        Ok(Some((cylinder.origin, cylinder.direction)))
+    }
+
+    /// A picked straight edge's two ends.
+    fn line(&self) -> Option<Line> {
+        let Pick::Edge(index) = self.pick else {
+            return None;
+        };
+        let edge = occt::hinge_edge(self.body, index).ok()?;
+        edge.straight.then_some((edge.start, edge.end))
+    }
+
     fn center(&self) -> Result<Option<Vec<f64>>, occt::Exception> {
         match self.pick {
             Pick::Edge(index) => {
@@ -71,6 +92,33 @@ impl Selected<'_> {
         let center = occt::volume_center(self.body)?;
         Ok((center.len() == 3).then_some(center))
     }
+}
+
+/// Two points: a straight edge's ends, or a point on an axis and its direction.
+type Line = ([f64; 3], [f64; 3]);
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+fn minus(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn length(a: [f64; 3]) -> f64 {
+    dot(a, a).sqrt()
+}
+/// The angle between two vectors, degrees.
+fn angle(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (dot(a, b) / (length(a) * length(b)))
+        .clamp(-1.0, 1.0)
+        .acos()
+        .to_degrees()
 }
 
 fn reading(label: &'static str, value: f64, unit: &'static str) -> Reading {
@@ -127,6 +175,13 @@ fn single(part: &Selected<'_>) -> Result<Vec<Reading>, occt::Exception> {
                 area,
             ]);
         }
+        if data.geometry == "sphere" && data.has_radius {
+            return Ok(vec![
+                reading("Radius", data.radius, "mm"),
+                reading("Diameter", data.radius * 2.0, "mm"),
+                area,
+            ]);
+        }
         let plane = occt::plane_frame(face)?;
         let mut result = vec![area];
         if plane.planar {
@@ -180,8 +235,53 @@ fn pair(first: &Selected<'_>, second: &Selected<'_>) -> Result<Vec<Reading>, occ
             }
         }
     }
+    // Holes and shafts: how far apart their axes are (not their middles, which differ with depth), and the angle between them.
+    if let (Some((a, a_direction)), Some((b, b_direction))) = (first.axis()?, second.axis()?) {
+        let across = cross(a_direction, b_direction);
+        let apart = minus(b, a);
+        let distance = if length(across) < 1e-9 {
+            length(cross(apart, a_direction)) / length(a_direction)
+        } else {
+            dot(apart, across).abs() / length(across)
+        };
+        result.push(reading("Axis distance", distance, "mm"));
+        let turned = angle(a_direction, b_direction);
+        let turned = turned.min(180.0 - turned);
+        if turned > 1e-6 {
+            result.push(reading("Axis angle", turned, "°"));
+        }
+    }
+    // Straight edges: the angle at the corner they share, else the angle between the lines they lie on.
+    if let (Some((a, b)), Some((c, d))) = (first.line(), second.line()) {
+        let shared = [(a, b), (b, a)].into_iter().find_map(|(from, to)| {
+            [(c, d), (d, c)]
+                .into_iter()
+                .find(|&(other, _)| length(minus(from, other)) < 1e-9)
+                .map(|(_, away)| (minus(to, from), minus(away, from)))
+        });
+        match shared {
+            Some((u, v)) => result.push(reading("Angle", angle(u, v), "°")),
+            None => {
+                let turned = angle(minus(b, a), minus(d, c));
+                result.push(reading(
+                    "Angle between lines",
+                    turned.min(180.0 - turned),
+                    "°",
+                ));
+            }
+        }
+    }
     if let (Some(a), Some(b)) = (&first.face, &second.face) {
         let (a, b) = (occt::plane_frame(a)?, occt::plane_frame(b)?);
+        if a.planar && b.planar && dot(a.normal, b.normal).abs() > 1.0 - 1e-9 {
+            // Parallel flat faces: how far apart their planes are, which is not the nearest the faces come to each other
+            // where they do not overlap.
+            result.push(reading(
+                "Distance between planes",
+                dot(minus(b.center, a.center), a.normal).abs(),
+                "mm",
+            ));
+        }
         if a.planar && b.planar {
             let dot = a
                 .normal

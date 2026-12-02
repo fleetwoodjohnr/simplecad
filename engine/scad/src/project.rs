@@ -1,4 +1,4 @@
-//! Reading `.scad3` projects, the format of the Python app (`simplecad/core/project.py`):
+//! Reading `.scad3` projects, the format of the Python app (`legacy-python:simplecad/core/project.py`):
 //! a zip holding `model.json` and each body's B-Rep. Format 1 stores a body at
 //! `bodies/<name>.brep`; formats 2–4 at `geometry/<sha256>.brep`, named in `model.json`.
 
@@ -10,7 +10,8 @@ use std::rc::Rc;
 
 /// The newest format this build reads; the Python app refuses newer files the same way.
 pub const FORMAT_VERSION: i64 = 4;
-/// `CACHE_VERSION` in `simplecad/core/result_store.py`; a test keeps them equal.
+/// Saved step results carry this. It matches what SimpleCAD 0.4 wrote: changing it makes every saved project
+/// rebuild from its recipe, which an import whose source file has moved cannot do. A test pins it.
 pub const CACHE_VERSION: &str = "simplecad-feature-cache-2-occt-7.9";
 
 pub struct SavedBody {
@@ -548,9 +549,8 @@ mod tests {
     }
 
     #[test]
-    fn the_cache_version_is_the_python_apps() {
-        let python = include_str!("../../../simplecad/core/result_store.py");
-        assert!(python.contains(&format!("CACHE_VERSION = \"{CACHE_VERSION}\"")));
+    fn the_cache_version_never_changes() {
+        assert_eq!(CACHE_VERSION, "simplecad-feature-cache-2-occt-7.9");
     }
 
     #[test]

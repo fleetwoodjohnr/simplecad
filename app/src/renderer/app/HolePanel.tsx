@@ -1,16 +1,18 @@
-import { useState } from 'react'
-import type { BodyInfo, HoleSettings, ThreadSettings } from '@/shared/engine-protocol'
-import fits from '../../../../simplecad/data/fits.json'
-import metric from '../../../../simplecad/data/threads/iso_metric.json'
-import printed from '../../../../simplecad/data/threads/printed.json'
-import unc from '../../../../simplecad/data/threads/unc.json'
-import unf from '../../../../simplecad/data/threads/unf.json'
-import bsp from '../../../../simplecad/data/threads/bsp.json'
-import npt from '../../../../simplecad/data/threads/npt.json'
+import { useEffect, useRef, useState } from 'react'
+import type { BodyInfo, HoleSettings, JointNote, RoundNote, ThreadSettings } from '@/shared/engine-protocol'
+import { anyUnfit, JointPositions } from './JointPositions'
+import type { FaceTarget, Spots } from './jointSpots'
+import fits from '../../../../data/fits.json'
+import metric from '../../../../data/threads/iso_metric.json'
+import printed from '../../../../data/threads/printed.json'
+import unc from '../../../../data/threads/unc.json'
+import unf from '../../../../data/threads/unf.json'
+import bsp from '../../../../data/threads/bsp.json'
+import npt from '../../../../data/threads/npt.json'
 import { Btn, inputCls, useLivePreview, More, firstField } from '../ui'
 
 const threadDefaults: ThreadOptions = {
-  designation: '', clearance: 'normal', form: 'printed', from_end: 'top', left_hand: 'false'
+  designation: '', clearance: 'normal', form: 'printed', from_end: 'top', left_hand: 'false', tooth_depth: ''
 }
 export const defaultThreadSettings: ThreadSettings = { ...threadDefaults, length: '0 mm', resize: 'false' }
 export const defaultHoleSettings: HoleSettings = {
@@ -23,7 +25,7 @@ export const threadTables = [
   ['UNF', unf.sizes], ['BSP', bsp.sizes], ['NPT', npt.sizes]
 ] as const
 
-type ThreadOptions = Pick<ThreadSettings, 'designation' | 'clearance' | 'form' | 'from_end' | 'left_hand'>
+type ThreadOptions = Pick<ThreadSettings, 'designation' | 'clearance' | 'form' | 'from_end' | 'left_hand' | 'tooth_depth'>
 
 function ThreadOptionsFields({ options, onChange }: { options: ThreadOptions; onChange: (settings: Partial<ThreadOptions>) => void }) {
   return <>
@@ -53,6 +55,8 @@ function ThreadOptionsFields({ options, onChange }: { options: ThreadOptions; on
         </select>
       </label>
     </div>
+    <ExpressionField label="Thread depth" value={options.tooth_depth ?? ''} placeholder="Standard for the size"
+      onChange={(tooth_depth) => onChange({ tooth_depth })} />
     <label className="flex items-center gap-2">
       <input type="checkbox" checked={options.left_hand === 'true'} onChange={(event) => onChange({ left_hand: event.target.checked ? 'true' : 'false' })} />
       Left-hand thread
@@ -69,11 +73,12 @@ function ExpressionField({ label, value, onChange, placeholder, first }: {
   </label>
 }
 
-/** Apply and Cancel; the result previews by itself whenever `live` (the settings and where) changes. */
-function FaceActions({ enabled, live, onPreview, onCancel }: { enabled: boolean; live: string; onPreview: () => void; onCancel: () => void }) {
+/** Apply and Cancel; the result previews by itself whenever `live` (the settings and where) changes. `blocked`: it
+ * previews, but Apply waits (a hole that can't be drilled). */
+function FaceActions({ enabled, blocked, live, onPreview, onCancel }: { enabled: boolean; blocked?: boolean; live: string; onPreview: () => void; onCancel: () => void }) {
   useLivePreview(live, enabled, onPreview)
-  return <div className="flex gap-2">
-    <Btn type="submit" size="sm" variant="primary" disabled={!enabled}>Apply</Btn>
+  return <div className="panel-actions flex gap-2">
+    <Btn type="submit" size="sm" variant="primary" disabled={!enabled || blocked}>Apply</Btn>
     <Btn type="button" size="sm" onClick={onCancel}>Cancel</Btn>
   </div>
 }
@@ -88,8 +93,26 @@ interface FacePanelProps {
   onCancel: () => void
 }
 
-export function HolePanel({ bodies, body, preset, initial, selected, at, busy, onChange, onCancel, onPreview, onApply }: FacePanelProps & {
+/** A round side's hole place, as typed or dragged; the clicked (or saved) one where absent. */
+export type RoundPlace = Partial<Pick<HoleSettings, 'around' | 'along'>>
+
+export function HolePanel({ bodies, body, preset, initial, selected, at, busy, spots, note, targets, onSpots, ticked, onTicked, curved, round, place, onPlace, onChange, onCancel, onPreview, onApply }: FacePanelProps & {
   bodies: BodyInfo[]; body?: number
+  /** The hole is in a round side: it has an angle and a distance along instead of places on a face. */
+  curved: boolean
+  round?: RoundNote
+  place?: RoundPlace
+  onPlace: (place: RoundPlace) => void
+  /** The holes' places, when moved from where the face's middle (or the saved step) puts them ([]: back to the middle). */
+  spots?: Spots
+  /** The preview's rating of the places. */
+  note?: JointNote
+  /** The parts' named points on the face, to measure from. */
+  targets?: FaceTarget[]
+  /** The holes ticked to be worked on together. */
+  ticked: number[]
+  onTicked: (ticked: number[]) => void
+  onSpots: (spots: Spots | undefined) => void
   /** Settings to start from (a threaded hole that matches a thread), under any saved ones. */
   initial?: Partial<HoleSettings>
   onPreview: (settings: HoleSettings, untilBody?: number) => void
@@ -99,16 +122,41 @@ export function HolePanel({ bodies, body, preset, initial, selected, at, busy, o
   const [target, setTarget] = useState<number>()
   const values = (patch: Partial<HoleSettings>) => { setSettings((current) => ({ ...current, ...patch })); onChange() }
   const field = (key: keyof HoleSettings, label: string, placeholder?: string, first = false) =>
-    <ExpressionField label={label} value={settings[key]} onChange={(value) => values({ [key]: value })} placeholder={placeholder} first={first} />
+    <ExpressionField label={label} value={settings[key] ?? ''} onChange={(value) => values({ [key]: value })} placeholder={placeholder} first={first} />
   const until = settings.depth_mode === 'to_object' ? target : undefined
-  const enabled = selected && !!settings.diameter.trim() &&
+  const sent: HoleSettings = { ...settings, ...(spots ? { positions: JSON.stringify(spots) } : {}), ...place }
+  const enabled = selected && !!settings.diameter.trim() && [sent.around, sent.along].every((value) => value === undefined || !!value.trim()) &&
     (settings.depth_mode !== 'to_object' || !!preset || (until !== undefined && until !== body))
-  const submit = (run: typeof onApply) => { if (enabled && !busy) run(settings, until) }
-  return <form aria-label="Hole" className="max-h-[50%] shrink-0 overflow-auto text-xs"
-    onSubmit={(event) => { event.preventDefault(); submit(onApply) }}>
+  const placed = spots?.length ? spots : undefined
+  const unfit = curved ? round?.status === 'invalid' : !!note && anyUnfit(note, placed)
+  const tidy = (value: number) => Math.round(value * 100) / 100
+  const roundField = (key: keyof RoundPlace, label: string, shown: string) => <label className="grid min-w-0 gap-1">{label}
+    <input className={inputCls} maxLength={255} value={sent[key] ?? shown}
+      onChange={(event) => { onPlace({ ...place, [key]: event.target.value }); onChange() }} />
+  </label>
+  const submit = (run: typeof onApply) => { if (enabled && !busy) run(sent, until) }
+  // A dragged hole is rated as it moves, not only once it rests.
+  const latest = useRef(() => {})
+  latest.current = () => { if (spots || place) submit(onPreview) }
+  useEffect(() => latest.current(), [JSON.stringify([spots, place])])
+  return <form aria-label="Hole" className="shrink-0 text-xs"
+    onSubmit={(event) => { event.preventDefault(); if (!unfit) submit(onApply) }}>
     <fieldset disabled={busy} className="grid gap-2">
-      {!selected && <p>Select a flat face.</p>}
+      {!selected && <p>Select a flat face or a round side.</p>}
       {field('diameter', 'Diameter', undefined, true)}
+      {selected && curved && <>
+        <p role="status" aria-label="Hole ratings" className={!round || round.status === 'ok' ? 'text-text-2' : round.status === 'thin' ? 'text-warn' : 'text-danger'}>
+          {!round ? 'Checking…' : round.why || '1 hole, aimed at the axis. Drag its dot to slide it along.'}
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          {roundField('around', 'Angle around (°)', round ? String(tidy(round.around)) : '')}
+          {roundField('along', 'Distance along', round ? `${tidy(round.along)} mm` : '')}
+        </div>
+        <p className="text-text-2">Distance is from the end that was lower when the hole was made. Both turn with the part.</p>
+      </>}
+      {selected && !curved && note && <JointPositions noun="hole" targets={targets} ticked={ticked} onTicked={onTicked} note={note} spots={placed ?? note.spots.map((spot) => spot.uv)}
+        byHand={placed ? placed.length > 1 || placed[0].some((value) => value !== 0) : !spots && note.byHand} busy={busy}
+        onChange={(next) => { onSpots(next); onChange() }} />}
       <label className="grid gap-1">Depth mode
         <select className={inputCls} value={settings.depth_mode}
           onChange={(event) => values({ depth_mode: event.target.value as HoleSettings['depth_mode'] })}>
@@ -146,7 +194,7 @@ export function HolePanel({ bodies, body, preset, initial, selected, at, busy, o
         {field('thread_length', 'Threaded length')}
       </>}
       </More>
-      <FaceActions enabled={enabled && !busy} live={JSON.stringify([settings, until, at])} onCancel={onCancel} onPreview={() => submit(onPreview)} />
+      <FaceActions enabled={enabled && !busy} blocked={unfit} live={JSON.stringify([sent, until, at])} onCancel={onCancel} onPreview={() => submit(onPreview)} />
     </fieldset>
   </form>
 }
@@ -156,7 +204,7 @@ export function ThreadPanel({ preset, selected, at, busy, onChange, onCancel, on
 }) {
   const [settings, setSettings] = useState<ThreadSettings>(() => ({ ...defaultThreadSettings, ...preset }))
   const values = (patch: Partial<ThreadSettings>) => { setSettings((current) => ({ ...current, ...patch })); onChange() }
-  return <form aria-label="Thread" className="max-h-[50%] shrink-0 overflow-auto text-xs"
+  return <form aria-label="Thread" className="shrink-0 text-xs"
     onSubmit={(event) => { event.preventDefault(); if (selected && !busy) onApply(settings) }}>
     <fieldset disabled={busy} className="grid gap-2">
       {!selected && <p>Select a cylindrical face.</p>}

@@ -119,9 +119,10 @@ export function MenuContent({ children, className, align = 'start', onCloseAutoF
           onCloseAutoFocus?.(e)
           if (e.defaultPrevented || escaped.current) return
           e.preventDefault()
-          // Now, not a frame later: by then another menu may be open, which moving focus would close.
+          // This runs from a timer, after the menu is out of the document: focus is then on nothing, or somewhere that
+          // took it. On a busy machine that can be the next menu, already open, which moving focus would close.
           const a = document.activeElement
-          if (a && a !== document.body && !a.closest('[role=menu]')) return
+          if (a && a !== document.body) return
           const docEl = [...document.querySelectorAll<HTMLElement>('[data-doc-focus]')].find((el) => el.offsetParent !== null)
           ;(docEl ?? (opener?.isConnected ? opener : null))?.focus()
         }}

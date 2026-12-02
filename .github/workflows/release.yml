@@ -4,7 +4,7 @@ name: Release
 # that is on main. This then:
 #   1. refuses a lightweight or mismatched tag, one not on main, or one that
 #      already has a release (nothing is ever overwritten)
-#   2. runs Python CI and the Rust desktop build and test matrix
+#   2. runs CI (ci.yml): audits, then the build and test matrix on every system
 #   3. builds every package, installs each one and runs it (--self-test)
 #   4. checks the full set of files is present, checksums and signs them
 #   5. uploads them to a DRAFT release with the CHANGELOG notes
@@ -26,9 +26,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PYTHON_VERSION: "3.13"
-  PIP_DISABLE_PIP_VERSION_CHECK: "1"
-  PYTHONFAULTHANDLER: "1"
   APPIMAGETOOL_VERSION: "1.9.1"
   APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
   NFPM_VERSION: "2.41.1"
@@ -76,15 +73,11 @@ jobs:
   ci:
     needs: preflight
     uses: ./.github/workflows/ci.yml
-
-  rust-desktop:
-    needs: preflight
-    uses: ./.github/workflows/rust-preview.yml
     with:
       include-macos-intel: true
 
   linux-packages:
-    needs: [preflight, rust-desktop]
+    needs: [preflight, ci]
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     env:
@@ -92,13 +85,9 @@ jobs:
       SIMPLECAD_BUNDLE: ${{ github.workspace }}/app/release/linux-unpacked
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
-      - run: python -m pip install $(grep -hEi '^(pyside6|pillow|cryptography|packaging)[=<>]' requirements.txt requirements-build.txt)
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: simplecad-linux-unpacked
@@ -122,7 +111,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: python packaging/build.py icons appimage deb rpm flatpak-tarball
+        run: node packaging/build.mjs appimage deb rpm flatpak-tarball
 
       # -- install what was built, the way a user would, and run it -------------
       - name: Install and run the AppImage, .deb and .rpm
@@ -184,16 +173,16 @@ jobs:
           SIMPLECAD_CONTAINER_ENGINE: docker
         run: |
           set -euo pipefail
-          # From the last Python release and from the last Electron one.
+          # From the last Python release and from an Electron one.
           for from in 0.4.4 0.5.1; do
             gh release download "v$from" --dir "baseline-$from" -p '*.deb' -p '*.rpm' -p '*.AppImage' -p SHA256SUMS -p SHA256SUMS.sig
             for kind in deb rpm; do
               old="baseline-$from/SimpleCAD-$from-linux-x86_64.$kind"
-              python scripts/verify_release_package.py "$old"
+              node scripts/release/verify.mjs "$old"
               scripts/upgrade_drill.sh "$old" "dist/release/SimpleCAD-${SIMPLECAD_VERSION}-linux-x86_64.$kind"
             done
             old="baseline-$from/SimpleCAD-$from-linux-x86_64.AppImage"
-            python scripts/verify_release_package.py "$old"
+            node scripts/release/verify.mjs "$old"
             node scripts/appimage_upgrade_drill.mjs "$old" "dist/release/SimpleCAD-${SIMPLECAD_VERSION}-linux-x86_64.AppImage" "$SIMPLECAD_VERSION" "$from"
           done
 
@@ -214,11 +203,9 @@ jobs:
       SIMPLECAD_VERSION: ${{ needs.preflight.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - name: Only what signing needs
-        run: pip install $(grep -E '^(cryptography|packaging)' requirements.txt)
+          node-version: '24'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
@@ -252,11 +239,11 @@ jobs:
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
-          python scripts/sign_release.py dist/release
+          node scripts/release/sign.mjs dist/release
           (cd dist/release && sha256sum -c SHA256SUMS)
       - name: Notes from CHANGELOG.md
         run: |
-          python scripts/release_notes.py "$SIMPLECAD_VERSION" \
+          node scripts/release/notes.mjs "$SIMPLECAD_VERSION" \
             > "$RUNNER_TEMP/notes.md"
           head -20 "$RUNNER_TEMP/notes.md"
       - name: Keep the signed trial assets

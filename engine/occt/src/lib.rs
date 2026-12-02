@@ -135,6 +135,21 @@ pub mod ffi {
         pub outline: Vec<f64>,
     }
 
+    /// A screw's sizes (`style` 4); zero for the other joints.
+    #[derive(Debug, Default, Clone, Copy)]
+    pub struct ScrewSpec {
+        pub diameter: f64,
+        /// The clearance hole through the first part.
+        pub bore: f64,
+        /// The self-tapping pilot hole in the second.
+        pub pilot: f64,
+        /// The recess for the head on the first part's far side: its diameter and depth (0: no recess).
+        pub head: f64,
+        pub recess: f64,
+        /// The screw's length; 0 takes the shortest standard one that holds.
+        pub length: f64,
+    }
+
     pub struct ClipSpec {
         pub arm_width: f64,
         pub slot: f64,
@@ -154,6 +169,7 @@ pub mod ffi {
         pub key_thickness: f64,
         pub key_length: f64,
         pub bump: f64,
+        pub screw: ScrewSpec,
     }
 
     pub struct ClipPlacementSpec {
@@ -163,6 +179,8 @@ pub mod ffi {
         pub shift: f64,
         pub rotation: f64,
         pub male_on_a: bool,
+        /// Rate every spot instead of refusing: one that won't fit is left uncut. Only for previews.
+        pub survey: bool,
     }
 
     /// SimpleCAD 0.4's sliding joints (`slides.py`): rails on one part, channels on the other.
@@ -189,6 +207,9 @@ pub mod ffi {
         /// 0: automatic, 1: cut into the part, 2: raised on its face.
         pub female_mode: u8,
         pub male_on_a: bool,
+        /// A deepened groove keeps its flanks parallel to the rail's, so a dovetail has its clearance all the way
+        /// up. Off for steps saved without it, which keep 0.4's groove.
+        pub parallel_flanks: bool,
         /// Part A was seated on B: a raised channel then moves it the rail's height back.
         pub seated: bool,
     }
@@ -274,12 +295,43 @@ pub mod ffi {
         pub boundary_rings: Vec<u32>,
     }
 
+    /// Faces `a` of the first list and `b` of the second that touch, and the area they share.
+    #[derive(Debug, Clone, Copy)]
+    pub struct ContactPair {
+        pub a: u32,
+        pub b: u32,
+        pub area: f64,
+    }
+
+    /// Where a joint went on the target face, for placing them by hand: its point in the model, the way its
+    /// footprint's first side runs, and how it rates: 0 fine, 1 thin walls, 2 won't fit (`why`).
+    pub struct JointSpot {
+        pub at: [f64; 3],
+        pub along: [f64; 3],
+        pub rating: u8,
+        pub why: String,
+    }
+
     pub struct ClipOutput {
         pub first: UniquePtr<Shape>,
         pub second: UniquePtr<Shape>,
         pub connectors: Vec<ImportedBody>,
         /// How many joints were placed (snap tabs and keys make no separate bodies).
         pub placed: u32,
+        /// The one screw length a screw joint was drilled for, mm; 0 for other joints.
+        pub screw_length: f64,
+        /// A hook joint's: the way the hooked part slides home against the other, and how far, mm.
+        pub slide_x: f64,
+        pub slide_y: f64,
+        pub slide_z: f64,
+        pub travel: f64,
+        /// Every joint's spot, the footprint each takes, and how deep the joint reaches, mm.
+        pub spots: Vec<JointSpot>,
+        /// The corners of the area the two faces share, x, y and z of each.
+        pub seam: Vec<f64>,
+        pub footprint_x: f64,
+        pub footprint_y: f64,
+        pub depth: f64,
     }
 
     pub struct TextResult {
@@ -319,6 +371,31 @@ pub mod ffi {
         pub uv: [f64; 4],
     }
 
+    #[derive(Debug, Clone, Copy)]
+    pub enum SnapType {
+        Corner,
+        Midpoint,
+        /// The centre of a circle or arc, an ellipse or a sphere.
+        Center,
+        Axis,
+        /// A straight edge, from `point` to `end`: where two parts' straight edges cross is found from these.
+        Line,
+    }
+
+    /// A point to snap to, from the exact geometry.
+    #[derive(Debug, Clone, Copy)]
+    pub struct SnapData {
+        pub kind: SnapType,
+        pub point: [f64; 3],
+        /// An axis's far end; otherwise `point` again.
+        pub end: [f64; 3],
+        /// A circle's, sphere's or cylinder's; otherwise zero.
+        pub radius: f64,
+        /// The face or edge it came from, in `TopExp::MapShapes` order; -1 for neither.
+        pub face: i32,
+        pub edge: i32,
+    }
+
     /// A face as `detect.analyse_cylinder` reads it.
     #[derive(Debug, Default, Clone, Copy)]
     pub struct CylinderData {
@@ -331,6 +408,8 @@ pub mod ffi {
         pub length: f64,
         /// A hole rather than a shaft.
         pub internal: bool,
+        /// The surface's own zero direction around the axis, which turns with the part.
+        pub x_direction: [f64; 3],
     }
 
     pub struct SketchPlane {
@@ -410,6 +489,8 @@ pub mod ffi {
             boundary: f64,
             depth: f64,
         ) -> Result<UniquePtr<Shape>>;
+        /// Touching flat faces of two parts' face lists, the largest shared area first.
+        fn contact_pairs(first: &Shapes, second: &Shapes) -> Result<Vec<ContactPair>>;
         fn clip_connectors(
             body_a: &Shape,
             body_b: &Shape,
@@ -511,6 +592,8 @@ pub mod ffi {
         fn volume(shape: &Shape) -> f64;
         fn surface_area(shape: &Shape) -> Result<f64>;
         fn volume_center(shape: &Shape) -> Result<Vec<f64>>;
+        /// A part that is only triangles, with no surface behind them: a large mesh import.
+        fn is_display_only(shape: &Shape) -> bool;
         fn minimum_distance(first: &Shape, second: &Shape) -> Result<f64>;
         fn solid_count(shape: &Shape) -> u32;
         /// Edges on only one face: holes in the surface.
@@ -594,6 +677,11 @@ pub mod ffi {
         fn messages_to_stderr();
         fn plane_frame(face: &Shape) -> Result<PlaneFrame>;
         fn cylinder_data(face: &Shape) -> Result<CylinderData>;
+        /// A shape's corners, edge midpoints (none on a full ring), circle, arc and sphere centres and cylinders'
+        /// axes. Flat faces' centres are in `faces`, which every shown part has already.
+        fn snap_data(shape: &Shape) -> Result<Vec<SnapData>>;
+        /// The point of `shape` (a face or an edge) nearest `point`, exactly.
+        fn closest_point(shape: &Shape, point: &[f64]) -> Result<Vec<f64>>;
         /// `align._x_extent`: the X range of the exact optimal bounding box.
         fn x_extent(shape: &Shape) -> Result<Vec<f64>>;
         /// Shapes passed together, in order: a boolean's tools.

@@ -37,7 +37,7 @@ function Tipped({ label, hint, shortcut, open, children }: { label: string; hint
   return <Tip label={hint ? `${label} · ${hint}` : label} shortcut={shortcut} open={open}><span className="inline-flex">{children}</span></Tip>
 }
 
-export function Ribbon({ actions, active }: { actions: CommandActions; active: Partial<Record<CommandId, boolean>> }) {
+export function Ribbon({ actions, shortcuts, active }: { actions: CommandActions; shortcuts: Record<CommandId, string>; active: Partial<Record<CommandId, boolean>> }) {
   return <>
     {groups.map(({ group, tools }) => (
       <div key={group} role="group" aria-label={group} className="flex h-full shrink-0 flex-col items-center justify-center border-r border-border px-1">
@@ -46,7 +46,7 @@ export function Ribbon({ actions, active }: { actions: CommandActions; active: P
             const action = actions[tool.id]
             const command = commands[tool.id]
             return <Tipped key={tool.id} label={command.label} hint={action.enabled ? undefined : action.hint}
-              shortcut={'shortcut' in command ? command.shortcut : undefined}>
+              shortcut={shortcuts[tool.id]}>
               <ToolBtn icon={tool.icon} label={command.label} disabled={!action.enabled} onClick={action.run}
                 aria-pressed={active[tool.id] ?? undefined} />
             </Tipped>

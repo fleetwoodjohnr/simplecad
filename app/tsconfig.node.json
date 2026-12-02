@@ -17,6 +17,7 @@
     "src/preload/**/*",
     "src/shared/**/*",
     "src/engine/**/*",
-    "tests/unit/main/**/*"
+    "tests/unit/main/**/*",
+    "tests/e2e/history.spec.ts"
   ]
 }

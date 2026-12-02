@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { link, mkdtemp, open, realpath, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
-import { isExportFormat, MAX_PROJECT_BYTES, type ImportFormat, type ModelImport } from '../shared/engine-protocol'
+import { isExportFormat, MAX_PROJECT_BYTES, MAX_SAVED_PROJECT_BYTES, type ImportFormat, type ModelImport } from '../shared/engine-protocol'
 
 const runProgram = promisify(execFile)
 
@@ -163,7 +163,8 @@ async function readInputFile(target: string): Promise<Uint8Array> {
     const stat = await file.stat()
     if (!stat.isFile()) throw new Error('Choose a regular file.')
     if (!stat.size) throw new Error('This file is empty.')
-    if (stat.size > MAX_PROJECT_BYTES) throw new Error('This file is too large for this build to open.')
+    const limit = target.toLowerCase().endsWith('.scad3') ? MAX_SAVED_PROJECT_BYTES : MAX_PROJECT_BYTES
+    if (stat.size > limit) throw new Error('This file is too large for this build to open.')
     const data = Buffer.alloc(stat.size)
     let offset = 0
     while (offset < data.length) {
@@ -184,7 +185,7 @@ export function forgetProjectFile() {
 
 /** Save to the session's file, or ask where (`saveAs`, or no file yet). Returns the file's name, or nothing if cancelled. */
 export async function saveProjectFile(window: BrowserWindow, data: unknown, saveAs: unknown) {
-  if (!(data instanceof Uint8Array) || !data.byteLength || data.byteLength > MAX_PROJECT_BYTES) {
+  if (!(data instanceof Uint8Array) || !data.byteLength || data.byteLength > MAX_SAVED_PROJECT_BYTES) {
     throw new Error('Invalid SimpleCAD project data.')
   }
   let target = current
