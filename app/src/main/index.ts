@@ -1,7 +1,7 @@
 // SimpleCAD's main process: one window, the geometry engine in a utility process, and nothing reachable from the
 // page beyond the few calls preload exposes. Security settings and patterns follow the rest of the Simple suite.
 
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, type IpcMainInvokeEvent } from 'electron'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { EngineHost } from './engine-host'
@@ -229,6 +229,9 @@ if (process.argv.includes('--version')) {
   })
   void app.whenReady().then(() => {
     app.setName('SimpleCAD')
+    // Electron's default menu has Reload and Developer Tools; a stray Ctrl+R would drop the open model.
+    // The Mac keeps app, Edit (Cmd+C/V/Z) and Window roles; elsewhere the page handles its own keys.
+    Menu.setApplicationMenu(isMac ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null)
     hardenSessions()
     registerIpc()
     void engine.start()

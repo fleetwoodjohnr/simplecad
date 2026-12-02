@@ -1275,3 +1275,21 @@ test('Thread is dimmed on a ball and on a flat face, and says why', { tag: '@vie
   await page.keyboard.press('Escape')
   await expect(errors(page)).toHaveCount(0)
 })
+
+test('the application menu has no Reload or Developer Tools, so a stray Ctrl+R cannot drop the model', async () => {
+  const { app, page } = await launch()
+  try {
+    await expect(page.getByTestId('engine-status')).toBeVisible()
+    const roles = await app.evaluate(({ Menu }) => {
+      const found: string[] = []
+      const walk = (items: Electron.MenuItem[]) => items.forEach((item) => { found.push(String(item.role)); if (item.submenu) walk(item.submenu.items) })
+      walk(Menu.getApplicationMenu()?.items ?? [])
+      return found
+    })
+    expect(roles).not.toContain('reload')
+    expect(roles).not.toContain('forcereload')
+    expect(roles).not.toContain('toggledevtools')
+  } finally {
+    await app.close()
+  }
+})

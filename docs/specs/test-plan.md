@@ -1521,3 +1521,9 @@ Kill and recovery were checked at shorter lengths in the window: after 40 operat
 the engine killed, the same parts, volume and step count came back (2.7 s and 5.0 s); and 600 moves on a real project earlier
 (8.1 s). Open: the kill at 3,000 mixed operations, and why a mixed session keeps more per operation than moves.
 
+
+## Application menu, 2026-12-02
+
+Electron's default menu put Reload (Ctrl+R) and Developer Tools in every window. The app now sets its own menu: none on
+Windows and Linux, and app, Edit and Window roles on a Mac (Cmd+C, V, Z keep working). Test: `ux.spec.ts`, "the application
+menu has no Reload or Developer Tools" (failed before the change, passes after). Not checked on a real Mac or Windows.

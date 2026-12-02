@@ -9,6 +9,7 @@ Long sessions, easier joining, and keys and a mouse you can set. Projects saved
 by 0.4.4 to 0.6.0 open and edit in 0.7.0 as before; a project saved in 0.7.0 may
 not open in those versions.
 
+- **No Reload or Developer Tools menu.** A stray Ctrl+R no longer reloads the window and drops the open model.
 - **No history limit.** Undo and Redo keep going past a hundred edits; three
   thousand edits and a restart fit in 4 GB, a restart replays only the edits
   since a saved base, saving is several times faster, and each edit keeps far
