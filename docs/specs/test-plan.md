@@ -1355,3 +1355,43 @@ system uses (Alt on some desktops) may be taken by it.
 
 Local gate (after the review fixes): 231 engine tests, typecheck, 163 unit tests, 219/219 packaged window tests with
 `--fail-on-flaky-tests`, `oracle.mjs check` 15/15 PASS, originals unchanged.
+
+### Item 17: Measure, 2026-12-01
+
+**What Measure already did** (`measure.rs`, the panel and the viewport's point picking), listed before anything was added:
+two clicked points on the model (snapped on the exact geometry): Distance, ΔX, ΔY, ΔZ; one body: Volume, Surface area,
+Bounding box, Centre of mass; one face: Area, and for a flat face Centre, Normal, Extent, for a cylinder Diameter,
+Radius, Length, Axis; one edge: Length, and for a circle Radius, Diameter; a corner: Position; any two: Minimum
+distance (or Touching), Centre distance, ΔX, ΔY, ΔZ between their centres, and the Angle between two flat faces; three
+or more: Overall extent. Checked against the brief's list (§15), the gaps were:
+
+| Brief | Before | Now |
+|---|---|---|
+| Hole-to-hole centre distance | "Centre distance" ran between the *middles* of the two axes, so two holes of different depth, or two shafts of different height, read wrong (a 50 mm spacing read 50.6 mm) | **Axis distance**, the shortest distance between the two axes (parallel or skew), and **Axis angle** where they are not parallel |
+| Face-to-face distance | "Minimum distance" is the nearest the two faces come; for parallel faces that do not overlap it is the diagonal | **Distance between planes** for parallel flat faces (a 15 mm gap between planes that read 25 mm nearest) |
+| Angles | flat faces only | two straight edges: **Angle** at the corner they share (0 to 180°), else **Angle between lines** (0 to 90°); two axes: Axis angle |
+| Radius, diameter | cylinders and circular edges | a ball's face too (Radius, Diameter) |
+
+The rest of the brief's list (point-to-point distance, edge length, minimum distance between objects, surface area,
+volume, X/Y/Z components) was already there and is unchanged; the readings are the engine's own, from the exact shapes,
+none from the screen.
+
+Tests: `measure.rs` (6, each against shapes of known size: a 40 × 30 × 20 box's volume 24,000, area 5,200, edge 40,
+top face 1,200; two axes 50 apart whose middles are 8 apart in height read 50 and, as before, 50.636 between middles;
+skew axes 7 apart at 90°, and axes 5 apart at 30°; planes 15 apart with faces 25 apart; edges at 90° at a corner, at 90°
+between skew lines, parallel at 0°; a ball of radius 7); `measure.spec.ts` (4, in the window at 1024×728 and 800×600 too:
+the planes and the angle on a box; two cylinders 30 along and 40 across and 3 up read Axis distance 50 and Centre
+distance 50.636; the ball's radius 7 and diameter 14; two clicked edges read an angle of 90° or 0°). Screenshots of the
+panel in both themes at 800×600 and 1024×728: the readings fit the panel with no scrolling, as `panels.spec.ts` checks
+for every panel.
+
+Limits: "Centre distance" between two round faces is still between their middles (Axis distance is the spacing; the
+panel shows both); a circular edge (a hole's rim) has no axis distance, only the distance between rim centres, right
+where the rims lie in one plane; no angle between a face and an edge or an axis; no radius for cones and tori; the
+components ΔX, ΔY, ΔZ are between the two centres, not between the nearest points; the Bounding box reads 2×10⁻⁷ mm
+over (OCCT widens bounds by the shape's tolerance), which three decimals hide. Not run on your projects' holes: the
+cylinder faces the Hole tool makes are the same kind of face the tests measure.
+
+Local gate: 237 engine tests, typecheck, 163 unit tests, 223/223 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` 15/15 PASS, originals unchanged.
+
