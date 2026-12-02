@@ -773,6 +773,15 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   Macs** and the Linux window tests all green on the first try, no flaky test. The Windows clipboard failure and the
   `tar` advisory of 46764334414 are fixed; the Apple silicon job got a machine this time. The Linux packages stage
   passed too: every job green, nothing published.
+- **46816101201** (`20cf36e`: version 0.7.0, the camera diagnostics): **every job green**: the dependency audit (the `tar` 8.0.5
+  override), Ubuntu, Windows, both Macs including the Apple silicon Mac, the Linux window tests, and the **Linux
+  packages with the upgrade drills from the published 0.6.0 to this 0.7.0** (deb, rpm and AppImage); the release step
+  skipped, no release or tag created. The views test that failed on the Apple silicon Mac in the run before passed first
+  time here: **the cause stays unconfirmed**, and the test now prints the camera when it fails.
+- **46810215054** (`d155844`): the audit, Ubuntu, Windows, the Intel Mac and the Linux window tests passed; the Apple
+  silicon Mac failed the standard-views test three times in a row (the camera along Y within a few degrees but not
+  exactly, for 15 s), also with the wait for the first framing. Not reproduced on Linux at 3 sizes, repeated, or with a
+  device scale factor of 2.
 - **46803596451** (`9ee1b68`: measure, and the controls tests made platform-aware): Ubuntu, Windows, the Intel Mac and the
   Linux window tests passed, and the two controls tests that failed on the Apple silicon Mac now pass there. Two
   other things failed. **The dependency audit**: eleven node-tar advisories published that week cover every 7.x, which
