@@ -55,7 +55,8 @@ import { defaultOffsetPlane, defaultResize, defaultShell, defaultVent } from './
 import { defaultTextureSettings, MOST_FACES } from './TexturePanel'
 import { FaceToolPanels } from './FaceToolPanels'
 import { RepairForm } from './RepairForm'
-import { commands, type CommandActions, type CommandId } from './commands'
+import { commands, COMMAND_IDS, DEFAULT_SHORTCUTS, type CommandActions, type CommandId } from './commands'
+import { effectiveMouse, effectiveShortcuts } from '@/shared/controls'
 
 /** The tools that change the chosen part: refused while the step it waits on has lost an input. */
 const changesBody: CommandId[] = ['move', 'rotate', 'scale', 'mirror', 'rectangularPattern', 'circularPattern', 'combine', 'split',
@@ -1156,6 +1157,19 @@ export function App() {
   const canPlace = !!placement && revision !== undefined && stackPrepared?.edit === placement && stackPrepared.revision === revision && ready
   /** What Delete, Copy, Cut and Duplicate act on: the chosen parts, else the selected face's part. */
   const targets = chosenBodies.length ? chosenBodies : selectedFace ? [selectedFace.body] : []
+  const chosenGroup = chosenBodies.length > 1 ? model?.groups.find(({ members }) =>
+    members.length === chosenBodies.length && members.every((member) => chosenBodies.includes(member))) : undefined
+  const several = ready && idle && !blocked && chosenBodies.length >= 2
+  const setHidden = (hiding: number[], hidden: boolean) => {
+    if (revision === undefined) return
+    mutate(async () => {
+      let next: ModelResult | undefined
+      for (const body of hiding) next = await showBody(next?.revision ?? revision, body, !hidden)
+      return next
+    })
+  }
+  /** Each command's shortcut as set in Settings (empty where it has none). */
+  const shortcuts = effectiveShortcuts(COMMAND_IDS, DEFAULT_SHORTCUTS, preferences.shortcuts) as Record<CommandId, string>
   const actions: CommandActions = {
     newBox: { enabled: ready, run: start },
     save: { enabled: ready, run: () => save(false) },
@@ -1299,7 +1313,21 @@ export function App() {
         return undefined
       })
     } },
-    updates: { enabled: true, run: () => void window.simplecad.checkForUpdates().catch((err: Error) => setError(err.message)) }
+    updates: { enabled: true, run: () => void window.simplecad.checkForUpdates().catch((err: Error) => setError(err.message)) },
+    subtract: { enabled: several, hint: 'Choose the part to cut, then the cutter', run: () => openCombine('cut') },
+    join: { enabled: several, hint: 'Choose two parts', run: () => openCombine('join') },
+    intersect: { enabled: several, hint: 'Choose two parts', run: () => openCombine('intersect') },
+    group: { enabled: ready && idle && chosenBodies.length > 1 && !chosenGroup, hint: 'Choose two parts',
+      run: () => { if (revision !== undefined) mutate(() => groupBodies(revision, chosenBodies)) } },
+    ungroup: { enabled: ready && idle && !!chosenGroup,
+      run: () => { if (revision !== undefined && chosenGroup) mutate(() => ungroup(revision, chosenGroup.name)) } },
+    hide: { enabled: ready && idle && chosenBodies.length > 0, hint: 'Choose a part', run: () => setHidden([...chosenBodies], true) },
+    // Hides the chosen parts, or shows them if they are hidden.
+    toggleVisibility: { enabled: ready && idle && chosenBodies.length > 0, hint: 'Choose a part',
+      run: () => setHidden([...chosenBodies], chosenBodies.some((b) => model?.bodies[b]?.visible)) },
+    toggleXray: { enabled: !!model?.bodies.length, run: () => setViews((now) => ({ ...now, all: now.all === 'xray' ? undefined : 'xray' })) },
+    toggleWireframe: { enabled: !!model?.bodies.length, run: () => setViews((now) => ({ ...now, all: now.all === 'wireframe' ? undefined : 'wireframe' })) },
+    search: { enabled: true, run: () => setSearchOpen((shown) => !shown) }
   }
   if (blocked) {
     for (const id of changesBody) {
@@ -1308,8 +1336,6 @@ export function App() {
   }
 
   // What is selected, for the bar: a clicked face (while one part or none is chosen), then the parts.
-  const chosenGroup = chosenBodies.length > 1 ? model?.groups.find(({ members }) =>
-    members.length === chosenBodies.length && members.every((member) => chosenBodies.includes(member))) : undefined
   const selectionKinds: SelectionKind[] = [
     ...(roundPair && threadable === roundPair ? ['threadPair' as const] : []),
     ...(selectedEdge ? ['edge' as const] : []),
@@ -1321,26 +1347,8 @@ export function App() {
     ...(chosenGroup ? ['group' as const] : chosenBodies.length === 1 ? ['part' as const]
       : chosenBodies.length === 2 ? ['parts' as const] : chosenBodies.length > 2 ? ['manyParts' as const] : [])
   ]
-  const several = ready && idle && !blocked && chosenBodies.length >= 2
   const barActions: BarActions = {
     ...actions,
-    subtract: { enabled: several, hint: 'Choose the part to cut, then the cutter', run: () => openCombine('cut') },
-    join: { enabled: several, hint: 'Choose two parts', run: () => openCombine('join') },
-    intersect: { enabled: several, hint: 'Choose two parts', run: () => openCombine('intersect') },
-    group: { enabled: ready && idle && chosenBodies.length > 1 && !chosenGroup, hint: 'Choose two parts',
-      run: () => { if (revision !== undefined) mutate(() => groupBodies(revision, chosenBodies)) } },
-    ungroup: { enabled: ready && idle && !!chosenGroup,
-      run: () => { if (revision !== undefined && chosenGroup) mutate(() => ungroup(revision, chosenGroup.name)) } },
-    hide: { enabled: ready && idle && chosenBodies.length > 0, hint: 'Choose a part',
-      run: () => {
-        if (revision === undefined) return
-        const hiding = [...chosenBodies]
-        mutate(async () => {
-          let next: ModelResult | undefined
-          for (const body of hiding) next = await showBody(next?.revision ?? revision, body, false)
-          return next
-        })
-      } },
     arrange: { ...actions.arrange, run: () => openArrange(true) },
     // The wall of a hole: the Hole step that made it opens in History's editor, with that hole ticked.
     editHole: { enabled: ready && idle && !blocked && holeOfWall.length > 0, run: () => {
@@ -1650,8 +1658,7 @@ export function App() {
     setRepairing(undefined)
     setError('')
   }
-  useShortcuts({ busy, sketchEditorOpen: !!sketchEditor, searchOpen, dialogOpen: settingsOpen || !!asking,
-    toggleSearch: () => setSearchOpen((shown) => !shown),
+  useShortcuts({ busy, sketchEditorOpen: !!sketchEditor, searchOpen, dialogOpen: settingsOpen || !!asking, shortcuts,
     escape: tool || missingInput ? escapeTool : undefined, actions })
 
 
@@ -2051,7 +2058,7 @@ export function App() {
               {(['newBox', 'open', 'save', 'saveAs', 'slicer', 'settings', 'updates'] as CommandId[]).map((id) => {
                 const command = commands[id]
                 return <MenuItem key={id} disabled={!actions[id].enabled} onSelect={actions[id].run}
-                  shortcut={'shortcut' in command ? command.shortcut : undefined}>{command.label}</MenuItem>
+                  shortcut={shortcuts[id]}>{command.label}</MenuItem>
               })}
               <MenuItem disabled={!ready} onSelect={importSolid}>Import model</MenuItem>
               {(['step', 'stl', 'obj', '3mf'] as const).map((format) =>
@@ -2061,7 +2068,7 @@ export function App() {
                   onSelect={() => exportProject(format)}>Export {format.toUpperCase()}</MenuItem>)}
             </MenuContent>
           </Menu>
-          <Ribbon actions={actions} active={{
+          <Ribbon actions={actions} shortcuts={shortcuts} active={{
             shape: shapePanel, move: transformKind === 'move', rotate: transformKind === 'rotate', stack, arrange: !!arrange, sectionReplace: !!section, measure: !!measureKind, printCheck,
             hole: faceTool === 'hole', thread: faceTool === 'thread', text: faceTool === 'text', faceTexture: faceTool === 'face_texture',
             offsetPlane: faceTool === 'offset_plane', shell: faceTool === 'shell', matchingPart, mirror: bodyTool?.kind === 'mirror',
@@ -2069,13 +2076,13 @@ export function App() {
             scale: bodyTool?.kind === 'scale', combine: bodyTool?.kind === 'boolean', split: bodyTool?.kind === 'split',
             fillet: edgeTool?.kind === 'fillet', chamfer: edgeTool?.kind === 'chamfer', hinge, clipJoint: clip, threadedConnection: threadPair
           }} />
-          <IconBtn label={commands.undo.label} shortcut={commands.undo.shortcut} disabled={!actions.undo.enabled} onClick={actions.undo.run}><Undo2 className="size-4" /></IconBtn>
-          <IconBtn label={commands.redo.label} shortcut={commands.redo.shortcut} disabled={!actions.redo.enabled} onClick={actions.redo.run}><Redo2 className="size-4" /></IconBtn>
+          <IconBtn label={commands.undo.label} shortcut={shortcuts.undo} disabled={!actions.undo.enabled} onClick={actions.undo.run}><Undo2 className="size-4" /></IconBtn>
+          <IconBtn label={commands.redo.label} shortcut={shortcuts.redo} disabled={!actions.redo.enabled} onClick={actions.redo.run}><Redo2 className="size-4" /></IconBtn>
           <div className="ml-auto flex items-center gap-1">
             {model && model.bodies.length > 0 && <ProjectView views={views} onChange={setViews} />}
             <ViewMenu actions={actions} parallel={preferences.parallel} grid={preferences.grid} snap={preferences.snap} />
-            <IconBtn label={commands.fit.label} shortcut={commands.fit.shortcut} disabled={!actions.fit.enabled} onClick={actions.fit.run}><Focus className="size-4" /></IconBtn>
-            <IconBtn label="Command search" shortcut="Mod-K" onClick={() => setSearchOpen(true)}><Search className="size-4" /></IconBtn>
+            <IconBtn label={commands.fit.label} shortcut={shortcuts.fit} disabled={!actions.fit.enabled} onClick={actions.fit.run}><Focus className="size-4" /></IconBtn>
+            <IconBtn label="Command search" shortcut={shortcuts.search} onClick={() => setSearchOpen(true)}><Search className="size-4" /></IconBtn>
           </div>
         </div>
         {recovery && (
@@ -2089,7 +2096,7 @@ export function App() {
           <Viewport
             hint={model && !model.bodies.length && !preview ? 'Add a shape, draw a sketch or import a model to begin.' : undefined}
             shape={model?.shape} shown={preview} selected={stackTool ? preview?.contact ?? stackTool.contact : selected} frame={frame}
-            modes={modes} looks={looks} look={look} parallel={preferences.parallel} showGrid={preferences.grid}
+            modes={modes} looks={looks} look={look} parallel={preferences.parallel} showGrid={preferences.grid} mouse={effectiveMouse(preferences.mouse)}
             fitBodies={fitting && fitting.frame === frame ? fitting.bodies : undefined} xrayOpacity={views.opacity}
             corner={modes.includes('xray') || jointView ? <ViewCorner views={views} onChange={setViews} xray={modes.includes('xray')}
               joint={jointView && joint ? { mode: jointView.mode, onChange: (view) => updateTool(joint.type, () => ({ view })) } : undefined} /> : undefined}
@@ -2330,7 +2337,7 @@ export function App() {
           } }))} />}
         {settingsOpen && <PreferencesDialog current={preferences} onClose={() => setSettingsOpen(false)}
           onApply={(next) => { applyPreferences(next); setSettingsOpen(false) }} />}
-        {searchOpen && <CommandSearch actions={{ ...barActions, ...actions }} close={() => setSearchOpen(false)} />}
+        {searchOpen && <CommandSearch actions={{ ...barActions, ...actions }} shortcuts={shortcuts} close={() => setSearchOpen(false)} />}
         {asking && <DeleteDialog what={asking.what} plan={asking.plan} onChoose={chooseDelete} onCancel={() => setDeleteAsk(undefined)} />}
       </main>
     </TooltipProvider>

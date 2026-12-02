@@ -8,6 +8,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { ArrowUpDown } from 'lucide-react'
 import type { DisplayShape, SnapCandidate, Vec3, ViewFrame } from '@/shared/engine-protocol'
 import { DEFAULT_PART_COLOUR, defaultMode, pickThrough, rangesIn, seeThrough, selectionColour, type PartLook, type ViewMode } from './display'
+import { isMac } from '../app/commands'
+import { clickActionFor, controlsAction, dragActionFor, effectiveMouse, mouseBindingOf, type MouseBindings } from '@/shared/controls'
 import { bodiesInRect, edgeGeometry, faceAtTriangle, facePrism, indexedGeometry, indicesOf, surfaceGeometry } from './geometry'
 import { crossings, kindLabel, nearRay, nearestSnap, onAxis, onGrid, partSnaps, type PartSnaps, type Segment, type SnapKind, type SnapPoint } from './snapping'
 import { viewportTransform, type TransformView } from './transform'
@@ -70,6 +72,8 @@ interface Props {
   parallel?: boolean
   /** The reference grid shows (it does unless this says not). */
   showGrid?: boolean
+  /** What each button does (Settings > Controls); its defaults where not given. */
+  mouse?: MouseBindings
   /** The parts the next Fit view frames (all of them, when none). */
   fitBodies?: number[]
   /** The view's own controls while it needs them, in its bottom left corner. */
@@ -167,9 +171,11 @@ export function Viewport(props: Props) {
     const camera = new PerspectiveCamera(PERSPECTIVE_FOV, 1, 0.1, 10_000)
     camera.up.set(0, 0, 1)
     const controls = new OrbitControls(camera, canvas)
-    // Left drag turns the view anywhere (Shift+left pans), middle drag pans (Shift+middle turns). A right drag draws
-    // the selection box instead (`press`), and a short right click opens the menu.
-    controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.PAN, RIGHT: -1 as MOUSE }
+    // What a press does is decided in `press` from the bindings in Settings (by default: left drag turns the view, Shift
+    // or Ctrl+left and middle pan it, a right drag draws the selection box, a short right click opens the menu); only
+    // that press's button is given to OrbitControls.
+    controls.mouseButtons = { LEFT: -1 as MOUSE, MIDDLE: -1 as MOUSE, RIGHT: -1 as MOUSE }
+    const mousePlan = () => current.current.mouse ?? effectiveMouse({})
     // A middle press would otherwise start the browser's autoscroll.
     const noAutoscroll = (event: MouseEvent) => { if (event.button === 1) event.preventDefault() }
     canvas.addEventListener('mousedown', noAutoscroll)
@@ -967,7 +973,7 @@ export function Viewport(props: Props) {
     const ray = new Raycaster()
     const down = new Vector2()
     /** A selection box being dragged with the right button: where it started, and whether it adds. */
-    let box: { x: number; y: number; adding: boolean } | undefined
+    let box: { x: number; y: number; adding: boolean; button: number } | undefined
     const endBox = () => {
       box = undefined
       area.classList.add('hidden')
@@ -975,10 +981,15 @@ export function Viewport(props: Props) {
     const press = (e: PointerEvent) => {
       down.set(e.clientX, e.clientY)
       const { onBoxSelect, onPickEdge, shape } = current.current
-      // A right drag draws a box anywhere, over the model too (a right press during a handle drag cancels the drag
-      // and never gets here); released within 4 px, it is a right click instead.
-      if (e.button !== 2 || !onBoxSelect || onPickEdge || !shape || displayed !== shape) return
-      box = { x: e.clientX, y: e.clientY, adding: e.shiftKey || e.ctrlKey || e.metaKey }
+      const binding = mouseBindingOf(e, isMac)
+      const drag = binding ? dragActionFor(mousePlan(), binding) : undefined
+      // OrbitControls takes this press's button only, and turns and pans swapped where Shift, Ctrl or Command is held.
+      const asked = drag === 'orbit' || drag === 'pan' || drag === 'zoom' ? MOUSE[controlsAction(drag, e.shiftKey || e.ctrlKey || e.metaKey)] : -1 as MOUSE
+      controls.mouseButtons = { LEFT: -1 as MOUSE, MIDDLE: -1 as MOUSE, RIGHT: -1 as MOUSE, [(['LEFT', 'MIDDLE', 'RIGHT'] as const)[e.button]]: asked }
+      // A box drag draws a box anywhere, over the model too (a right press during a handle drag cancels the drag
+      // and never gets here); released within 4 px, it is a click instead.
+      if ((drag !== 'boxSelect' && drag !== 'boxAdd') || !onBoxSelect || onPickEdge || !shape || displayed !== shape) return
+      box = { x: e.clientX, y: e.clientY, adding: drag === 'boxAdd', button: e.button }
     }
     const drawBox = (e: PointerEvent) => {
       if (!box) return
@@ -1037,7 +1048,11 @@ export function Viewport(props: Props) {
     }
     const pick = (e: PointerEvent) => {
       const shape = current.current.shape
-      if (box && e.button === 2) {
+      const clicked = (() => {
+        const binding = mouseBindingOf(e, isMac)
+        return binding ? clickActionFor(mousePlan(), binding) : undefined
+      })()
+      if (box && e.button === box.button) {
         const started = box
         endBox()
         if (down.distanceTo(new Vector2(e.clientX, e.clientY)) > 4 && shape && displayed === shape) {
@@ -1052,32 +1067,33 @@ export function Viewport(props: Props) {
           return
         }
       }
-      if (e.button === 2 && current.current.onContextMenu && !transform.claimed() &&
+      if (clicked === 'contextMenu' && current.current.onContextMenu && !transform.claimed() &&
         down.distanceTo(new Vector2(e.clientX, e.clientY)) <= 4) {
         current.current.onContextMenu(faceAt(e.clientX, e.clientY)?.face, e.clientX, e.clientY)
         return
       }
-      if (e.button === 0 && current.current.measurePoints && down.distanceTo(new Vector2(e.clientX, e.clientY)) <= 4) {
+      const selecting = clicked === 'select' || clicked === 'multiSelect'
+      if (selecting && current.current.measurePoints && down.distanceTo(new Vector2(e.clientX, e.clientY)) <= 4) {
         // As 0.2.0: the snap the indicator shows, if the pointer has moved 3 pixels or less since.
         const shown = measureSnap && Math.hypot(e.clientX - measureSnap.x, e.clientY - measureSnap.y) <= 3 ? measureSnap : undefined
         const snap = shown ?? snapAt(e.clientX, e.clientY, e.shiftKey)
         if (snap) current.current.measurePoints.onPick(snap)
         return
       }
-      if (e.button === 0 && current.current.onPickEdge && down.distanceTo(new Vector2(e.clientX, e.clientY)) <= 4) {
+      if (selecting && current.current.onPickEdge && down.distanceTo(new Vector2(e.clientX, e.clientY)) <= 4) {
         const hit = edgeAt(e.clientX, e.clientY)
         if (hit) current.current.onPickEdge(hit.edge, hit.point)
         return
       }
-      if (e.button !== 0 || transform.claimed() || down.distanceTo(new Vector2(e.clientX, e.clientY)) > 4 ||
+      if (!selecting || transform.claimed() || down.distanceTo(new Vector2(e.clientX, e.clientY)) > 4 ||
         (shape !== displayed && shape !== committedShape)) return
       const picked = faceAt(e.clientX, e.clientY)
       const edge = edgeOver(e.clientX, e.clientY, picked)
       if (edge) {
-        current.current.onSelectEdge!(edge.edge, edge.point, e.shiftKey || e.ctrlKey || e.metaKey)
+        current.current.onSelectEdge!(edge.edge, edge.point, clicked === 'multiSelect')
         return
       }
-      current.current.onSelect(picked?.face, picked?.point.toArray(), e.shiftKey || e.ctrlKey || e.metaKey)
+      current.current.onSelect(picked?.face, picked?.point.toArray(), clicked === 'multiSelect')
     }
     const open = (e: MouseEvent) => {
       const shape = current.current.shape

@@ -43,63 +43,68 @@ export function useNudge({ nudgeBlocked, busy, busyRef, revision, model, selecte
     setNudge(undefined)
     setNotice('')
   }
-  useEffect(() => {
-    const down = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && (nudge || faceNudge.current)) {
-        event.preventDefault()
-        cancelNudge()
-        return
-      }
-      const direction = ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as Record<string, string>)[event.key]
-      if (!direction || event.defaultPrevented || event.isComposing) return
-      const typing = event.target instanceof HTMLElement && event.target.matches('input, textarea, select, [contenteditable=true]')
-      if (typing || nudgeBlocked || busy || revision === undefined || document.querySelector('[role="menu"]')) return
-      if (event.repeat && !nudgeKeys.current.has(event.key)) return
-      const depth = (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey
-      const plain = !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
-      const vertical = direction === 'up' || direction === 'down'
-      if (!plain && !(depth && vertical)) return
-      const sign = direction === 'right' || direction === 'up' ? 1 : -1
-      const step = (value: number, by: number) => Math.round((value + by * NUDGE_STEP) * 1e9) / 1e9
-      // A clicked face is chosen with its part: Up and Down still push or pull the face, as in 0.5.1, and Left and
-      // Right (or Ctrl+Up/Down) move the part.
-      const faceFirst = selected !== undefined && (!chosenBodies.length ||
-        (chosenBodies.length === 1 && chosenBodies[0] === model?.shape.faces[selected]?.body))
-      if (!nudge && faceFirst && (!chosenBodies.length || (vertical && !depth))) {
-        if (depth || !vertical) return
-        faceNudge.current = true
-        const amount = step(Number(distance) || 0, sign)
-        setDistance(String(amount))
-        setNotice(`${amount >= 0 ? 'Adding' : 'Removing'} ${Math.abs(amount).toFixed(2)} mm — arrows continue, Esc cancels`)
-      } else {
-        const bodies = nudge?.bodies ?? chosenBodies
-        if (!bodies.length || faceNudge.current) return
-        if (!nudgeAxes.current) {
-          const view = readViewFrame.current?.()
-          if (!view) return
-          nudgeAxes.current = worldAxes(view)
-        }
-        const [right, up, forward] = nudgeAxes.current
-        const axis = depth ? forward : vertical ? up : right
-        const offset = (nudge?.offset ?? [0, 0, 0]).map((value, i) => step(value, axis[i] * sign)) as Vec3
-        setNudge({ bodies, offset })
-        setNotice(`Moving ${Math.hypot(...offset).toFixed(2)} mm — arrows continue, Esc cancels`)
-      }
+  // The keys act on this render's state from the moment it is drawn (see useShortcuts), not after an effect re-attaches them.
+  const handlers = useRef<{ down: (event: KeyboardEvent) => void; up: (event: KeyboardEvent) => void }>(undefined)
+  const down = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && (nudge || faceNudge.current)) {
       event.preventDefault()
-      nudgeKeys.current.add(event.key)
-      window.clearTimeout(nudgeTimer.current)
+      cancelNudge()
+      return
     }
-    const up = (event: KeyboardEvent) => {
-      if (!nudgeKeys.current.delete(event.key) || nudgeKeys.current.size) return
-      nudgeTimer.current = window.setTimeout(() => setNudgeCommit((n) => n + 1), 250)
+    const direction = ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as Record<string, string>)[event.key]
+    if (!direction || event.defaultPrevented || event.isComposing) return
+    const typing = event.target instanceof HTMLElement && event.target.matches('input, textarea, select, [contenteditable=true]')
+    if (typing || nudgeBlocked || busy || revision === undefined || document.querySelector('[role="menu"]')) return
+    if (event.repeat && !nudgeKeys.current.has(event.key)) return
+    const depth = (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey
+    const plain = !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
+    const vertical = direction === 'up' || direction === 'down'
+    if (!plain && !(depth && vertical)) return
+    const sign = direction === 'right' || direction === 'up' ? 1 : -1
+    const step = (value: number, by: number) => Math.round((value + by * NUDGE_STEP) * 1e9) / 1e9
+    // A clicked face is chosen with its part: Up and Down still push or pull the face, as in 0.5.1, and Left and
+    // Right (or Ctrl+Up/Down) move the part.
+    const faceFirst = selected !== undefined && (!chosenBodies.length ||
+      (chosenBodies.length === 1 && chosenBodies[0] === model?.shape.faces[selected]?.body))
+    if (!nudge && faceFirst && (!chosenBodies.length || (vertical && !depth))) {
+      if (depth || !vertical) return
+      faceNudge.current = true
+      const amount = step(Number(distance) || 0, sign)
+      setDistance(String(amount))
+      setNotice(`${amount >= 0 ? 'Adding' : 'Removing'} ${Math.abs(amount).toFixed(2)} mm — arrows continue, Esc cancels`)
+    } else {
+      const bodies = nudge?.bodies ?? chosenBodies
+      if (!bodies.length || faceNudge.current) return
+      if (!nudgeAxes.current) {
+        const view = readViewFrame.current?.()
+        if (!view) return
+        nudgeAxes.current = worldAxes(view)
+      }
+      const [right, up, forward] = nudgeAxes.current
+      const axis = depth ? forward : vertical ? up : right
+      const offset = (nudge?.offset ?? [0, 0, 0]).map((value, i) => step(value, axis[i] * sign)) as Vec3
+      setNudge({ bodies, offset })
+      setNotice(`Moving ${Math.hypot(...offset).toFixed(2)} mm — arrows continue, Esc cancels`)
     }
+    event.preventDefault()
+    nudgeKeys.current.add(event.key)
+    window.clearTimeout(nudgeTimer.current)
+  }
+  const up = (event: KeyboardEvent) => {
+    if (!nudgeKeys.current.delete(event.key) || nudgeKeys.current.size) return
+    nudgeTimer.current = window.setTimeout(() => setNudgeCommit((n) => n + 1), 250)
+  }
+  handlers.current = { down, up }
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => handlers.current?.down(event)
+    const up = (event: KeyboardEvent) => handlers.current?.up(event)
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
     return () => {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
     }
-  })
+  }, [])
   useEffect(() => {
     if (!nudge || nudge.bodies.length !== 1 || revision === undefined) return
     let active = true

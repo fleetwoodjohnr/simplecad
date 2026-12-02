@@ -16,7 +16,7 @@ it('keeps valid legacy fields and leaves damaged or unsupported data untouched',
     const original = '{"theme":"dark","display_unit":"in","modelling":{"move_step": 200},"extra":true}'
     await writeFile(file, original)
     expect(await readLegacyPreferences(env)).toEqual({
-      theme: 'dark', displayUnit: 'in', snap: true, moveStep: 1, rotationSnap: 90, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: [], grid: true, parallel: false
+      theme: 'dark', displayUnit: 'in', snap: true, moveStep: 1, rotationSnap: 90, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: [], grid: true, parallel: false, shortcuts: {}, mouse: {}
     })
     expect(await readFile(file, 'utf8')).toBe(original)
     expect(displayLength(25.4 ** 3, 'in', 3)).toBe(1)
@@ -27,7 +27,7 @@ it('keeps valid legacy fields and leaves damaged or unsupported data untouched',
 
 it('loads settings saved before snapping had its own, and keeps only snap settings that make sense', () => {
   const old = { theme: 'light', displayUnit: 'mm', snap: true, moveStep: 2, rotationSnap: 45, updateCheck: false } as const
-  expect(sanitisePreferences(old)).toEqual({ ...old, snapOff: [], snapRadius: 22, recentColors: [], grid: true, parallel: false })
+  expect(sanitisePreferences(old)).toEqual({ ...old, snapOff: [], snapRadius: 22, recentColors: [], grid: true, parallel: false, shortcuts: {}, mouse: {} })
   expect(sanitisePreferences({ ...old, snapOff: ['vertex', 'nonsense', 'grid'] as never, snapRadius: 500 }))
     .toMatchObject({ snapOff: ['vertex', 'grid'], snapRadius: 22 })
   expect(sanitisePreferences({ snapRadius: 12 }).snapRadius).toBe(12)
@@ -45,3 +45,13 @@ it('keeps whether the grid shows and whether the view is parallel, and takes not
   expect(sanitisePreferences({ grid: 'no' as never, parallel: 1 as never })).toMatchObject({ grid: true, parallel: false })
 })
 
+
+it('keeps the shortcuts and mouse bindings that make sense, so a hand-edited or damaged file cannot take the keys away', () => {
+  const kept = sanitisePreferences({
+    shortcuts: { hole: 'mod-shift-h', fit: '', ghost: 'G', undo: 'Escape', measure: 7 } as never,
+    mouse: { orbit: ['right'], select: 'Left', zoom: ['Back'] } as never
+  })
+  expect(kept.shortcuts).toEqual({ hole: 'Mod-Shift-H', fit: '' })
+  expect(kept.mouse).toEqual({ orbit: ['Right'], boxSelect: [] })
+  expect(sanitisePreferences({ shortcuts: 'nope', mouse: [1] } as never)).toMatchObject({ shortcuts: {}, mouse: {} })
+})

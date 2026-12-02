@@ -7,6 +7,7 @@ import path from 'node:path'
 import { EngineHost } from './engine-host'
 import { cancelRestart, checkForUpdates } from './update-dialog'
 import { readLegacyPreferences } from './preferences'
+import { openControlsFile, saveControlsFile } from './controls-files'
 import { acceptProjectFile, forgetProjectFile, offerProjectFile, openProjectFile, openModelFile, projectName, saveExportFile, saveProjectFile, timing } from './project-files'
 import { sendToSlicer } from './slicer'
 import { calibrationPath, readCalibration, saveCalibration } from './calibration'
@@ -146,6 +147,8 @@ function registerIpc() {
     }
   })
   handle('export:save', (_event, data: unknown, format: unknown) => mainWindow ? saveExportFile(mainWindow, data, format) : undefined)
+  handle('controls:save', (_event, text: unknown) => mainWindow ? saveControlsFile(mainWindow, text) : undefined)
+  handle('controls:open', () => mainWindow ? openControlsFile(mainWindow) : undefined)
   handle('slicer:send', (_event, data: unknown) => sendToSlicer(data, projectName()))
   handle('clipboard:write-parts', (_event, data: unknown, names: unknown) => writeParts(data, names))
   handle('clipboard:read-parts', () => readParts())

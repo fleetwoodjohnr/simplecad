@@ -1,3 +1,6 @@
+import { COMMAND_IDS, DEFAULT_SHORTCUTS, type MouseActionId } from './commands'
+import { sanitiseMouse, sanitiseShortcuts } from './controls'
+
 export type Theme = 'light' | 'dark' | 'system'
 export type DisplayUnit = 'mm' | 'cm' | 'm' | 'in'
 /** What a pointer can snap to (`viewport/snapping.ts`); a raw edge or surface point is where nothing else is near. */
@@ -20,6 +23,11 @@ export interface Preferences {
   /** The reference grid shows, and the view is parallel (orthographic) rather than in perspective. */
   grid: boolean
   parallel: boolean
+  /** The shortcuts people have set, by command (`controls.ts`): empty where a command was given none; commands not named
+   * have their own. */
+  shortcuts: Record<string, string>
+  /** What the mouse does in the view, by action: the bindings people have set; actions not named have their own. */
+  mouse: Partial<Record<MouseActionId, string[]>>
 }
 
 /** The most recent colours kept. */
@@ -34,7 +42,7 @@ export function cleanColour(value: unknown): string | undefined {
 }
 
 export const defaults: Preferences = {
-  theme: 'system', displayUnit: 'mm', snap: false, moveStep: 1, rotationSnap: 15, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: [], grid: true, parallel: false
+  theme: 'system', displayUnit: 'mm', snap: false, moveStep: 1, rotationSnap: 15, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: [], grid: true, parallel: false, shortcuts: {}, mouse: {}
 }
 
 export function sanitisePreferences(data: Partial<Preferences>): Preferences {
@@ -52,7 +60,9 @@ export function sanitisePreferences(data: Partial<Preferences>): Preferences {
     recentColors: Array.isArray(data.recentColors)
       ? [...new Set(data.recentColors.flatMap((colour) => cleanColour(colour) ?? []))].slice(0, MOST_RECENT_COLOURS) : [],
     grid: typeof data.grid === 'boolean' ? data.grid : defaults.grid,
-    parallel: typeof data.parallel === 'boolean' ? data.parallel : defaults.parallel
+    parallel: typeof data.parallel === 'boolean' ? data.parallel : defaults.parallel,
+    shortcuts: sanitiseShortcuts(data.shortcuts, COMMAND_IDS, DEFAULT_SHORTCUTS).overrides,
+    mouse: sanitiseMouse(data.mouse).overrides
   }
 }
 

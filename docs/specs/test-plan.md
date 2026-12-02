@@ -771,7 +771,8 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   local runs missed it). The test fixture now clears the clipboard as each app is closed.
 - **46773733292** (`247115f`: colours, with the fixes from the run above): the dependency audit, Ubuntu, Windows, **both
   Macs** and the Linux window tests all green on the first try, no flaky test. The Windows clipboard failure and the
-  `tar` advisory of 46764334414 are fixed; the Apple silicon job got a machine this time.
+  `tar` advisory of 46764334414 are fixed; the Apple silicon job got a machine this time. The Linux packages stage
+  passed too: every job green, nothing published.
 
 ### Phase 4, Stack, 2026-12-01
 
@@ -1267,3 +1268,64 @@ with it only when it carried the same name.
 Local gate: 231 engine tests, typecheck, 110 unit tests, 209/209 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged.
 
+### Item 16: controls, 2026-12-01
+
+**Settings > Controls** (a second section beside General) sets every command's shortcut and what each mouse button does.
+
+*Keyboard.* `shared/commands.ts` is now the one registry: each command has a label, a default shortcut and whether it works
+while typing in a field (`global`: new, open, save, save as, import, settings, slicer, updates, command search; the rest are for the
+view and stand down in a field, as before). It gained the commands the brief names that were only buttons: X-ray,
+Wireframe and Hide or show parts (toggles), and Subtract, Join, Intersect, Group, Ungroup and Hide, which were bar tools
+only; they are in command search and have no shortcut until one is given. `useShortcuts` has no key list of its own any
+more: it reads each command's shortcut as set. A shortcut is recorded by pressing it (`shortcutOf`): the key itself, not
+what a layout types on it (Shift+1 is Shift and 1, not "!"; unit tests for digits and punctuation), Mod meaning Command
+on a Mac and Ctrl elsewhere. A mouse button past the three main ones (Back, Forward, Button 6 and up), alone or with a
+modifier, can be a command's shortcut: Back as Undo.
+
+*Mouse.* Eight actions: Orbit, Pan, Zoom by dragging, Box select, Box select adding, Select, Add to the selection, Context
+menu, each with one or more bindings (a button, with Ctrl/Command, Shift or Alt). The defaults are what the window did
+before (left turns, Shift or Ctrl and left, or middle, pans, Shift and middle turns, right draws a box, Shift or Ctrl and
+right adds to it, a short right click opens the menu). A press is matched exactly to its button and modifiers, in
+`press` (capture phase), and only that press's button is handed to the camera controls. **The camera controls swap turning
+and panning under Shift, Ctrl and Command; `controlsAction` asks for the other one there, so the gesture bound is the
+gesture made** (unit-tested for every case, and in the window against the real controls: left, Shift+left, Ctrl+left,
+middle, Shift+middle, then after rebinding). Two drags cannot share a button and modifiers; neither can two clicks; a click
+and a drag can (a short press is a click, a long one a drag, as it has always been with select and orbit).
+
+*Clashes and what cannot be bound.* A shortcut or binding another command has is refused with the command named, and
+offered as "Give it to ..." (which empties the other): the message is under the row it is about. Enter, Escape, Tab, the
+arrow keys (parts nudge), the left, middle and right buttons as shortcuts (they are the view's), and what the system uses
+(Ctrl/Cmd+Q, W, M, H, F11, Alt+F4) are reserved, with the reason. The extra buttons can't be given to the view's drags and
+clicks (the camera controls ignore them). On a Mac, Ctrl with the mouse is a right click: not offered, and said.
+
+*Settings files.* Saved with the rest of the settings (`shortcuts`, `mouse`); settings from before them load with every
+default. Each load runs one sanitiser (`sanitiseShortcuts`, `sanitiseMouse`): unknown commands, anything that isn't a
+shortcut, reserved keys, and anything given to two commands are dropped, and a clash is settled one way (the one that asks
+keeps it; the default holder goes without), so a damaged or hand-edited file can't take the keys away. Reset one control,
+or all (asks twice). **A profile is a file** (`SimpleCAD controls.json`, `format`, `version`, `shortcuts`, `mouse`) through the
+main process's file dialogs; an imported file is untrusted: size-capped (read: 800 kB; parsed: 200,000 characters),
+parsed, version-checked (a newer one is refused), run through the same sanitiser, and what was left out is said.
+
+*Typing.* The view's shortcuts stand down in a field (checked: "gg" in the rename field types, the grid stays), and
+while the sketch editor, a menu, command search or a dialog is open, as before. The arrow-key nudge now acts on the render's own state, as the shortcuts do (it re-attached its handler after
+each render, the race fixed in `058f7bf`).
+
+Tests: `controls.test.ts` (23: keys, shifted keys, reserved, clashes, sanitising, profiles, mouse binding, the camera
+swap, mouse clashes), `preferences.test.ts` (damaged settings), `controls.spec.ts` (6, each at 1024×728 and 800×600: a
+rebound key works and the old one stops; a clash and a reserved key refused with the reason; Escape ends a recording
+and leaves Settings open; reset one and all; kept across a restart with the same user data; typing; orbit moved to the
+right button, left then does nothing, box select and the right-click menu still work; Back as Undo, Ctrl+Forward as
+Redo, Forward alone nothing; a profile written, read back, a mixed file giving the rest and naming what it left out,
+files that are not controls files, newer, or too large; turning and panning swapped and rebound). Screenshots of the
+page in both themes at 800×600, 1024×728 and 1440×900.
+
+Limits: **macOS menu, not checked on a Mac.** The app sets no application menu, so Electron's default one applies, and
+on a Mac its Edit items (undo, cut, copy, paste, select all) may take Cmd+Z, X, C, V and A before the page, so rebinding
+those may not take; CI sends keys straight to the page and cannot show it. Double-click to open a part, the gizmo
+handles (left button), the wheel, Escape cancelling a drag, Shift to place freely and Ctrl for fine steps are fixed, not
+bindable. Only the
+three main buttons drive the view. One recorded binding replaces the list (Add keeps the others). A shortcut with a
+modifier the system uses (Alt on some desktops) may be taken by it.
+
+Local gate: 231 engine tests, typecheck, 134 unit tests, 216/216 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` 15/15 PASS, originals unchanged.

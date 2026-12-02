@@ -7,6 +7,7 @@ import { commands } from '@/renderer/app/commands'
 describe('command search', () => {
   it('lists every command and every tool the selection bar offers', () => {
     const kinds: SelectionKind[] = ['face', 'curvedFace', 'edge', 'part', 'parts', 'manyParts', 'group']
-    for (const id of [...Object.keys(commands), ...selectionTools(kinds)]) expect(searchable).toContain(id)
+    // Command search itself is the one command not listed in its own results.
+    for (const id of [...Object.keys(commands).filter((id) => id !== 'search'), ...selectionTools(kinds)]) expect(searchable).toContain(id)
   })
 })

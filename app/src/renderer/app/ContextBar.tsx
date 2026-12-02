@@ -8,12 +8,11 @@ import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuSep, MenuTrigger, Segmen
 import { commands, type CommandActions, type CommandId } from './commands'
 
 /** What the bar can offer: the commands, and what is done straight to the chosen parts. */
-export type BarTool = CommandId | 'subtract' | 'join' | 'intersect' | 'group' | 'ungroup' | 'hide' | 'threadTogether' | 'editHole' | 'editTexture' | 'removeTexture'
+export type BarTool = CommandId | 'threadTogether' | 'editHole' | 'editTexture' | 'removeTexture'
 export type BarActions = CommandActions & Record<Exclude<BarTool, CommandId>, CommandActions[CommandId]>
 export type SelectionKind = 'face' | 'curvedFace' | 'roundSide' | 'holeWall' | 'texturedFace' | 'edge' | 'part' | 'parts' | 'manyParts' | 'group' | 'threadPair' | 'matchable'
 
 const labels: Record<Exclude<BarTool, CommandId>, string> = {
-  subtract: 'Subtract', join: 'Join', intersect: 'Intersect', group: 'Group', ungroup: 'Ungroup', hide: 'Hide',
   threadTogether: 'Thread together',
   editHole: 'Edit hole',
   editTexture: 'Edit texture',
