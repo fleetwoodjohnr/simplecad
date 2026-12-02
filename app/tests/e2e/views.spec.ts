@@ -66,6 +66,17 @@ const away = async (page: Page) => {
   const { position, target } = await camera(page)
   return position.map((value, i) => value - target[i])
 }
+/** Once the view has framed what arrived: the same camera twice, 150 ms apart. A slow runner (an Apple silicon Mac in CI) was seen
+ * choosing Front view while the first framing was still moving the camera, and reading its distance from before it. */
+const settled = async (page: Page) => {
+  let last = ''
+  await expect.poll(async () => {
+    const now = (await page.locator('canvas').getAttribute('data-camera')) ?? ''
+    const same = now !== '' && now === last
+    last = now
+    return same
+  }, { intervals: [150], timeout: 15_000 }).toBe(true)
+}
 const views = (page: Page) => page.getByRole('button', { name: 'Views', exact: true })
 const choose = async (page: Page, name: string) => {
   await views(page).click()
@@ -75,13 +86,14 @@ const choose = async (page: Page, name: string) => {
 test('the standard views look from each side, keeping the distance, and are commands too', { tag: '@viewport' }, async () => {
   const { page } = await launch()
   await expect(status(page)).toContainText('24000 mm³')
+  await settled(page)
   const start = await away(page)
   const distance = Math.hypot(...start)
   // [name, the axis it looks along, and from which end]
   for (const [name, axis, sign] of [['Front view', 1, -1], ['Back view', 1, 1], ['Left view', 0, -1], ['Right view', 0, 1], ['Top view', 2, 1], ['Bottom view', 2, -1]] as const) {
     await choose(page, name)
     // Along that axis, from that end; across the others, none.
-    await expect.poll(async () => (await away(page)).map((value, i) => i === axis ? value * sign / distance > 0.99 : Math.abs(value) / distance < 0.01).join(), { message: name })
+    await expect.poll(async () => (await away(page)).map((value, i) => i === axis ? value * sign / distance > 0.99 : Math.abs(value) / distance < 0.01).join(), { message: name, timeout: 15_000 })
       .toBe('true,true,true')
     expect(Math.abs(Math.hypot(...await away(page)) - distance) / distance).toBeLessThan(0.001)
   }

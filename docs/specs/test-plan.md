@@ -773,6 +773,15 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   Macs** and the Linux window tests all green on the first try, no flaky test. The Windows clipboard failure and the
   `tar` advisory of 46764334414 are fixed; the Apple silicon job got a machine this time. The Linux packages stage
   passed too: every job green, nothing published.
+- **46803596451** (`9ee1b68`: measure, and the controls tests made platform-aware): Ubuntu, Windows, the Intel Mac and the
+  Linux window tests passed, and the two controls tests that failed on the Apple silicon Mac now pass there. Two
+  other things failed. **The dependency audit**: eleven node-tar advisories published that week cover every 7.x, which
+  `electron-builder` and `node-gyp` still ask for; an override to `tar` 8.0.5 (packaging tools only) clears them (`6054b2a`).
+  **One flaky test on the Apple silicon Mac**: `views.spec.ts` "the standard views look from each side" failed once
+  and passed on retry (`--fail-on-flaky-tests` fails the job on that): after Front view the camera was along Y within
+  about 8° but not exactly, for 5 s. The cause is **not confirmed**: the guess is that the first framing of the model
+  was still moving the camera (the test read its distance from before it). The test now waits until the camera has
+  settled, and gives each pose 15 s; it passed 12 of 12 repeated locally.
 - **46796372725** (`2f8711d`: controls): every job green but the Apple silicon Mac, where two `controls.spec.ts` tests
   failed: they pressed Control and read "Ctrl+Z" and "Alt+Left button", where a Mac's main modifier is Command and
   it shows ⌘Z and ⌥. The app was right, the tests were Linux-shaped; fixed in `9ee1b68`. Linux, Windows, Intel Mac and the
