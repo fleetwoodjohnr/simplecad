@@ -1508,3 +1508,16 @@ copied, and the step list sent to the window as changes. That is a change to how
 part of the engine reads, so it is not done here; it is the largest open item for 0.7.0, with the native-Wayland
 timing, which needs your display (steps in the final report).
 
+### Long mixed session in the window, 2026-12-02
+
+Probe `app/tests/probes/window-mixed.spec.ts` (not in the suite): the packaged app on the starter box, driven with the keyboard
+and the bar, seeded: moves, push/pull, holes, duplicates, deletes, undo, redo (about 30% of attempts are refused by the
+model or the selection and counted). **Run to about 2,800 operations without an error, a crash or a stuck window**; it was then
+cut off by my tool session, so the run did not reach its own kill-and-recover step at that length. Per hundred operations
+1.2 to 2.4 s each. The engine process grew with it: 223 MB at 100, 936 MB at 1,000, 2.2 GB at 1,700, 3.2 GB at 2,300, 4.0 GB at 2,800
+(history 600 to 1,100 entries, 2 to 5 parts). **Memory is the finding:** a mixed session grows about 1.4 MB an operation here, against 0.75 MB for
+moves alone, and was past the 4 GB aimed for at 2,800.
+Kill and recovery were checked at shorter lengths in the window: after 40 operations and after 200 (191 entries, 5 parts),
+the engine killed, the same parts, volume and step count came back (2.7 s and 5.0 s); and 600 moves on a real project earlier
+(8.1 s). Open: the kill at 3,000 mixed operations, and why a mixed session keeps more per operation than moves.
+
