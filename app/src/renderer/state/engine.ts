@@ -137,6 +137,9 @@ export const groupBodies = (revision: number, bodies: number[]) =>
 /** Gives parts (display indices) a colour or an opacity, or puts either back (`null`). */
 export const setAppearance = (revision: number, edit: AppearanceEdit) =>
   send<ModelResult>({ op: 'appearance', revision, ...edit }).then(accept)
+/** Gives a part or group another name. */
+export const renameBody = (revision: number, name: string, to: string) =>
+  send<ModelResult>({ op: 'rename', revision, rename: name, to }).then(accept)
 export const ungroup = (revision: number, name: string) =>
   send<ModelResult>({ op: 'ungroup', revision, ungroup: name }).then(accept)
 export const deletePlan = (revision: number, target: DeleteTarget) =>

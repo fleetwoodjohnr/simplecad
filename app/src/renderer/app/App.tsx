@@ -3,12 +3,12 @@ import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Redo2, Search, Trash2, Undo2
 import type { HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { cleanColour, displayLength, MOST_RECENT_COLOURS } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
-import { deletePlan, holeSteps, isTextureOf, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
+import { deletePlan, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
 import { Ribbon } from './Ribbon'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
 import { DeleteDialog } from './DeleteDialog'
-import { ProjectView, ViewCorner } from './ViewBar'
+import { ProjectView, ViewCorner, ViewMenu } from './ViewBar'
 import type { SnapPoint } from '../viewport/snapping'
 import { defaultMode, effectiveModes, initialViews, viewLabels, viewMenuLabels, withParts } from '../viewport/display'
 import { SelectionMenu, isMenuKey, type MenuEntry } from './SelectionMenu'
@@ -166,8 +166,14 @@ export function App() {
   const [distance, setDistance] = useState('')
   /** How parts are drawn: view settings only, kept while the project is open. */
   const [views, setViews] = useState(initialViews)
+  /** The part or group whose name is being typed over in the Bodies list. */
+  const [renaming, setRenaming] = useState<string>()
   useEffect(() => setViews((now) => ({ ...initialViews, opacity: now.opacity })), [model?.checkpoint.session])
   const [frame, setFrame] = useState(0)
+  /** A Fit selection: the parts framed, for that frame only. */
+  const [fitting, setFitting] = useState<{ frame: number; bodies: number[] }>()
+  /** A standard view asked for: the side to look from. */
+  const [look, setLook] = useState<{ key: number; from: Vec3 }>()
   const [connections, setConnections] = useState(0)
   const [error, setError] = useState('')
   /** A passing word on what just happened outside the model, such as the slicer it was sent to. */
@@ -806,6 +812,12 @@ export function App() {
    * working on what would go. */
   const canDelete = ready && !tool && !missingInput && !sketchEditor
   const selectedFace = selected === undefined ? undefined : model?.shape.faces[selected]
+  /** What Fit selection frames: the parts chosen, or the part of the chosen face. */
+  const fitTargets = chosenBodies.length ? chosenBodies : selectedFace ? [selectedFace.body] : []
+  const showSide = (from: Vec3) => setLook((now) => ({ key: (now?.key ?? 0) + 1, from }))
+  /** What F2 renames: the one part chosen, or the group whose parts are all chosen. */
+  const renameTarget = chosenBodies.length === 1 ? model?.bodies[chosenBodies[0]]?.name
+    : model?.groups.find(({ members }) => members.length === chosenBodies.length && members.every((member) => chosenBodies.includes(member)))?.name
   /** What the Colour tool would colour: the parts chosen, else the chosen face's part, else the only part there is. */
   const colourTargets = chosenBodies.length ? chosenBodies : selectedFace ? [selectedFace.body]
     : model && model.bodies.filter((body) => body.visible && !body.empty).length === 1 ? [model.bodies.findIndex((body) => body.visible && !body.empty)] : []
@@ -1072,12 +1084,41 @@ export function App() {
     setChosenBodies((chosen) => adding ? chosen.includes(body) ? chosen.filter((b) => b !== body) : [...chosen, body]
       : group ?? (chosen.length === 1 && chosen[0] === body ? [] : [body]))
   }
+  /** Gives the part or group `old` the name typed; a name that will not do is said, and stays to be fixed. */
+  const rename = (old: string, typed: string) => {
+    const to = typed.trim()
+    if (to === old || !to) { setRenaming(undefined); return }
+    if (revision === undefined) return
+    mutate(async () => {
+      const before = model?.bodies.find((body) => body.name === old)?.key
+      const next = await renameBody(revision, old, to)
+      // What was set for a part known by its name (how it is drawn) goes with it.
+      const after = next?.bodies.find((body) => body.name === to)?.key
+      if (before && after && before !== after) {
+        setViews((now) => {
+          const parts = { ...now.parts }
+          if (parts[before]) { parts[after] = parts[before]; delete parts[before] }
+          return { ...now, parts }
+        })
+      }
+      setRenaming(undefined)
+      return next
+    })
+  }
+  const nameField = (name: string) => <input aria-label={`Rename ${name}`} autoFocus defaultValue={name} maxLength={64}
+    className="min-w-0 flex-1 rounded border border-border bg-bg px-1 py-0.5 text-text outline-none focus:border-accent"
+    onFocus={(event) => event.currentTarget.select()}
+    onKeyDown={(event) => {
+      if (event.key === 'Enter') { event.preventDefault(); rename(name, event.currentTarget.value) }
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setRenaming(undefined) }
+    }}
+    onBlur={(event) => { if (renaming === name && !busyRef.current) rename(name, event.currentTarget.value) }} />
   const bodyRow = (index: number) => {
     const body = model!.bodies[index]
     return (
       <li key={index} className={`flex items-center gap-2 rounded-md px-2 py-1 ${chosenBodies.includes(index) ? 'bg-accent-soft' : body.visible ? 'bg-hover' : 'text-text-3'}`}>
         <Box className="size-4 shrink-0 text-text-2" />
-        {measureKind === 'body' && !body.empty
+        {renaming === body.name ? nameField(body.name) : measureKind === 'body' && !body.empty
           ? <button type="button" className="min-w-0 flex-1 truncate text-left" aria-pressed={measurePicks.some((pick) => pick.kind === 'body' && pick.body === index)}
               disabled={!ready} onClick={() => pickMeasure({ kind: 'body', body: index })}>{body.name}</button>
           : <button type="button" className="min-w-0 flex-1 truncate text-left" aria-pressed={chosenBodies.includes(index)}
@@ -1123,6 +1164,22 @@ export function App() {
     undo: { enabled: canUndo, run: () => history('undo') },
     redo: { enabled: canRedo, run: () => history('redo') },
     fit: { enabled: !!model, run: () => setFrame((n) => n + 1) },
+    // The chosen parts, or the part of the chosen face.
+    fitSelection: { enabled: !!model && fitTargets.length > 0, run: () => {
+      setFitting({ frame: frame + 1, bodies: fitTargets })
+      setFrame((n) => n + 1)
+    } },
+    viewFront: { enabled: !!model, run: () => showSide([0, -1, 0]) },
+    viewBack: { enabled: !!model, run: () => showSide([0, 1, 0]) },
+    viewLeft: { enabled: !!model, run: () => showSide([-1, 0, 0]) },
+    viewRight: { enabled: !!model, run: () => showSide([1, 0, 0]) },
+    // From exactly above or below, a hair off the axis, so the picture has a right way up.
+    viewTop: { enabled: !!model, run: () => showSide([0, -1e-4, 1]) },
+    viewBottom: { enabled: !!model, run: () => showSide([0, 1e-4, -1]) },
+    viewIsometric: { enabled: !!model, run: () => showSide([1, -1, 1]) },
+    toggleParallel: { enabled: true, run: () => applyPreferences({ ...preferences, parallel: !preferences.parallel }) },
+    toggleGrid: { enabled: true, run: () => applyPreferences({ ...preferences, grid: !preferences.grid }) },
+    toggleSnap: { enabled: true, run: () => applyPreferences({ ...preferences, snap: !preferences.snap }) },
     clear: { enabled: !busy && (selected !== undefined || selectedEdge !== undefined || chosenBodies.length > 0), run: () => select() },
     // Every part that shows, groups whole, as 0.4.4's Ctrl+A.
     selectAll: { enabled: ready && idle && !!model?.bodies.some((body) => body.visible && !body.empty),
@@ -1165,6 +1222,8 @@ export function App() {
     loft: { enabled: canUseFaceTool && sketches.length >= 2, hint: 'Draw two profiles', run: () => openSketchTool('loft') },
     path_pattern: { enabled: canUseFaceTool && sketches.length > 0 && patternBodies.length > 0, run: () => openSketchTool('path_pattern') },
     hole: { enabled: canUseFaceTool, run: () => { setHoleInitial(undefined); openFaceTool('hole') } },
+    // The one part or group chosen, named over in the Bodies list.
+    rename: { enabled: ready && idle && renameTarget !== undefined, run: () => setRenaming(renameTarget) },
     // The chosen parts, or the part of the chosen face, or the only part there is.
     colour: { enabled: ready && idle && colourTargets.length > 0, run: () => {
       clearPreview()
@@ -1515,6 +1574,7 @@ export function App() {
     const items: MenuEntry[] = [
       ...(made ? stepItems(made) : []),
       ...(!body.empty ? [{ label: body.visible ? `Hide ${body.name}` : `Show ${body.name}`, run: () => toggleBody(index, !body.visible) }] : []),
+      { label: `Rename ${body.name}`, run: () => setRenaming(body.name) },
       ...(chosenBodies.length > 1 && chosenBodies.includes(index) && revision !== undefined
         ? [{ label: 'Group', run: () => mutate(() => groupBodies(revision, chosenBodies)) }] : []),
       ...(group && revision !== undefined ? [{ label: `Ungroup ${group.name}`, run: () => mutate(() => ungroup(revision, group.name)) }] : []),
@@ -2013,6 +2073,7 @@ export function App() {
           <IconBtn label={commands.redo.label} shortcut={commands.redo.shortcut} disabled={!actions.redo.enabled} onClick={actions.redo.run}><Redo2 className="size-4" /></IconBtn>
           <div className="ml-auto flex items-center gap-1">
             {model && model.bodies.length > 0 && <ProjectView views={views} onChange={setViews} />}
+            <ViewMenu actions={actions} parallel={preferences.parallel} grid={preferences.grid} snap={preferences.snap} />
             <IconBtn label={commands.fit.label} shortcut={commands.fit.shortcut} disabled={!actions.fit.enabled} onClick={actions.fit.run}><Focus className="size-4" /></IconBtn>
             <IconBtn label="Command search" shortcut="Mod-K" onClick={() => setSearchOpen(true)}><Search className="size-4" /></IconBtn>
           </div>
@@ -2028,7 +2089,8 @@ export function App() {
           <Viewport
             hint={model && !model.bodies.length && !preview ? 'Add a shape, draw a sketch or import a model to begin.' : undefined}
             shape={model?.shape} shown={preview} selected={stackTool ? preview?.contact ?? stackTool.contact : selected} frame={frame}
-            modes={modes} looks={looks} xrayOpacity={views.opacity}
+            modes={modes} looks={looks} look={look} parallel={preferences.parallel} showGrid={preferences.grid}
+            fitBodies={fitting && fitting.frame === frame ? fitting.bodies : undefined} xrayOpacity={views.opacity}
             corner={modes.includes('xray') || jointView ? <ViewCorner views={views} onChange={setViews} xray={modes.includes('xray')}
               joint={jointView && joint ? { mode: jointView.mode, onChange: (view) => updateTool(joint.type, () => ({ view })) } : undefined} /> : undefined}
             readViewFrame={readViewFrame}
@@ -2176,7 +2238,7 @@ export function App() {
                 <li key={`group:${entry.group}`} className="grid gap-1">
                   <div className="flex items-center gap-2 px-2 py-1 font-medium">
                     <Folder className="size-4 shrink-0 text-text-2" />
-                    <span className="min-w-0 flex-1 truncate">{entry.group}</span>
+                    {renaming === entry.group ? nameField(entry.group) : <span className="min-w-0 flex-1 truncate">{entry.group}</span>}
                     <IconBtn label={`Ungroup ${entry.group}`} disabled={!ready} onClick={() => {
                       if (revision !== undefined) mutate(() => ungroup(revision, entry.group!))
                     }}><Ungroup className="size-3.5" /></IconBtn>

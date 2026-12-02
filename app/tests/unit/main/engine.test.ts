@@ -52,6 +52,7 @@ class FakeProject implements Project {
   groups() { return [] }
   appearances() { return [] }
   setAppearance(): never { throw new Error('Appearance is covered in the packaged app.') }
+  renameBody(): never { throw new Error('Renaming is covered in the packaged app.') }
   group(): never { throw new Error('Groups are covered in the packaged app.') }
   ungroup(): never { throw new Error('Groups are covered in the packaged app.') }
   deleteBodies(): never { throw new Error('Deleting is covered in the packaged app.') }

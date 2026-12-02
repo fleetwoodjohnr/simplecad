@@ -36,6 +36,10 @@ export interface ModelHandle {
   onCancel: () => void
 }
 
+/** The camera's field of view, degrees: in perspective, and as narrow as makes a view parallel to the eye. */
+const PERSPECTIVE_FOV = 35
+const PARALLEL_FOV = 1
+
 /** How near, on screen, a dragged joint snaps. */
 const SNAP_PIXELS = 8
 const tones = { ok: 'bg-success', thin: 'bg-warn', invalid: 'bg-danger' } as const
@@ -60,6 +64,14 @@ interface Props {
    * see-through or as wireframe keep their own look: opacity and X-ray are two settings. */
   looks?: (PartLook | undefined)[]
   xrayOpacity: number
+  /** A standard view: the camera goes round to look from this side when `key` changes, keeping its distance. */
+  look?: { key: number; from: Vec3 }
+  /** The view is parallel (orthographic): a very narrow view from far away, so parts are drawn the size they are. */
+  parallel?: boolean
+  /** The reference grid shows (it does unless this says not). */
+  showGrid?: boolean
+  /** The parts the next Fit view frames (all of them, when none). */
+  fitBodies?: number[]
   /** The view's own controls while it needs them, in its bottom left corner. */
   corner?: ReactNode
   canPull: boolean
@@ -152,7 +164,7 @@ export function Viewport(props: Props) {
     scene.add(new AmbientLight(0xffffff, 1.2))
     const light = new DirectionalLight(0xffffff, 2.2)
     scene.add(light)
-    const camera = new PerspectiveCamera(35, 1, 0.1, 10_000)
+    const camera = new PerspectiveCamera(PERSPECTIVE_FOV, 1, 0.1, 10_000)
     camera.up.set(0, 0, 1)
     const controls = new OrbitControls(camera, canvas)
     // Left drag turns the view anywhere (Shift+left pans), middle drag pans (Shift+middle turns). A right drag draws
@@ -313,6 +325,8 @@ export function Viewport(props: Props) {
     let hoveredEdge: number | undefined
     let displayed: DisplayShape | undefined
     let frame = -1
+    let sideKey = -1
+    let parallelNow = false
     let animation = 0
 
     // The view's size and place in the window, measured when it resizes: reading them while drawing laid out the
@@ -622,6 +636,14 @@ export function Viewport(props: Props) {
       animation = requestAnimationFrame(() => {
         animation = 0
         light.position.copy(camera.position)
+        // A parallel view is a very narrow one from far away: the parts are never as far as the camera is.
+        const reach = camera.position.distanceTo(controls.target)
+        const [near, far] = parallelNow ? [Math.max(0.1, reach * 0.05), Math.max(10_000, reach * 4)] : [0.1, 10_000]
+        if (camera.near !== near || camera.far !== far) {
+          camera.near = near
+          camera.far = far
+          camera.updateProjectionMatrix()
+        }
         renderer.render(scene, camera)
         canvas.dataset.calls = String(renderer.info.render.calls)
         // The renderer brings the camera's matrices up to date only when it draws (not while its context is lost);
@@ -873,7 +895,14 @@ export function Viewport(props: Props) {
       }
       if (next && frame !== current.current.frame) {
         frame = current.current.frame
-        const box = new Box3().setFromObject(body)
+        const box = new Box3()
+        const fit = current.current.fitBodies
+        if (fit?.length && next) {
+          const at = new Vector3()
+          for (const range of next.ranges.filter(({ body: index }) => fit.includes(index))) {
+            for (let i = range.indices[0]; i < range.indices[1]; i++) box.expandByPoint(at.fromArray(next.positions, next.indices[i] * 3))
+          }
+        } else box.setFromObject(body)
         // An empty project is framed for a part of a few centimetres at the origin.
         if (box.isEmpty()) box.setFromCenterAndSize(new Vector3(20, 15, 10), new Vector3(40, 30, 20))
         const radius = box.getSize(new Vector3()).length() / 2
@@ -884,6 +913,29 @@ export function Viewport(props: Props) {
         // Fit view centres the model, maybe under a tool's panel: a joint's or hole's dots are brought out again.
         grown = true
       }
+      // How the view looks: parallel or in perspective, from a standard side, with the grid or without it.
+      const parallel = !!current.current.parallel
+      if (parallel !== parallelNow) {
+        parallelNow = parallel
+        const factor = Math.tan((PERSPECTIVE_FOV * Math.PI) / 360) / Math.tan((PARALLEL_FOV * Math.PI) / 360)
+        const away = camera.position.clone().sub(controls.target)
+        camera.fov = parallel ? PARALLEL_FOV : PERSPECTIVE_FOV
+        camera.position.copy(controls.target).addScaledVector(away, parallel ? factor : 1 / factor)
+        camera.updateProjectionMatrix()
+        controls.update()
+        grown = true
+      }
+      const look = current.current.look
+      if (look && look.key !== sideKey) {
+        sideKey = look.key
+        const distance = camera.position.distanceTo(controls.target)
+        camera.position.copy(controls.target).addScaledVector(new Vector3(...look.from).normalize(), distance)
+        controls.update()
+        grown = true
+      }
+      grid.visible = current.current.showGrid !== false
+      canvas.dataset.projection = parallelNow ? 'parallel' : 'perspective'
+      canvas.dataset.grid = grid.visible ? 'shown' : 'hidden'
       draw()
     }
 
@@ -1116,7 +1168,7 @@ export function Viewport(props: Props) {
     }
   }, [])
 
-  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, String(props.placingBodies), props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, props.toolOverlay, props.keepClear, JSON.stringify(props.looks ?? null)])
+  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, String(props.placingBodies), props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, props.toolOverlay, props.keepClear, JSON.stringify(props.looks ?? null), props.look?.key, props.parallel, props.showGrid, String(props.fitBodies)])
 
   /** The handle rides along the face normal with the drag, carrying the distance beside it. */
   const follow = (distance?: number) => {

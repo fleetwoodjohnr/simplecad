@@ -1764,6 +1764,22 @@ impl Project {
         Ok(self.rebuilt_model(model, report))
     }
 
+    /// Renames a part or group and everything that names it; what was built is kept.
+    #[napi]
+    pub fn rename_body(
+        &self,
+        old: String,
+        new: String,
+        shown: Vec<ShownBody>,
+    ) -> Result<OpenedProject> {
+        let old_shapes = self.shown_shapes(shown);
+        let mut model = self.model.clone();
+        let report = model
+            .rename_body(&old, &new, &self.original, &old_shapes)
+            .map_err(Error::from_reason)?;
+        Ok(self.rebuilt_model(model, report))
+    }
+
     #[napi]
     pub fn sketch_draft(&self, id: String) -> Result<String> {
         let draft = self.model.sketch_draft(&id).map_err(Error::from_reason)?;

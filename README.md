@@ -10,7 +10,7 @@ and every dimension accepts an expression as readily as a number.
 | Area | |
 |---|---|
 | **Make** | Boxes, cylinders and the other basic shapes without sketching; sketches with constraints for extrude, revolve, sweep and loft; 3D text; construction planes, axes and points |
-| **Change** | Click and drag to move or turn; push and pull faces; fillet, chamfer, shell, draft; split, combine, mirror, pattern, scale; face textures and vents; colour and opacity for each part; replace a section |
+| **Change** | Click and drag to move or turn; push and pull faces; fillet, chamfer, shell, draft; split, combine, mirror, pattern, scale; face textures and vents; colour and opacity for each part; rename parts; replace a section |
 | **Place** | Stack & Place on a face; Arrange in rows, grids, circles and other patterns |
 | **Join** | Simple, counterbored, countersunk and threaded holes, dragged or typed into place on flat faces and round sides; printable threads and matching parts; clip joints and sliding rails; hinges |
 | **Check** | Measure points, edges, faces and bodies; print checks; fit and clearance calibration; thread test gauges |

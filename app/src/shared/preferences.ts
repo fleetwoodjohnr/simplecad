@@ -17,6 +17,9 @@ export interface Preferences {
   updateCheck: boolean
   /** The colours last given to parts, as `#rrggbb`, newest first. */
   recentColors: string[]
+  /** The reference grid shows, and the view is parallel (orthographic) rather than in perspective. */
+  grid: boolean
+  parallel: boolean
 }
 
 /** The most recent colours kept. */
@@ -31,7 +34,7 @@ export function cleanColour(value: unknown): string | undefined {
 }
 
 export const defaults: Preferences = {
-  theme: 'system', displayUnit: 'mm', snap: false, moveStep: 1, rotationSnap: 15, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: []
+  theme: 'system', displayUnit: 'mm', snap: false, moveStep: 1, rotationSnap: 15, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: [], grid: true, parallel: false
 }
 
 export function sanitisePreferences(data: Partial<Preferences>): Preferences {
@@ -47,7 +50,9 @@ export function sanitisePreferences(data: Partial<Preferences>): Preferences {
     snapRadius: numeric(data.snapRadius, 6, 60, defaults.snapRadius),
     updateCheck: typeof data.updateCheck === 'boolean' ? data.updateCheck : defaults.updateCheck,
     recentColors: Array.isArray(data.recentColors)
-      ? [...new Set(data.recentColors.flatMap((colour) => cleanColour(colour) ?? []))].slice(0, MOST_RECENT_COLOURS) : []
+      ? [...new Set(data.recentColors.flatMap((colour) => cleanColour(colour) ?? []))].slice(0, MOST_RECENT_COLOURS) : [],
+    grid: typeof data.grid === 'boolean' ? data.grid : defaults.grid,
+    parallel: typeof data.parallel === 'boolean' ? data.parallel : defaults.parallel
   }
 }
 

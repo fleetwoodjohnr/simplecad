@@ -171,6 +171,7 @@ async function onRenderer(channel: PortLike, data: unknown) {
       case 'moveBodies':
       case 'ungroup':
       case 'appearance':
+      case 'rename':
       case 'deleteBodies':
       case 'deleteStep':
       case 'importModel':

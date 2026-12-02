@@ -171,6 +171,93 @@ pub struct Model {
     history: History,
 }
 
+/// The longest a part's or group's name can be.
+pub const MOST_NAME: usize = 64;
+
+/// A part's name where `value` (a step, a list of steps, the parts list) uses it: not the free text of a step (a Text
+/// step's words), only the places a name is kept.
+fn rename_in(payload: &mut Value, old: &str, new: &str) {
+    fn swap(value: &mut Value, old: &str, new: &str) {
+        if value.as_str() == Some(old) {
+            *value = json!(new);
+        }
+    }
+    fn swap_all(list: &mut Value, old: &str, new: &str) {
+        for each in list.as_array_mut().into_iter().flatten() {
+            swap(each, old, new);
+        }
+    }
+    fn rekey(map: &mut Value, old: &str, new: &str) {
+        if let Some(map) = map.as_object_mut()
+            && let Some(value) = map.shift_remove(old)
+        {
+            map.insert(new.to_owned(), value);
+        }
+    }
+    /// What a step's inputs keep a name in: a body's alias, a face's body, and the lists of names.
+    fn inputs(value: &mut Value, old: &str, new: &str) {
+        match value {
+            Value::Object(map) => {
+                for (key, inner) in map.iter_mut() {
+                    match key.as_str() {
+                        "__body__" => swap(inner, old, new),
+                        "names" | "bodies" | "moving" | "tools" if inner.is_array() => {
+                            swap_all(inner, old, new)
+                        }
+                        _ => {}
+                    }
+                    inputs(inner, old, new);
+                }
+            }
+            Value::Array(list) => list.iter_mut().for_each(|inner| inputs(inner, old, new)),
+            _ => {}
+        }
+    }
+    /// A face's or edge's reference: `{ "__ref__": { "body": ... } }`.
+    fn references(value: &mut Value, old: &str, new: &str) {
+        match value {
+            Value::Object(map) => {
+                if let Some(reference) = map.get_mut("__ref__")
+                    && let Some(body) = reference.get_mut("body")
+                {
+                    swap(body, old, new);
+                }
+                map.values_mut()
+                    .for_each(|inner| references(inner, old, new));
+            }
+            Value::Array(list) => list
+                .iter_mut()
+                .for_each(|inner| references(inner, old, new)),
+            _ => {}
+        }
+    }
+    let taken: HashSet<String> = payload["features"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|feature| feature["name"].as_str().map(String::from))
+        .collect();
+    for feature in payload["features"].as_array_mut().into_iter().flatten() {
+        swap_all(&mut feature["outputs"], old, new);
+        swap_all(&mut feature["dropped"], old, new);
+        rekey(&mut feature["output_ids"], old, new);
+        rekey(&mut feature["bindings"], old, new);
+        inputs(&mut feature["inputs"], old, new);
+        references(&mut feature["inputs"], old, new);
+        // A step called as its part was keeps reading as it does.
+        if feature["name"] == old && !taken.contains(new) {
+            feature["name"] = json!(new);
+        }
+    }
+    for body in payload["bodies"].as_array_mut().into_iter().flatten() {
+        swap(&mut body["name"], old, new);
+    }
+    for group in payload["groups"].as_array_mut().into_iter().flatten() {
+        swap(&mut group["name"], old, new);
+        swap_all(&mut group["members"], old, new);
+    }
+}
+
 /// The least opaque a part can be: below this it can't be seen to pick.
 pub const MOST_SEE_THROUGH: f64 = 0.05;
 
@@ -1169,6 +1256,78 @@ impl Model {
         }));
         self.push_undo("Group", before)?;
         Ok(name)
+    }
+
+    /// Renames a part or a group, and everything that names it, as 0.2.0's `rename_body`: the steps that wrote it or use
+    /// it (and a step called by its name), its faces' references, the groups it is in. What was built stays: each
+    /// step's saved result is kept under the signature its new text gives, so nothing is rebuilt. One undo.
+    pub fn rename_body(
+        &mut self,
+        old: &str,
+        new: &str,
+        original: &[u8],
+        shown: &HashMap<String, crate::rebuild::Shape>,
+    ) -> Result<crate::rebuild::Report, String> {
+        let new = new.trim();
+        if new.is_empty() || new.chars().any(char::is_control) {
+            return Err("A name needs at least one character, and no line breaks.".into());
+        }
+        if new.chars().count() > MOST_NAME {
+            return Err(format!(
+                "A name can be {MOST_NAME} characters long at most."
+            ));
+        }
+        let is_body = |name: &str| self.list("bodies").iter().any(|body| body["name"] == name);
+        let is_group = |name: &str| {
+            self.list("groups")
+                .iter()
+                .any(|group| group["name"] == name)
+        };
+        if !is_body(old) && !is_group(old) {
+            return Err(format!("There is no part called \"{old}\"."));
+        }
+        if new == old {
+            return Err("That is already its name.".into());
+        }
+        if is_body(new) || is_group(new) {
+            return Err(format!(
+                "There is already a part or group called \"{new}\"."
+            ));
+        }
+        let before = self.document();
+        let was = crate::signatures::signatures(&self.payload)
+            .ok_or("This project's steps could not be read.")?;
+        let mut candidate = self.clone();
+        rename_in(&mut candidate.payload, old, new);
+        let now = crate::signatures::signatures(&candidate.payload)
+            .ok_or("This project's steps could not be read.")?;
+        // The saved results follow the steps to their new signatures.
+        for (step, was) in &was {
+            let Some(now) = now.get(step).filter(|now| *now != was) else {
+                continue;
+            };
+            if let Some(entry) = candidate.payload["cache"]["entries"]
+                .get(was.as_str())
+                .cloned()
+            {
+                candidate.payload["cache"]["entries"][now.as_str()] = entry;
+            }
+        }
+        if let Some(made) = candidate.payload["geometry"].as_object_mut() {
+            for geometry in made.values_mut() {
+                let step = geometry["feature_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                if let Some(now) = now.get(&step) {
+                    geometry["signature"] = json!(now);
+                }
+            }
+        }
+        let report = crate::rebuild::rebuild(&mut candidate, original, shown, &BTreeSet::new())?;
+        candidate.push_undo("Rename", before)?;
+        *self = candidate;
+        Ok(report)
     }
 
     /// How each part looks: its colour as `#rrggbb` and how solid it is, where either was set.

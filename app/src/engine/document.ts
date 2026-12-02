@@ -3,7 +3,7 @@ import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, type AppearanceEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, type AppearanceEdit, type RenameEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
 import { lineUpOffsets } from './lineUp'
 
 /** How many session states either side of the shown one are kept whole, so Undo and Redo near it are immediate.
@@ -90,6 +90,7 @@ export interface Project {
   /** How each part looks, where it was set. */
   appearances(): { name: string; color?: string | null; opacity?: number | null }[]
   setAppearance(change: { names: string[]; color?: string; resetColor: boolean; opacity?: number; resetOpacity: boolean }): Project
+  renameBody(old: string, to: string, shown: { id?: string; name: string; shape: Shape }[]): State
   deleteBodies(bodies: string[], group: string | undefined, shown: { id?: string; name: string; shape: Shape }[]): State
   /** What deleting these bodies, or History step `step`, would do to the steps that use them, with each choice carried
    * out (`deleted`, `kept`); null when no step does. */
@@ -609,7 +610,7 @@ export class EngineDocument {
     return this.model()
   }
 
-  apply(edit: PullEdit | StackEdit | FaceEdit | ShapeEdit | ImportRequest | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | UngroupEdit | AppearanceEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit, revision: number): ModelResult {
+  apply(edit: PullEdit | StackEdit | FaceEdit | ShapeEdit | ImportRequest | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | UngroupEdit | AppearanceEdit | RenameEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit, revision: number): ModelResult {
     this.checkRevision(revision)
     if (('distance' in edit && edit.distance === 0) || ('editStepId' in edit && !Object.keys(edit.changes).length)) return this.model()
     const fork = this.inherited !== undefined
@@ -676,6 +677,8 @@ export class EngineDocument {
       step = { ungroup: edit.ungroup }
     } else if ('appearance' in edit) {
       step = { appearance: edit.appearance, color: edit.color, opacity: edit.opacity }
+    } else if ('rename' in edit) {
+      step = { rename: edit.rename, to: edit.to }
     } else if ('deleteBodies' in edit || 'deleteStepId' in edit) {
       step = deletion(edit, edit.dependents)
     } else {
@@ -1099,6 +1102,20 @@ export class EngineDocument {
       return { bodies, project: project.group(names) }
     }
     if ('ungroup' in step) return { bodies, project: project.ungroup(step.ungroup) }
+    if ('rename' in step) {
+      const state = this.rebuiltState(project.renameBody(step.rename, step.to, this.shapes(bodies)))
+      // A part that was only known by its name keeps what was set for it (hidden, say) under the new one.
+      const was = bodies.find((body) => body.name === step.rename)
+      const now = state.bodies.find((body) => body.name === step.to)
+      if (was && now) {
+        const [before, after] = [this.visibilityKey(was), this.visibilityKey(now)]
+        if (before !== after && this.visibility.has(before)) {
+          this.visibility.set(after, this.visibility.get(before)!)
+          this.visibility.delete(before)
+        }
+      }
+      return state
+    }
     if ('appearance' in step) {
       const names = this.bodyNames(bodies, step.appearance)
       return { bodies, project: project.setAppearance({ names, color: step.color ?? undefined, resetColor: step.color === null,

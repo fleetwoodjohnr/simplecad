@@ -769,6 +769,9 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   empty project, which includes Paste): the clipboard there outlives the app, and the new last test of
   `clipboard.spec.ts` left a copied part on it for the next test to paste (Linux's clipboard dies with its app, so the
   local runs missed it). The test fixture now clears the clipboard as each app is closed.
+- **46773733292** (`247115f`: colours, with the fixes from the run above): the dependency audit, Ubuntu, Windows, **both
+  Macs** and the Linux window tests all green on the first try, no flaky test. The Windows clipboard failure and the
+  `tar` advisory of 46764334414 are fixed; the Apple silicon job got a machine this time.
 
 ### Phase 4, Stack, 2026-12-01
 
@@ -1225,4 +1228,38 @@ Found by the checks: two of the new tests' `&[x.clone()]` slices were flagged by
 
 Local gate: 228 engine tests, typecheck, 109 unit tests, 206/206 packaged window tests with
 `--fail-on-flaky-tests` (built with the updated packaging tools), `oracle.mjs check` 15/15 PASS, originals unchanged.
+
+### Item 15: names, standard views and the view's switches, 2026-12-01
+
+**Rename.** A part or a group is renamed in the Bodies list: F2 on the one chosen (or on a group whose parts are all
+chosen), or Rename in its right-click menu, then Enter (Escape leaves it). The name is changed everywhere it is kept
+(0.2.0's `rename_body`): the steps that wrote it or use it and the one that carries its name, its faces' references, the
+groups it is in. The cached result of each step follows to its new signature, so **nothing rebuilds**. A name already
+taken, empty, with line breaks or over 64 characters is refused with the reason and stays to be fixed. One undo; it
+replays after an engine restart, and a part hidden before it is hidden after. Checked on all 15 of your projects (read-only,
+in memory), the first and the last part of each renamed: every part's volume and every step's failure are as before,
+none rebuilt, 0 to 215 ms each (25 renames; `rename.rs` has the box, fillet and second box case, undo, refusals and a
+group).
+
+**Views.** A Views menu in the toolbar (the camera) has Front, Back, Left, Right, Top, Bottom and Isometric, which look
+from that side at the same distance, Fit view, Fit selection (the chosen parts or the chosen face's part), and
+switches for Parallel view, Grid and Snap to steps, with check marks. Each is also a command in command search (so the
+shortcut settings, item 16, can bind them). Grid, Parallel view and Snap are settings, kept between sessions (settings
+saved before them load with the grid on and the view in perspective; `preferences.test.ts`).
+
+**Parallel view** is a 1° view from 36 times as far (the grid, handles, picking and snapping all read the same camera):
+parts keep their own size to within 1% from the near side of a part to its far one, which is as parallel as the eye
+can tell, not an orthographic matrix.
+
+Tests: `rename.rs`, `preferences.test.ts`, `views.spec.ts` (rename by F2 and the menu, Escape, a refused name, Undo and
+Redo, restart; each side's direction and distance, as commands too; Fit selection moving the view to the part chosen;
+the parallel view's distance and its return; Grid and Snap as switches), at 1024×728 and 800×600 too. Screenshots in
+both themes.
+
+Limits: a standard view turns the camera and keeps what it looks at (it does not move to fit the model: Fit view does);
+renaming a step (History's names) is not offered, only parts and groups; the History step that made a part is renamed
+with it only when it carried the same name.
+
+Local gate: 231 engine tests, typecheck, 110 unit tests, 209/209 packaged window tests with `--fail-on-flaky-tests`,
+`oracle.mjs check` 15/15 PASS, originals unchanged.
 
