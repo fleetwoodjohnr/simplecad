@@ -1244,7 +1244,9 @@ export function App() {
       setLookDraft({})
       setTool({ type: 'appearance', bodies: colourTargets })
     } },
-    thread: { enabled: canUseFaceTool, run: () => openFaceTool('thread') },
+    // A thread goes on a cylinder: with a face chosen, only a round side (a shaft or a hole) will do.
+    thread: { enabled: canUseFaceTool && (selectedFace === undefined || onCylinder), hint: 'Choose a round side, a shaft or a hole',
+      run: () => openFaceTool('thread') },
     // Keeps the selection: a round face picked first is the one a matching thread is cut into.
     matchingPart: { enabled: canUseFaceTool && matchable.length > 0, hint: 'Model a thread first', run: () => {
       // As 0.2.0, it opens on what is selected: a flat face takes a threaded hole that fits the newest outside thread;

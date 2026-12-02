@@ -773,6 +773,10 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   Macs** and the Linux window tests all green on the first try, no flaky test. The Windows clipboard failure and the
   `tar` advisory of 46764334414 are fixed; the Apple silicon job got a machine this time. The Linux packages stage
   passed too: every job green, nothing published.
+- **46796372725** (`2f8711d`: controls): every job green but the Apple silicon Mac, where two `controls.spec.ts` tests
+  failed: they pressed Control and read "Ctrl+Z" and "Alt+Left button", where a Mac's main modifier is Command and
+  it shows ⌘Z and ⌥. The app was right, the tests were Linux-shaped; fixed in `9ee1b68`. Linux, Windows, Intel Mac and the
+  Linux window tests passed; the Linux packages stage did not run after the failure.
 - **46780340840** (`6bd2f87`: names and views): every job green on the first try (audit, Ubuntu, Windows, both Macs, the
   Linux window tests, the Linux packages); the release step skipped as always, no release or tag created.
 
@@ -1394,4 +1398,62 @@ cylinder faces the Hole tool makes are the same kind of face the tests measure.
 
 Local gate: 237 engine tests, typecheck, 163 unit tests, 223/223 packaged window tests with `--fail-on-flaky-tests`,
 `oracle.mjs check` 15/15 PASS, originals unchanged.
+
+### Item 18: simplicity, a beginner's walk through each workflow, 2026-12-02
+
+Walked as a beginner at 1024×728 (the 800×600 and 1024×728 sizes are where a crowded screen shows first), from an empty
+project: the empty start, a first shape, choosing the part, drilling a hole, choosing two parts, Stack, Align, Connect, the
+File menu and command search, with a screenshot at each step; then Measure, Controls and the face bar again at 800×600
+in both themes.
+
+**What read well, and is left alone:** the empty start says what to do ("Add a shape, draw a sketch or import a model to
+begin"); the shape panel is one form with its fields; the Hole panel opens on the diameter, selected, with what the dots
+do and what Shift does in one line; Stack says what moves onto what and which faces it chose ("Setting down Box ·
+Bottom (chosen for you). Click another face of a moving part to use it instead."); Connect lists each joint with a picture
+and a sentence.
+
+**Found and fixed:**
+- **Thread was offered on anything round or flat** (a ball, a flat face); Apply then failed. Reproduced first
+  (`ux.spec.ts`, "Thread is dimmed on a ball and on a flat face, and says why": it failed, the button enabled). Thread
+  is now dimmed unless the chosen face is a cylinder (nothing chosen: still open, to choose in the panel).
+- **A dimmed tool on the selection bar gave no reason.** The ribbon's did; the bar's did not (a dimmed button takes no
+  pointer). The bar now wraps a dimmed tool that has a hint in the same tooltip, and the hint for Thread reads "Choose
+  a round side, a shaft or a hole".
+- **The Pull "Distance" box cut its own word** ("Distanc") at 1024 px; it is a little wider and shows it at 800×600
+  too (checked in screenshots).
+
+**Checked and not a fault:** a note kept from earlier said History's Edit pencil was ignored while the model was busy.
+It is not: the click waits and the step opens when the model is ready (`waitingStep` in `App.tsx`; the list is
+deliberately not dimmed while a step runs, for speed on hundreds of steps).
+
+**One end-to-end window test per main workflow** (each one is a test that ran in the gate):
+
+| Workflow | Test |
+|---|---|
+| Start empty, make a first part, save and reopen | `empty.spec.ts` "a new project is empty, takes a first shape, and saves and reopens either way" |
+| Move, turn, pull, round an edge, delete, drill, cut, arrange, clip, resize, each within a click budget | `clicks.spec.ts` 1–10 and "all ten within 30" |
+| Save, reopen, recover after a crash, close with unsaved work | `saves.spec.ts`, `recovery.spec.ts` "unsaved work is autosaved, and offered back after a crash" and "closing with unsaved work asks…" |
+| Undo and Redo, history, edit a step | `history.spec.ts`, `ux.spec.ts` |
+| Holes | `holes.spec.ts` (placed by dragging or typing, round sides, edited from History) |
+| Combine, split, pattern, shell, fillet | `body-operations.spec.ts` |
+| Sketch, extrude, loft, sweep | `sketch.spec.ts` |
+| Thread and matching thread | `thread.spec.ts`, `matching-part.spec.ts`, `ux.spec.ts` (Thread dimmed) |
+| Text and textures on faces | `textures.spec.ts`, `engine.spec.ts` |
+| Stack, Align, Connect | `stack.spec.ts`, `align.spec.ts`, `connect.spec.ts` |
+| Copy, cut, paste, duplicate | `clipboard.spec.ts` |
+| Colours | `appearance.spec.ts` |
+| Rename, views, parallel view | `views.spec.ts` |
+| Delete a part others use | `delete.spec.ts` |
+| Measure | `measure.spec.ts`, `engine.spec.ts` "measures a body and the spacing between two faces…" |
+| Shortcuts and the mouse | `controls.spec.ts` |
+| Export and import | `empty.spec.ts`, `engine.spec.ts`, `appearance.spec.ts` (3MF with colour) |
+
+Limits: this was one reader's pass over the main screens on Linux at two sizes, not a study with new users; wording
+across the less used tool panels (Draft, Vent, Section Replace, Hinge) was not re-read.
+
+Local gate: 237 engine tests, typecheck, 163 unit tests, 221/224 packaged window tests, `oracle.mjs check` all PASS,
+originals unchanged. The three that failed were the heavy threaded-thread tests (`matching-part.spec.ts` ×2,
+`saves.spec.ts` "Matching Part on a flat face…") on a machine that was busy with other programs (load average 6 to 8, the
+run taking 32 minutes where it takes 17): each passed on rerun alone, and the two specs together passed (15/15). The next
+full gate is on a quiet machine.
 

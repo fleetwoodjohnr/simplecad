@@ -4,7 +4,7 @@ import {
   Rotate3d, Ruler, Scaling, Scissors, SquareDashed, SquareMinus, SquareRoundCorner, SquareSlash, Spline, Trash2, Type,
   Ungroup, Paperclip, Pencil, Eraser, Palette, type LucideIcon
 } from 'lucide-react'
-import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuSep, MenuTrigger, Segmented, inputCls } from '../ui'
+import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuSep, MenuTrigger, Segmented, Tip, inputCls } from '../ui'
 import { commands, type CommandActions, type CommandId } from './commands'
 
 /** What the bar can offer: the commands, and what is done straight to the chosen parts. */
@@ -92,7 +92,7 @@ export function ContextBar({ actions, kinds, pull, edge }: Props) {
       {pull && <form className="flex items-center gap-1 border-r border-border pr-1" onSubmit={(e) => { e.preventDefault(); pull.onPull() }}>
         <ArrowUpFromLine className="ml-1 size-4 text-accent-ink" aria-hidden />
         <input ref={pull.distanceRef} aria-label="Pull distance" type="number" step="any" placeholder="Distance" value={pull.distance}
-          className={`${inputCls} max-w-20`} onChange={(e) => pull.onDistance(e.target.value)} />
+          className={`${inputCls} max-w-24`} onChange={(e) => pull.onDistance(e.target.value)} />
         <span className="text-text-2">mm</span>
         <Btn type="submit" variant="primary" size="sm" disabled={!pull.canPull || pull.distance === '' || !Number.isFinite(value) || value === 0}>Pull</Btn>
       </form>}
@@ -109,7 +109,13 @@ export function ContextBar({ actions, kinds, pull, edge }: Props) {
         {k > 0 && <span aria-hidden className="mx-0.5 h-5 w-px bg-border" />}
         {ids.map((id) => {
           const Icon = icons[id] ?? Ellipsis
-          return <IconBtn key={id} label={barLabel(id)} disabled={!actions[id].enabled} onClick={actions[id].run}><Icon className="size-4" /></IconBtn>
+          const { enabled, hint, run } = actions[id]
+          // A tool that is dimmed says why, as the ribbon's do: the tooltip is on a wrapper, since a dimmed button takes no pointer.
+          return enabled || !hint
+            ? <IconBtn key={id} label={barLabel(id)} disabled={!enabled} onClick={run}><Icon className="size-4" /></IconBtn>
+            : <Tip key={id} label={`${barLabel(id)} · ${hint}`}><span className="inline-flex">
+              <IconBtn label={barLabel(id)} tip={false} disabled onClick={run}><Icon className="size-4" /></IconBtn>
+            </span></Tip>
         })}
       </Fragment>)}
       <Menu>
