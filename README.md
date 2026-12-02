@@ -13,7 +13,7 @@ and every dimension accepts an expression as readily as a number.
 | **Change** | Click and drag to move or turn; push and pull faces; fillet, chamfer, shell, draft; split, combine, mirror, pattern, scale; face textures and vents; colour and opacity for each part; rename parts; replace a section |
 | **Place** | Stack & Place on a face; Arrange in rows, grids, circles and other patterns |
 | **Join** | Simple, counterbored, countersunk and threaded holes, dragged or typed into place on flat faces and round sides; printable threads and matching parts; clip joints and sliding rails; hinges |
-| **Check** | Measure points, edges, faces and bodies; print checks; fit and clearance calibration; thread test gauges |
+| **Check** | Measure points, edges, faces and bodies (axis-to-axis hole distance, the distance between parallel faces, angles, radius); print checks; fit and clearance calibration; thread test gauges |
 | **Files** | `.scad3` projects with full editable history. Imports STEP, B-Rep, IGES, STL, OBJ, 3MF, glTF and OpenSCAD (needs OpenSCAD installed). Exports STEP, STL, OBJ and 3MF; sends to your slicer |
 | **Keeps your work** | Autosave and crash recovery; the geometry engine runs in its own process, so a failed operation does not take the window with it |
 
@@ -79,13 +79,16 @@ sha256sum -c SHA256SUMS --ignore-missing     # macOS: shasum -a 256 -c SHA256SUM
 
 ## Interaction
 
-0.6.0 works the way 0.2.0 did: click what you want to change, then drag it or
+0.7.0 works the way 0.2.0 did: click what you want to change, then drag it or
 pick a tool from the bar beside it.
 
 ![Three parts box-selected: the bar leads with Arrange](docs/shots/context_bar.png)
 ![An edge rounded by dragging its handle, the radius at the cursor](docs/shots/fillet_drag.png)
 ![Subtract: the kept part tinted, the cutter see-through red, the panel naming both](docs/shots/combine_roles.png)
 ![Stack & Place: the part's distances from the face's edges, drawn on the face](docs/shots/stack_guides.png)
+![Connect: one gallery of joints, each with a picture and a sentence](docs/shots/connect.png)
+![Settings > Controls: every shortcut and mouse button, recorded by pressing it, with clashes named](docs/shots/controls.png)
+![Measure: the distance between two round sides' axes, from the exact shapes](docs/shots/measure.png)
 
 | | |
 |---|---|
@@ -96,6 +99,7 @@ pick a tool from the bar beside it.
 | Select several | Right-drag a box, anywhere. Left to right takes what it surrounds, right to left what it touches; Shift adds |
 | Select all | `Ctrl+A`, or right-click empty space → Select all |
 | Clear the selection | Click empty space |
+| Your own keys and mouse | Settings → Controls: press Change, then the keys or mouse button; clashes are named; Reset puts one or all back; a set of controls is saved as a file and read back |
 | A part in a group | A click takes the group; double-click to reach inside for the one part |
 | Change how a part was made | Double-click it: the settings of the step that made it open (or right-click it → Edit) |
 | Right-click | A part, a face, a row in Bodies or a step in History: what can be done to it (on a part of a several-part selection, to all of them; on empty space, Select all, Clear and Fit). Shift+F10 or the Menu key from the keyboard |

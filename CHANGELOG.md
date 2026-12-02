@@ -3,6 +3,61 @@
 Each version's section is the GitHub release's notes, and what the in-app
 updater shows (`scripts/release_notes.py`).
 
+## 0.7.0 (2026-12-02)
+
+Long sessions, easier joining, and keys and a mouse you can set. Projects saved
+by 0.4.4 to 0.6.0 open and edit in 0.7.0 as before; a project saved in 0.7.0 may
+not open in those versions.
+
+- **No history limit.** Undo and Redo keep going past a hundred edits; three
+  thousand edits and a restart fit in 4 GB, a restart replays only the edits
+  since a saved base, saving is several times faster, and each edit keeps far
+  less memory. Undo past the newest states takes about 230 ms at 3,000 edits;
+  the 150 ms aimed for is not reached yet.
+- **A new project is empty.** The window says how to begin.
+- **Delete without errors.** Deleting a part other steps use asks first: delete
+  those steps too, keep their shapes, or cancel; one Undo takes it all back.
+- **X-ray and wireframe per part or for the whole project**, and hide or show
+  parts, in the toolbar, the right-click menu and command search. Joining shows
+  both parts as X-ray in two colours.
+- **Snapping from the real geometry:** corners, edge middles, centres, axes,
+  crossings, grid points and the nearest point on an edge or face, each
+  switchable in Settings, with Shift to place without snapping.
+- **Panels fit what is in them,** with one scroll area and Apply and Cancel
+  kept in view, from 800 × 600 up.
+- **Threads on shelled cylinders** check the wall, keep the hollow, and say what
+  to change. Thread is offered on a cylinder only.
+- **Stack** by clicking where the part goes; the faces that meet are chosen for
+  you, and several parts stack as one step. **Align** shows what it will do as
+  you point, with left, centre, right, top, middle, bottom and even spacing.
+- **Connect** is one gallery of joints with pictures: snap tab, retaining clip,
+  tab and slot, hook and slot, printed connector, peg and hole, press-fit peg,
+  screws, hinge, dovetail and rails, and threads. Drag or type where each goes,
+  see it rated, show the parts apart, and change it later from History.
+- **Copy, cut, paste and duplicate** parts, between projects too, with their
+  history and colours.
+- **Holes** go in the middle of a round face, or where you click, several in one
+  step, on flat faces and round sides; existing holes are shown and edited, moved
+  together, aligned or spaced.
+- **Textures** can cover several faces, and a textured face leads back to its
+  step to edit or remove.
+- **Part colours and opacity,** kept in the project and written to the 3MF.
+- **Rename parts and groups** in place (F2). **Views menu:** front, back, left,
+  right, top, bottom and isometric, a parallel view, Fit selection, and switches
+  for the grid and for snapping.
+- **Settings > Controls:** every command's shortcut and what each mouse button
+  does, recorded by pressing them. Clashes are named and can be taken over,
+  Back and Forward and other buttons can run commands, one control or all can
+  be reset, and a set of controls is saved as a file and read back.
+- **Measure** reads the distance between two holes' axes, the distance between
+  parallel faces' planes, the angle between two edges or two axes, and a ball's
+  radius, all from the exact shapes.
+
+Not done, and known: Undo's 150 ms at 3,000 edits and a timing on native
+Wayland; rebinding Cmd+Z, X, C, V and A on a Mac is not checked (the default
+application menu may take them); Ctrl+R still reloads the window; Linux and
+Windows on ARM have no packages.
+
 ## 0.6.0 (2026-11-25)
 
 A simpler, more graphical window, as 0.2.0 worked: click what you want to

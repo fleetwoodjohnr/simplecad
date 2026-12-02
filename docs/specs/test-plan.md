@@ -1352,8 +1352,8 @@ Quit, Undo/Redo/Cut/Copy/Paste/Select All, **Reload (Ctrl+R), Force Reload, Deve
 (Ctrl+0, +, -), Full Screen (F11), Minimize and Close (Ctrl+W) (listed from `Menu.getApplicationMenu()`). Playwright's keys go
 straight to the page and never reach it, so no window test can show how a real key meets it. Checked on **Linux with real X
 key events** (`app/tests/probes/real-keys`, XTest on the Xvfb display): with nothing bound, Ctrl+R **reloads the window** (the
-menu's Reload; unsaved work is offered back by recovery, but it is a loss to hit by accident: **open, proposed for the
-user**); with Ctrl+R bound to Grid in Settings, the page takes the key first and the menu does not fire. So on Linux a key
+menu's Reload; whether unsaved work comes back after it was **not checked**, so a stray Ctrl+R may lose work: **open,
+proposed for the user**: remove the menu's Reload and Developer Tools items in the packaged app); with Ctrl+R bound to Grid in Settings, the page takes the key first and the menu does not fire. So on Linux a key
 that is rebound works even where the menu owns it, and the menu's keys need not be reserved. Windows uses the same Chromium
 path and is not checked; **macOS is not checked** (AppKit offers key equivalents to the menu in its own order), so Cmd+Z, X,
 C, V and A rebinding may not take there, and that is a real limit until it is run on a Mac.
