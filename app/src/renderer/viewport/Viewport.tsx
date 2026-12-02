@@ -974,6 +974,8 @@ export function Viewport(props: Props) {
     const down = new Vector2()
     /** A selection box being dragged with the right button: where it started, and whether it adds. */
     let box: { x: number; y: number; adding: boolean; button: number } | undefined
+    /** A zoom drag in the parallel view, where the camera controls' own zoom is off: it narrows or widens the view. */
+    let zoomDrag: { y: number } | undefined
     const endBox = () => {
       box = undefined
       area.classList.add('hidden')
@@ -986,6 +988,10 @@ export function Viewport(props: Props) {
       // OrbitControls takes this press's button only, and turns and pans swapped where Shift, Ctrl or Command is held.
       const asked = drag === 'orbit' || drag === 'pan' || drag === 'zoom' ? MOUSE[controlsAction(drag, e.shiftKey || e.ctrlKey || e.metaKey)] : -1 as MOUSE
       controls.mouseButtons = { LEFT: -1 as MOUSE, MIDDLE: -1 as MOUSE, RIGHT: -1 as MOUSE, [(['LEFT', 'MIDDLE', 'RIGHT'] as const)[e.button]]: asked }
+      if (drag === 'zoom' && parallelNow) {
+        zoomDrag = { y: e.clientY }
+        canvas.setPointerCapture(e.pointerId)
+      }
       // A box drag draws a box anywhere, over the model too (a right press during a handle drag cancels the drag
       // and never gets here); released within 4 px, it is a click instead.
       if ((drag !== 'boxSelect' && drag !== 'boxAdd') || !onBoxSelect || onPickEdge || !shape || displayed !== shape) return
@@ -1047,6 +1053,7 @@ export function Viewport(props: Props) {
         ? edge : undefined
     }
     const pick = (e: PointerEvent) => {
+      zoomDrag = undefined
       const shape = current.current.shape
       const clicked = (() => {
         const binding = mouseBindingOf(e, isMac)
@@ -1108,6 +1115,13 @@ export function Viewport(props: Props) {
     let hoverFrame = 0
     const move = (e: PointerEvent) => {
       drawBox(e)
+      if (zoomDrag) {
+        // Down widens the view (zooms out) and up narrows it, at the rate of the camera controls' own zoom drag.
+        camera.fov = Math.min(PARALLEL_FOV * 8, Math.max(PARALLEL_FOV / 400, camera.fov * 0.95 ** (-(e.clientY - zoomDrag.y) * 0.01)))
+        zoomDrag.y = e.clientY
+        camera.updateProjectionMatrix()
+        draw()
+      }
       pointer = e.buttons ? null : { x: e.clientX, y: e.clientY, raw: e.shiftKey }
       if (!pointer) {
         showEdgeHover(undefined)

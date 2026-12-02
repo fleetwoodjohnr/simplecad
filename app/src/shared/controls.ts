@@ -25,6 +25,8 @@ const PRINTABLE = /^[\p{L}\p{N}=\[\]\\;'`,./]$/u
 /** The key itself, written the one way: a letter in capitals, a digit or punctuation mark as its own key (Shift+1 is
  * Shift and 1, not "!"), a named key by its name. None for a modifier alone. */
 function keyToken(event: KeyLike): string | undefined {
+  // Option on a Mac types other characters (∑, ß) or a dead key: with Alt held, a letter is the key it is on.
+  if (event.altKey && /^Key[A-Z]$/.test(event.code)) return event.code.slice(3)
   if (MODIFIER_KEYS.has(event.key) || event.key === 'Dead' || event.key === 'Unidentified') return
   if (event.key === ' ') return 'Space'
   if (event.key.length > 1) return NAMED_BY_LOWER.get(event.key.toLowerCase()) ?? event.key
@@ -95,10 +97,19 @@ export function reservedReason(shortcut: string): string | undefined {
   const clean = cleanShortcut(shortcut)
   if (!clean) return 'That is not a shortcut.'
   const key = clean.split('-').pop()!
+  if (clean === 'Backspace') return 'Backspace already deletes, as Delete does.'
   if (['Left', 'Middle', 'Right'].includes(key)) return `The ${key.toLowerCase()} button is the view's: set it under Mouse in the list.`
   if (['Escape', 'Enter', 'Tab'].includes(key)) return `${key} is used by the window.`
   if (key.startsWith('Arrow')) return 'The arrow keys move parts and cannot be given to a command.'
   if (SYSTEM.has(clean)) return 'The system uses that one.'
+}
+
+/** Whether a shortcut can act while a text field has the keys: it must not be one that types or edits text, so not a letter, digit,
+ * punctuation mark, Space or editing key alone (or with Shift); with Ctrl/Command or Alt, a function key or an extra mouse button it can. */
+export function safeInField(shortcut: string): boolean {
+  const parts = split(shortcut)
+  if (!parts) return false
+  return parts.mods.includes('mod') || parts.mods.includes('alt') || /^F\d+$/i.test(parts.key) || /^(back|forward|button\d+)$/i.test(parts.key)
 }
 
 /** The command that already has `shortcut` (not `id` itself), where one does. */

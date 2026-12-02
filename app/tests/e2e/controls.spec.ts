@@ -3,7 +3,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import { addBox, errors, expect, launch, quitCleanly, scratchDir, test } from './helpers'
+import { addBox, command, errors, expect, launch, quitCleanly, scratchDir, test } from './helpers'
 
 const bodies = (page: Page) => page.getByRole('list', { name: 'Bodies', exact: true })
 const history = (page: Page) => page.getByRole('list', { name: 'Model history' }).locator('li')
@@ -359,5 +359,106 @@ test('turning and panning stay what they are bound to, though Shift, Ctrl and Co
   // Neither is bound to the middle button now.
   const idle = await dragged('middle')
   expect(idle.looked + idle.moved).toBeLessThan(0.01)
+  await expect(errors(page)).toHaveCount(0)
+})
+
+test('a key that types is not taken while typing: Command search on "/" opens from the view and lets "/" be typed in a field', { tag: '@viewport' }, async () => {
+  const { page } = await launch()
+  await openControls(page)
+  await change(page, 'Command search')
+  await page.keyboard.press('/')
+  await expect(shortcutRow(page, 'Command search').locator('kbd')).toHaveText('/')
+  await apply(page)
+  const search = page.getByRole('dialog', { name: 'Command search' })
+
+  // In the view it opens; in its own field "/" is typed, and nothing closes.
+  await page.keyboard.press('/')
+  await expect(search).toBeVisible()
+  await search.getByLabel('Search commands').press('/')
+  await expect(search.getByLabel('Search commands')).toHaveValue('/')
+  await expect(search).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(search).toHaveCount(0)
+
+  // In the rename field it is a character.
+  await bodies(page).getByRole('button', { name: 'Box', exact: true }).click()
+  await page.keyboard.press('F2')
+  const field = page.getByLabel('Rename Box')
+  await expect(field).toBeFocused()
+  await field.fill('')
+  await page.keyboard.type('a/b')
+  await expect(field).toHaveValue('a/b')
+  await expect(search).toHaveCount(0)
+  await field.press('Escape')
+
+  // The same in Settings' own search box, and a key with Ctrl still works there (Save is Ctrl+S).
+  await openControls(page)
+  await settings(page).getByLabel('Search controls').press('/')
+  await expect(settings(page).getByLabel('Search controls')).toHaveValue('/')
+  await expect(search).toHaveCount(0)
+  await expect(errors(page)).toHaveCount(0)
+})
+
+test('X-ray, Wireframe and Hide or show parts each run, and run back', { tag: '@viewport' }, async () => {
+  const { page } = await launch()
+  const mode = (name: string) => page.getByRole('radiogroup', { name: 'View all parts' }).getByRole('radio', { name })
+  await expect(mode('As set')).toHaveAttribute('aria-checked', 'true')
+  await command(page, 'X-ray')
+  await expect(mode('X-ray')).toHaveAttribute('aria-checked', 'true')
+  await command(page, 'X-ray')
+  await expect(mode('As set')).toHaveAttribute('aria-checked', 'true')
+  await command(page, 'Wireframe')
+  await expect(mode('Wire')).toHaveAttribute('aria-checked', 'true')
+  await command(page, 'X-ray')
+  await expect(mode('X-ray')).toHaveAttribute('aria-checked', 'true')
+  await command(page, 'X-ray')
+  await expect(mode('As set')).toHaveAttribute('aria-checked', 'true')
+
+  // Hides the chosen part; the hidden part can be chosen again, and the same command shows it.
+  await expect(page.getByRole('button', { name: 'Hide Box', exact: true })).toBeVisible()
+  await bodies(page).getByRole('button', { name: 'Box', exact: true }).click()
+  await command(page, 'Hide or show parts')
+  await expect(page.getByRole('button', { name: 'Show Box', exact: true })).toBeVisible()
+  await bodies(page).getByRole('button', { name: 'Box', exact: true }).click()
+  await command(page, 'Hide or show parts')
+  await expect(page.getByRole('button', { name: 'Hide Box', exact: true })).toBeVisible()
+  await expect(errors(page)).toHaveCount(0)
+})
+
+test('zoom by dragging works in perspective and in the parallel view, where it narrows the view and leaves the camera', { tag: '@viewport' }, async () => {
+  const { page } = await launch()
+  await openControls(page)
+  await page.getByRole('button', { name: 'Change Zoom by dragging', exact: true }).click()
+  await page.getByRole('button', { name: 'Press the button for Zoom by dragging' }).click({ button: 'left', modifiers: ['Alt'] })
+  await expect(mouseRow(page, 'Zoom by dragging').locator('kbd')).toHaveText(['Alt+Left button'])
+  await apply(page)
+  const box = (await canvas(page).boundingBox())!
+  const middle: [number, number] = [box.x + box.width / 2, box.y + box.height / 2]
+  // The camera controls' zoom drag is slow (about 3% for 120 px): eight drags.
+  const zoomUp = async () => {
+    await page.keyboard.down('Alt')
+    for (let i = 0; i < 8; i++) {
+      await page.mouse.move(...middle)
+      await page.mouse.down()
+      await page.mouse.move(middle[0], middle[1] - 120, { steps: 8 })
+      await page.mouse.up()
+    }
+    await page.keyboard.up('Alt')
+    await page.waitForTimeout(300)
+  }
+  const fov = async () => Number(await canvas(page).getAttribute('data-fov'))
+  const start = await distance(page)
+  await zoomUp()
+  expect(await distance(page)).toBeLessThan(start * 0.9)
+
+  await page.getByRole('button', { name: 'Views', exact: true }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Parallel view' }).click()
+  await expect(canvas(page)).toHaveAttribute('data-projection', 'parallel')
+  await page.getByRole('button', { name: 'Fit view' }).click()
+  await page.waitForTimeout(400)
+  const [width, far] = [await fov(), await distance(page)]
+  await zoomUp()
+  expect(await fov()).toBeLessThan(width * 0.7)
+  expect(Math.abs((await distance(page)) - far) / far).toBeLessThan(0.001)
   await expect(errors(page)).toHaveCount(0)
 })

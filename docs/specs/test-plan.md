@@ -773,6 +773,8 @@ Local gate: 154 engine tests, typecheck, 77 unit tests, 167/167 packaged window 
   Macs** and the Linux window tests all green on the first try, no flaky test. The Windows clipboard failure and the
   `tar` advisory of 46764334414 are fixed; the Apple silicon job got a machine this time. The Linux packages stage
   passed too: every job green, nothing published.
+- **46780340840** (`6bd2f87`: names and views): every job green on the first try (audit, Ubuntu, Windows, both Macs, the
+  Linux window tests, the Linux packages); the release step skipped as always, no release or tag created.
 
 ### Phase 4, Stack, 2026-12-01
 
@@ -1295,8 +1297,10 @@ and a drag can (a short press is a click, a long one a drag, as it has always be
 *Clashes and what cannot be bound.* A shortcut or binding another command has is refused with the command named, and
 offered as "Give it to ..." (which empties the other): the message is under the row it is about. Enter, Escape, Tab, the
 arrow keys (parts nudge), the left, middle and right buttons as shortcuts (they are the view's), and what the system uses
-(Ctrl/Cmd+Q, W, M, H, F11, Alt+F4) are reserved, with the reason. The extra buttons can't be given to the view's drags and
-clicks (the camera controls ignore them). On a Mac, Ctrl with the mouse is a right click: not offered, and said.
+(Ctrl/Cmd+Q, W, M, H, F11, Alt+F4) are reserved, with the reason. Plain Backspace is reserved (it deletes, as Delete does:
+a Mac has no Delete key). The extra buttons can't be given to the view's drags and clicks (the camera controls ignore
+them). On a Mac, Option with a letter is recorded and matched by the key, not the character it types (`∑`, `ß`, a dead key):
+unit-tested with those events, which Playwright cannot produce. On a Mac, Ctrl with the mouse is a right click: not offered, and said.
 
 *Settings files.* Saved with the rest of the settings (`shortcuts`, `mouse`); settings from before them load with every
 default. Each load runs one sanitiser (`sanitiseShortcuts`, `sanitiseMouse`): unknown commands, anything that isn't a
@@ -1307,25 +1311,47 @@ main process's file dialogs; an imported file is untrusted: size-capped (read: 8
 parsed, version-checked (a newer one is refused), run through the same sanitiser, and what was left out is said.
 
 *Typing.* The view's shortcuts stand down in a field (checked: "gg" in the rename field types, the grid stays), and
-while the sketch editor, a menu, command search or a dialog is open, as before. The arrow-key nudge now acts on the render's own state, as the shortcuts do (it re-attached its handler after
+while the sketch editor, a menu, command search or a dialog is open, as before. **A key that types never acts in a field,
+even a global command's or Command search's** (`safeInField`: only Ctrl/Command or Alt with a key, a function key or an
+extra mouse button may): found in review, where Command search on "/" could no longer type "/" in a rename field, in its
+own box (it closed the box) or in Settings; the test fails on the first version and passes on the fix. The arrow-key nudge now acts on the render's own state, as the shortcuts do (it re-attached its handler after
 each render, the race fixed in `058f7bf`).
 
-Tests: `controls.test.ts` (23: keys, shifted keys, reserved, clashes, sanitising, profiles, mouse binding, the camera
+*Zoom by dragging* in the parallel view (where the camera controls' own zoom is off, as the wheel's is) narrows or widens the
+view at the camera controls' own rate; in perspective it is theirs (`controls.spec.ts`, both).
+
+*Commands that were buttons only* (X-ray, Wireframe, Hide or show parts) each run and run back in the window; a hidden part
+can be chosen again from the Bodies list, so Hide or show shows it.
+
+Tests: `commands.test.ts` (every action of §13 mapped to the command or mouse action that carries it; the defaults sound),
+`controls.test.ts` (26: keys, shifted keys, reserved, clashes, sanitising, profiles, mouse binding, the camera
 swap, mouse clashes), `preferences.test.ts` (damaged settings), `controls.spec.ts` (6, each at 1024×728 and 800×600: a
 rebound key works and the old one stops; a clash and a reserved key refused with the reason; Escape ends a recording
 and leaves Settings open; reset one and all; kept across a restart with the same user data; typing; orbit moved to the
 right button, left then does nothing, box select and the right-click menu still work; Back as Undo, Ctrl+Forward as
 Redo, Forward alone nothing; a profile written, read back, a mixed file giving the rest and naming what it left out,
-files that are not controls files, newer, or too large; turning and panning swapped and rebound). Screenshots of the
+files that are not controls files, newer, or too large; turning and panning swapped and rebound; a key that types is not taken in a field; X-ray, Wireframe and Hide or show; zoom by dragging).
+Screenshots of the
 page in both themes at 800×600, 1024×728 and 1440×900.
 
-Limits: **macOS menu, not checked on a Mac.** The app sets no application menu, so Electron's default one applies, and
-on a Mac its Edit items (undo, cut, copy, paste, select all) may take Cmd+Z, X, C, V and A before the page, so rebinding
-those may not take; CI sends keys straight to the page and cannot show it. Double-click to open a part, the gizmo
-handles (left button), the wheel, Escape cancelling a drag, Shift to place freely and Ctrl for fine steps are fixed, not
-bindable. Only the
-three main buttons drive the view. One recorded binding replaces the list (Add keeps the others). A shortcut with a
-modifier the system uses (Alt on some desktops) may be taken by it.
+**The default application menu.** The app sets no menu of its own, so Electron's default is installed on every system:
+Quit, Undo/Redo/Cut/Copy/Paste/Select All, **Reload (Ctrl+R), Force Reload, Developer Tools (Ctrl+Shift+I)**, zoom
+(Ctrl+0, +, -), Full Screen (F11), Minimize and Close (Ctrl+W) (listed from `Menu.getApplicationMenu()`). Playwright's keys go
+straight to the page and never reach it, so no window test can show how a real key meets it. Checked on **Linux with real X
+key events** (`app/tests/probes/real-keys`, XTest on the Xvfb display): with nothing bound, Ctrl+R **reloads the window** (the
+menu's Reload; unsaved work is offered back by recovery, but it is a loss to hit by accident: **open, proposed for the
+user**); with Ctrl+R bound to Grid in Settings, the page takes the key first and the menu does not fire. So on Linux a key
+that is rebound works even where the menu owns it, and the menu's keys need not be reserved. Windows uses the same Chromium
+path and is not checked; **macOS is not checked** (AppKit offers key equivalents to the menu in its own order), so Cmd+Z, X,
+C, V and A rebinding may not take there, and that is a real limit until it is run on a Mac.
 
-Local gate: 231 engine tests, typecheck, 134 unit tests, 216/216 packaged window tests with `--fail-on-flaky-tests`,
-`oracle.mjs check` 15/15 PASS, originals unchanged.
+Other limits: a binding is one button with modifiers: two buttons pressed together (the brief's "mouse-button combos"
+beyond a modifier) are not supported. Back and Forward are tested with the events a browser sends, not a real mouse.
+"Hold Shift while measuring" takes the point under the pointer only while Shift and the left button stay a click (select)
+action: given to Orbit, as the swap test does, it ends. Double-click to open a part, the gizmo handles (left button), the
+wheel, Escape cancelling a drag, Shift to place freely and Ctrl for fine steps are fixed, not bindable. Only the three main
+buttons drive the view. One recorded binding replaces the list (Add keeps the others). A shortcut with a modifier the
+system uses (Alt on some desktops) may be taken by it.
+
+Local gate (after the review fixes): 231 engine tests, typecheck, 163 unit tests, 219/219 packaged window tests with
+`--fail-on-flaky-tests`, `oracle.mjs check` 15/15 PASS, originals unchanged.

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_MOUSE } from '@/shared/commands'
 import {
   cleanMouseBinding, conflictOf, controlsAction, dragActionFor, effectiveMouse, effectiveShortcuts, matchesShortcut, mouseBindingOf,
-  mouseConflict, readProfile, reservedReason, sanitiseMouse, sanitiseShortcuts, shortcutOf, writeProfile
+  mouseConflict, readProfile, reservedReason, safeInField, sanitiseMouse, sanitiseShortcuts, shortcutOf, writeProfile
 } from '@/shared/controls'
 
 const press = (key: string, code: string, extra: Partial<{ shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; altKey: boolean }> = {}) =>
@@ -234,5 +234,34 @@ describe('a command can have a mouse button as its shortcut', () => {
     expect(reservedReason('Left')).toBeTruthy()
     expect(reservedReason('Back')).toBeUndefined()
     expect(reservedReason('Alt-Button7')).toBeUndefined()
+  })
+})
+
+describe('what a shortcut may do while a field has the keys', () => {
+  it('lets a key that types text, and Shift with one, wait: only Ctrl/Command or Alt, a function key or an extra button act', () => {
+    for (const typed of ['S', '/', '1', 'Shift-1', 'Shift-G', 'Space', 'Delete', 'Backspace', 'Home', 'F']) expect(safeInField(typed), typed).toBe(false)
+    for (const safe of ['Mod-S', 'Mod-Shift-Z', 'Alt-G', 'Alt-Space', 'F5', 'F12', 'Back', 'Forward', 'Button6', 'Shift-Back']) expect(safeInField(safe), safe).toBe(true)
+  })
+})
+
+describe('Option on a Mac types other characters; the key is what counts', () => {
+  it('records and matches Option and a letter by the key, whatever it types', () => {
+    expect(shortcutOf(press('∑', 'KeyW', { altKey: true }), true)).toBe('Alt-W')
+    expect(shortcutOf(press('Dead', 'KeyE', { altKey: true }), true)).toBe('Alt-E')
+    expect(shortcutOf(press('ß', 'KeyS', { altKey: true, shiftKey: true }), true)).toBe('Shift-Alt-S')
+    expect(shortcutOf(press('w', 'KeyW', { altKey: true }), false)).toBe('Alt-W')
+    expect(matchesShortcut(press('∑', 'KeyW', { altKey: true }), 'Alt-W', true)).toBe(true)
+    expect(matchesShortcut(press('Dead', 'KeyE', { altKey: true }), 'alt-e', true)).toBe(true)
+    // A modifier alone is still nothing, and an Option-less letter is as before.
+    expect(shortcutOf(press('Alt', 'AltLeft', { altKey: true }), true)).toBeUndefined()
+    expect(shortcutOf(press('w', 'KeyW'), true)).toBe('W')
+  })
+})
+
+describe('Backspace', () => {
+  it('already deletes, as Delete does, and so is not offered to another command', () => {
+    expect(reservedReason('Backspace')).toMatch(/Delete/)
+    expect(reservedReason('Mod-Backspace')).toBeUndefined()
+    expect(sanitiseShortcuts({ undo: 'Backspace' }, ['undo', 'delete'], { undo: 'Mod-Z', delete: 'Delete' }).dropped.join()).toMatch(/Backspace/)
   })
 })
