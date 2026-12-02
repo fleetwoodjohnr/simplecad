@@ -5,6 +5,13 @@ import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { addBox, command, errors, expect, launch, quitCleanly, scratchDir, test } from './helpers'
 
+/** The main modifier is Command on a Mac and Ctrl elsewhere, and the page shows shortcuts as each platform writes them. */
+const mac = process.platform === 'darwin'
+const mod = mac ? 'Meta' : 'Control'
+/** `Ctrl+Shift+Z` as the page shows it here: that, or ⌘⇧Z on a Mac. */
+const shown = (text: string) => mac
+  ? text.split('+').map((part) => ({ Ctrl: '⌘', Shift: '⇧', Alt: '⌥' } as Record<string, string>)[part] ?? part).join('')
+  : text
 const bodies = (page: Page) => page.getByRole('list', { name: 'Bodies', exact: true })
 const history = (page: Page) => page.getByRole('list', { name: 'Model history' }).locator('li')
 const settings = (page: Page) => page.getByRole('dialog', { name: 'Settings' })
@@ -66,24 +73,24 @@ test('a shortcut is changed, works on its new key and the old one stops; a clash
   await settings(page).getByLabel('Search controls').fill('grid')
   await expect(page.getByRole('button', { name: 'Change shortcut for Grid', exact: true })).toBeVisible()
   expect(await page.getByRole('button', { name: /^Change shortcut for / }).count()).toBeLessThan(5)
-  await settings(page).getByLabel('Search controls').fill('Ctrl+Shift+Z')
+  await settings(page).getByLabel('Search controls').fill(shown('Ctrl+Shift+Z'))
   await expect(page.getByRole('button', { name: 'Change shortcut for Redo', exact: true })).toBeVisible()
   await settings(page).getByLabel('Search controls').fill('')
 
   // Grid has none; give it G.
   await expect(shortcutRow(page, 'Grid')).toContainText('None')
   await change(page, 'Grid')
-  await page.keyboard.press('Control')
+  await page.keyboard.press(mod)
   await page.keyboard.press('g')
   await expect(shortcutRow(page, 'Grid').locator('kbd')).toHaveText('G')
 
   // A clash is refused, with the command that has it; nothing changes until it is given.
   await change(page, 'Grid')
-  await page.keyboard.press('Control+z')
-  await expect(settings(page).getByRole('status')).toContainText("Ctrl+Z is already Undo's")
+  await page.keyboard.press(`${mod}+z`)
+  await expect(settings(page).getByRole('status')).toContainText(`${shown('Ctrl+Z')} is already Undo's`)
   await settings(page).getByRole('button', { name: 'Dismiss' }).click()
   await expect(shortcutRow(page, 'Grid').locator('kbd')).toHaveText('G')
-  await expect(shortcutRow(page, 'Undo').locator('kbd')).toHaveText('Ctrl+Z')
+  await expect(shortcutRow(page, 'Undo').locator('kbd')).toHaveText(shown('Ctrl+Z'))
 
   // The keys the window needs are reserved, and say so; Escape ends the recording without closing Settings.
   await change(page, 'Grid')
@@ -99,7 +106,7 @@ test('a shortcut is changed, works on its new key and the old one stops; a clash
   // Shifted digits are the key itself, not what a layout types on it.
   await change(page, 'Fit selection')
   await page.keyboard.press('Shift+1')
-  await expect(shortcutRow(page, 'Fit selection').locator('kbd')).toHaveText('Shift+1')
+  await expect(shortcutRow(page, 'Fit selection').locator('kbd')).toHaveText(shown('Shift+1'))
 
   // Fit view moves from F to H.
   await change(page, 'Fit view')
@@ -195,7 +202,7 @@ test('a mouse button is moved: orbit on the right button turns the view there an
   // Box select goes to Alt and the left button, which nothing else has.
   await page.getByRole('button', { name: 'Change Box select', exact: true }).click()
   await page.getByRole('button', { name: 'Press the button for Box select' }).click({ button: 'left', modifiers: ['Alt'] })
-  await expect(mouseRow(page, 'Box select').locator('kbd')).toHaveText(['Alt+Left button'])
+  await expect(mouseRow(page, 'Box select').locator('kbd')).toHaveText([shown('Alt+Left button')])
   // The extra buttons are for commands.
   await page.getByRole('button', { name: 'Change Pan', exact: true }).click()
   await page.getByRole('button', { name: 'Press the button for Pan' }).evaluate((el) => el.dispatchEvent(new PointerEvent('pointerdown', { button: 3, bubbles: true })))
@@ -236,8 +243,8 @@ test('a mouse button past the main three can run a command: Back is Undo', { tag
   await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { button: 3, bubbles: true })))
   await expect(shortcutRow(page, 'Undo').locator('kbd')).toHaveText('Back button')
   await change(page, 'Redo')
-  await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { button: 4, ctrlKey: true, bubbles: true })))
-  await expect(shortcutRow(page, 'Redo').locator('kbd')).toHaveText('Ctrl+Forward button')
+  await page.evaluate((onMac) => document.body.dispatchEvent(new PointerEvent('pointerdown', { button: 4, ctrlKey: !onMac, metaKey: onMac, bubbles: true })), mac)
+  await expect(shortcutRow(page, 'Redo').locator('kbd')).toHaveText(shown('Ctrl+Forward button'))
   await apply(page)
 
   await addBox(page, '50')
@@ -248,7 +255,7 @@ test('a mouse button past the main three can run a command: Back is Undo', { tag
   await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { button: 4, bubbles: true })))
   await page.waitForTimeout(300)
   await expect(history(page).filter({ hasText: 'Move' })).toHaveClass(/text-text-3/)
-  await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { button: 4, ctrlKey: true, bubbles: true })))
+  await page.evaluate((onMac) => document.body.dispatchEvent(new PointerEvent('pointerdown', { button: 4, ctrlKey: !onMac, metaKey: onMac, bubbles: true })), mac)
   await expect(history(page).filter({ hasText: 'Move' })).not.toHaveClass(/text-text-3/)
   await expect(errors(page)).toHaveCount(0)
 })
@@ -262,7 +269,7 @@ test('controls are shared as a file: written with a version, and read back as un
   await page.keyboard.press('g')
   await page.getByRole('button', { name: 'Change Pan', exact: true }).click()
   await page.getByRole('button', { name: 'Press the button for Pan' }).click({ button: 'middle', modifiers: ['Shift'] })
-  await expect(settings(page).getByRole('status')).toContainText("Shift+Middle button is already Orbit's")
+  await expect(settings(page).getByRole('status')).toContainText(`${shown('Shift+Middle button')} is already Orbit's`)
   await settings(page).getByRole('button', { name: 'Give it to Pan' }).click()
   await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ filePath, canceled: false }) }, mine)
   await settings(page).getByRole('button', { name: 'Export…' }).click()
@@ -279,7 +286,7 @@ test('controls are shared as a file: written with a version, and read back as un
   await settings(page).getByRole('button', { name: 'Import…' }).click()
   await expect(settings(page).getByRole('status')).toContainText('Read mine.json.')
   await expect(shortcutRow(page, 'Grid').locator('kbd')).toHaveText('G')
-  await expect(mouseRow(page, 'Pan').locator('kbd')).toHaveText(['Shift+Middle button'])
+  await expect(mouseRow(page, 'Pan').locator('kbd')).toHaveText([shown('Shift+Middle button')])
 
   // A file with some of it unusable gives the rest, and names what it left out.
   const mixed = path.join(folder, 'mixed.json')
@@ -294,7 +301,7 @@ test('controls are shared as a file: written with a version, and read back as un
   await expect(status).toContainText('ghost')
   await expect(status).toContainText('fit')
   await expect(status).toContainText('zoom')
-  await expect(shortcutRow(page, 'Wireframe').locator('kbd')).toHaveText('Alt+W')
+  await expect(shortcutRow(page, 'Wireframe').locator('kbd')).toHaveText(shown('Alt+W'))
   await expect(shortcutRow(page, 'Fit view').locator('kbd')).toHaveText('F')
 
   // Not a controls file, a newer one, and one far too large are each refused with the reason, and change nothing.
@@ -308,7 +315,7 @@ test('controls are shared as a file: written with a version, and read back as un
     await open(file)
     await settings(page).getByRole('button', { name: 'Import…' }).click()
     await expect(status).toContainText(said)
-    await expect(shortcutRow(page, 'Wireframe').locator('kbd')).toHaveText('Alt+W')
+    await expect(shortcutRow(page, 'Wireframe').locator('kbd')).toHaveText(shown('Alt+W'))
   }
   await expect(errors(page)).toHaveCount(0)
 })
@@ -338,7 +345,7 @@ test('turning and panning stay what they are bound to, though Shift, Ctrl and Co
   // As it has been: the left button turns, Shift or Ctrl with it pans, the middle pans, Shift with it turns.
   expect(turns(await dragged('left'))).toBe(true)
   expect(pans(await dragged('left', ['Shift']))).toBe(true)
-  expect(pans(await dragged('left', ['Control']))).toBe(true)
+  expect(pans(await dragged('left', [mod]))).toBe(true)
   expect(pans(await dragged('middle'))).toBe(true)
   expect(turns(await dragged('middle', ['Shift']))).toBe(true)
 
@@ -351,7 +358,7 @@ test('turning and panning stay what they are bound to, though Shift, Ctrl and Co
   await page.getByRole('button', { name: 'Change Pan', exact: true }).click()
   // Orbit gave up the left button when it took Shift and left, so Pan takes it with nothing to say.
   await page.getByRole('button', { name: 'Press the button for Pan' }).click({ button: 'left' })
-  await expect(mouseRow(page, 'Orbit').locator('kbd')).toHaveText(['Shift+Left button'])
+  await expect(mouseRow(page, 'Orbit').locator('kbd')).toHaveText([shown('Shift+Left button')])
   await expect(mouseRow(page, 'Pan').locator('kbd')).toHaveText(['Left button'])
   await apply(page)
   expect(pans(await dragged('left'))).toBe(true)
@@ -430,7 +437,7 @@ test('zoom by dragging works in perspective and in the parallel view, where it n
   await openControls(page)
   await page.getByRole('button', { name: 'Change Zoom by dragging', exact: true }).click()
   await page.getByRole('button', { name: 'Press the button for Zoom by dragging' }).click({ button: 'left', modifiers: ['Alt'] })
-  await expect(mouseRow(page, 'Zoom by dragging').locator('kbd')).toHaveText(['Alt+Left button'])
+  await expect(mouseRow(page, 'Zoom by dragging').locator('kbd')).toHaveText([shown('Alt+Left button')])
   await apply(page)
   const box = (await canvas(page).boundingBox())!
   const middle: [number, number] = [box.x + box.width / 2, box.y + box.height / 2]
