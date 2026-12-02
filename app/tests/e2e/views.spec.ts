@@ -92,9 +92,14 @@ test('the standard views look from each side, keeping the distance, and are comm
   // [name, the axis it looks along, and from which end]
   for (const [name, axis, sign] of [['Front view', 1, -1], ['Back view', 1, 1], ['Left view', 0, -1], ['Right view', 0, 1], ['Top view', 2, 1], ['Bottom view', 2, -1]] as const) {
     await choose(page, name)
-    // Along that axis, from that end; across the others, none.
-    await expect.poll(async () => (await away(page)).map((value, i) => i === axis ? value * sign / distance > 0.99 : Math.abs(value) / distance < 0.01).join(), { message: name, timeout: 15_000 })
+    // Along that axis, from that end; across the others, none. When it is not, the numbers are in the failure: one Apple
+    // silicon CI Mac stops short of the side, and the camera and the window are what tells how.
+    await expect.poll(async () => (await away(page)).map((value, i) => i === axis ? value * sign / distance > 0.99 : Math.abs(value) / distance < 0.01).join(), { timeout: 15_000 })
       .toBe('true,true,true')
+      .catch(async (error: Error) => {
+        const window = await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio])
+        throw new Error(`${name}: camera ${JSON.stringify(await camera(page))}, away ${JSON.stringify(await away(page))}, distance at the start ${distance}, window ${window}\n${error.message}`)
+      })
     expect(Math.abs(Math.hypot(...await away(page)) - distance) / distance).toBeLessThan(0.001)
   }
   await choose(page, 'Isometric view')
