@@ -47,24 +47,24 @@ ARM64 for Linux and Windows is **not supported**: it is neither built nor valida
 | Preview a connector | placement and receiving geometry visible | `connect.spec.ts` | done for the existing joints |
 | Confirm a connector | valid matching geometry | `connect.rs` (every clip and rail: both parts change, no overlap); hinge and thread tests as before | done for the existing joints |
 | Cancel a connector | geometry and view settings unchanged | `connect.spec.ts` | done |
-| Edit a connector | features regenerate | | open |
-| Several connectors | placement and spacing correct | | open |
+| Edit a connector | features regenerate | `connect.spec.ts` ("Place keeps the parts where they touch, is one Undo, and History edits it"; pegs and screws edited from History), `connect.rs` | done |
+| Several connectors | placement and spacing correct | `joint_spots.rs`, `connect.spec.ts` ("pegs are placed, and History edits them…", several anchors by spacing, mirror and duplicate) | done |
 | Resize panels | nothing clipped or wasted | `panels.spec.ts` (31 tools at 800×600, 1600×1000 and 200%; once at 3840×2160) | done |
-| Edit / remove a texture | updates / face restored | | open |
-| Thousands of operations | no history limit | `engine.test.ts` (250 edits, all undone and redone), `history.spec.ts` (real engine, released states). The 3,000-operation run is still to do | partial |
+| Edit / remove a texture | updates / face restored | `textures.rs`, `textures.spec.ts` ("Edit texture changes the step for every face it covers; Remove texture takes it off them all") | done |
+| Thousands of operations | no history limit | `engine.test.ts` (250 edits, all undone and redone), `history.spec.ts`, `long_history.rs` (long mixed history keeps exact fingerprints), the probes `mixed.test.ts` (3,000 mixed operations against the engine) and `window-memory.spec.ts` (600 moves with an engine kill, in the window), written up in the Phase 3 sections. **Not run: 3,000 mixed operations through the window** | partial |
 | Thread a shelled cylinder | internal and external valid | `thread_shell.rs` (12), `thread.spec.ts` (2) | done |
-| Hole on a circular face | defaults to its centre | | open |
-| Move a hole; move several | regenerates; spacing kept | | open |
-| Custom shortcuts and mouse | work and persist | | open |
+| Hole on a circular face | defaults to its centre | `holes.rs`, `holes.spec.ts` ("a hole on a round face goes in its middle, wherever the face was clicked") | done |
+| Move a hole; move several | regenerates; spacing kept | `holes.spec.ts` ("holes are placed by dragging or typing, several in one step, and moved again from History"), `holes.rs` | done |
+| Custom shortcuts and mouse | work and persist | `controls.test.ts` (26), `commands.test.ts` (26), `preferences.test.ts`, `controls.spec.ts` (9, including a restart with the same user data); rebinding Cmd+Z, X, C, V and A is **not checked on a Mac** | done on Linux; macOS menu open |
 | New project | empty | `empty.spec.ts` (packaged app) | done |
-| Measure hole centre to hole centre | exact, snapped | | open |
-| Object colours | independent, persist | | open |
+| Measure hole centre to hole centre | exact, snapped | `snapping.spec.ts` ("circle centres are exact…"), `measure.rs` (axis distance of holes of different depth), `measure.spec.ts` | done |
+| Object colours | independent, persist | `appearance.rs`, `appearance.spec.ts` (independent colours and opacity; kept through Undo, Redo and a restart; 3MF) | done |
 | X-ray one object | others unchanged | `display.spec.ts` (packaged app) | done |
 | Global wireframe | individual settings kept | `display.spec.ts`, `display.test.ts` | done |
 | Delete complex objects | no input or state errors | `delete_dependents.rs` (arranged, combined, stacked, joined, hinged, imported, grouped, holed, shelled, textured, threaded and plane-referenced parts; History steps; a delete that fails), `delete.spec.ts` (packaged app), and a one-off probe on copies of 15 real projects | done |
-| Undo / redo | geometry and state consistent | | open |
-| Older project | opens and works | `scripts/oracle.mjs` | open |
-| Packaged app | same behaviour as development | `SCAD_PACKAGED` Playwright run | open |
+| Undo / redo | geometry and state consistent | `history.spec.ts`, `long_history.rs` (the whole document compared at every undo and redo), `engine.test.ts`, `history.rs`; **the 150 ms Undo target at 3,000 edits is not met (about 230 ms)** | consistent: done; speed: open |
+| Older project | opens and works | `scripts/oracle.mjs check` 15/15 PASS on every gate (all 15 of your projects, read-only), `old-hole.scad3` fixture in `holes.spec.ts`, `engine.spec.ts` fixtures | done |
+| Packaged app | same behaviour as development | every window test runs against the packaged build (`SCAD_PACKAGED`, 224 on Linux); CI runs them on Windows, both Macs and Linux | done on Linux; CI for the rest |
 
 Edge cases to cover as well: invalid geometry, conflicting shortcuts, deleted dependencies, large and imported
 models, repeated undo/redo, and an interrupted connector.
@@ -1465,4 +1465,37 @@ originals unchanged. The three that failed were the heavy threaded-thread tests 
 `saves.spec.ts` "Matching Part on a flat face…") on a machine that was busy with other programs (load average 6 to 8, the
 run taking 32 minutes where it takes 17): each passed on rerun alone, and the two specs together passed (15/15). The next
 full gate is on a quiet machine.
+
+### Performance, before and after (section 21), 2026-12-02
+
+Where a comparable earlier figure exists; where it does not, that is said. All on this Linux laptop; the Windows, macOS and
+native-Wayland figures have not been measured.
+
+| What | Before | Now | Where it is written up |
+|---|---|---|---|
+| Open, all 14 benchmark projects (total) | 0.2.0 26.6 s, 0.4.4 23.8 s | 0.5.0 8.1 s; **not re-run for 0.7.0** | `v020-benchmark-comparison` (measured 2026-11-23) |
+| Save, same projects | 0.2.0 47.3 s, 0.4.4 47.4 s | 0.5.0 23.8 s; not re-run | same |
+| Peak memory, same projects | 0.2.0 6.5 GB, 0.4.4 7.2 GB | 0.5.0 2.3 GB; not re-run | same |
+| Rebuild and undo against 0.2.0 | 0.2.0 fails most steps in 13 of the 14 (tools added later), so its times are skipped work | no baseline | same |
+| Step time at 300 moves, Atlas Box (558 steps) | 0.6.0 264 ms | 67 ms | Phase 3 sections above |
+| Save, nothing changed | 0.6.0 8,037 ms | 249 ms | Phase 3 |
+| Resident memory per edit | 0.6.0 about 9.4 MB | about 0.75 MB | Phase 3 |
+| Autosave snapshot after 300 edits | 3,192 ms | 591 ms | Phase 3 |
+| Base snapshot, 2,950 edits | 6.8 s, 230 MB | 0.52 to 0.6 s, 114 MB | Phase 3 |
+| Restore after an engine restart, 3,000 moves | 518 s | about 15 s (6.0 s from a kept base) | Phase 3 |
+| Peak memory, 3,000 live edits | 2.5 GB | 1.83 GB | Phase 3 |
+| Edit 101 and after | refused (100-edit limit) | no limit: 600 of 600 made; 3,000 mixed operations in the engine | Phase 3 |
+| Undo past the kept states, 3,000 edits, p50 | 240 ms | **229 ms (p95 266, max 283)**; target 150 ms **not met** | below |
+| Undo, 1,500 edits | 145 ms | 125 ms | Phase 3 |
+
+**Undo at 3,000 edits, where the time goes** (same probe, Atlas Box copy, 3,000 moves, then 60 undos timed alone;
+temporary timers in the engine, removed again): of 229 ms, the engine's own history move is 182 and the window's step list
+and bodies 47. In the engine: copying the model 32 ms, the patch 55 (two dependency graphs and three walks of every step),
+the rebuild 83 (setup 25, the two dependent-step walks 9 and 14, taking the bodies' names 8, assembling 8), the moved copy 2.
+Every one of them walks the whole step list; none is large alone, so no single fix reaches 150 ms. Cheap changes (the
+walks do nothing for an empty set of failed steps, and could start at the first step changed) would take about 20 ms off.
+**What would reach the target** is what this document said before: steps shared between the kept states rather than
+copied, and the step list sent to the window as changes. That is a change to how a `Model` holds its steps, which every
+part of the engine reads, so it is not done here; it is the largest open item for 0.7.0, with the native-Wayland
+timing, which needs your display (steps in the final report).
 
