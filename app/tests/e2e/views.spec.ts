@@ -139,3 +139,67 @@ test('Fit selection frames the chosen part; the parallel view draws every part i
   await expect(errors(page)).toHaveCount(0)
 })
 
+test('in the parallel view the wheel zooms by narrowing the view, not by moving the camera in, and a part can still be moved', { tag: '@viewport' }, async () => {
+  const { page } = await launch()
+  await expect(status(page)).toContainText('24000 mm³')
+  const canvas = page.locator('canvas')
+  await views(page).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Parallel view' }).click()
+  await expect(canvas).toHaveAttribute('data-projection', 'parallel')
+  await page.getByRole('button', { name: 'Fit view' }).click()
+  await page.waitForTimeout(300)
+  const fov = async () => Number(await canvas.getAttribute('data-fov'))
+  const distance = Math.hypot(...await away(page))
+  const narrow = await fov()
+  const box = (await canvas.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  for (let i = 0; i < 10; i++) await page.mouse.wheel(0, -100)
+  // Zoomed in: the view is narrower (about 0.95 of it for each notch), the camera where it was, so the parts are no
+  // nearer on one side than the other than they were.
+  await expect.poll(fov).toBeLessThan(narrow * 0.7)
+  expect(Math.abs(Math.hypot(...await away(page)) - distance) / distance).toBeLessThan(0.001)
+  // Out again past where it began, and Fit view takes it back to its own width.
+  for (let i = 0; i < 12; i++) await page.mouse.wheel(0, 100)
+  await expect.poll(fov).toBeGreaterThan(narrow * 0.9)
+  await page.getByRole('button', { name: 'Fit view' }).click()
+  await expect.poll(fov).toBeCloseTo(narrow, 2)
+
+  // A chosen part has its arrows as large on screen as in perspective, and dragging one still moves it.
+  await page.getByRole('button', { name: 'Fit view' }).click()
+  await bodies(page).getByRole('button', { name: 'Box', exact: true }).click()
+  const arrow = async () => {
+    const { x } = JSON.parse((await canvas.getAttribute('data-handles')) ?? '{}') as { x?: [number, number] }
+    const [mine] = Object.values(JSON.parse((await canvas.getAttribute('data-body-anchors')) ?? '{}')) as [number, number][]
+    return x && mine ? { arrow: x, part: mine, length: Math.hypot(x[0] - mine[0], x[1] - mine[1]) } : undefined
+  }
+  await expect.poll(async () => (await arrow())?.length ?? 0).toBeGreaterThan(5)
+  const inParallel = (await arrow())!
+  await views(page).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Parallel view' }).click()
+  await expect(canvas).toHaveAttribute('data-projection', 'perspective')
+  await page.waitForTimeout(500)
+  const inPerspective = (await arrow())!
+  expect(inParallel.length / inPerspective.length).toBeGreaterThan(0.4)
+  expect(inParallel.length / inPerspective.length).toBeLessThan(2.5)
+  await views(page).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Parallel view' }).click()
+  await expect(canvas).toHaveAttribute('data-projection', 'parallel')
+  await page.waitForTimeout(500)
+  const now = (await arrow())!
+  const along = [(now.arrow[0] - now.part[0]) / now.length, (now.arrow[1] - now.part[1]) / now.length]
+  await page.mouse.move(now.arrow[0], now.arrow[1])
+  await page.mouse.down()
+  await page.mouse.move(now.arrow[0] + along[0] * 50, now.arrow[1] + along[1] * 50, { steps: 8 })
+  await page.mouse.up()
+  await expect(history(page)).toHaveText(['Box', 'Move'])
+  await tools(page).getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(history(page).filter({ hasText: 'Move' })).toHaveClass(/text-text-3/)
+
+  // Back in perspective, the part is the size it was on screen, and the view as wide as it was.
+  await views(page).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Parallel view' }).click()
+  await expect(canvas).toHaveAttribute('data-projection', 'perspective')
+  await expect.poll(fov).toBeCloseTo(35, 3)
+  await expect(errors(page)).toHaveCount(0)
+})
+

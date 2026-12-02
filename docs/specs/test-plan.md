@@ -1247,9 +1247,13 @@ switches for Parallel view, Grid and Snap to steps, with check marks. Each is al
 shortcut settings, item 16, can bind them). Grid, Parallel view and Snap are settings, kept between sessions (settings
 saved before them load with the grid on and the view in perspective; `preferences.test.ts`).
 
-**Parallel view** is a 1° view from 36 times as far (the grid, handles, picking and snapping all read the same camera):
-parts keep their own size to within 1% from the near side of a part to its far one, which is as parallel as the eye
-can tell, not an orthographic matrix.
+**Parallel view** is a 1° view from 36 times as far, so each part is drawn the size it is: the near and far sides of a
+part differ by about 1.5% at the distance Fit view leaves the camera (132 part-radii), which is as parallel as the eye can
+tell, not an orthographic matrix. The wheel there narrows or widens the view (about 5% a notch) and does not move the
+camera; moving it in would bring perspective back as it zoomed (a first version did: from 13 radii the sides would
+differ by 15%, and the test of ten notches in failed until the camera stopped moving). Fit view starts the view over at
+1°; leaving the view converts from the width it has then, so the parts keep their size. A chosen part's arrows are about
+as large on screen as in perspective, and dragging one moves the part (`views.spec.ts`).
 
 Tests: `rename.rs`, `preferences.test.ts`, `views.spec.ts` (rename by F2 and the menu, Escape, a refused name, Undo and
 Redo, restart; each side's direction and distance, as commands too; Fit selection moving the view to the part chosen;

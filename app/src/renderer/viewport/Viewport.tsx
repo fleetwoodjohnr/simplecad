@@ -646,6 +646,7 @@ export function Viewport(props: Props) {
         }
         renderer.render(scene, camera)
         canvas.dataset.calls = String(renderer.info.render.calls)
+        canvas.dataset.fov = String(Math.round(camera.fov * 1e5) / 1e5)
         // The renderer brings the camera's matrices up to date only when it draws (not while its context is lost);
         // what is published and drawn over the view below is projected through them, as a click's raycast is.
         camera.updateMatrixWorld()
@@ -896,6 +897,11 @@ export function Viewport(props: Props) {
       if (next && frame !== current.current.frame) {
         frame = current.current.frame
         const box = new Box3()
+        // Fit view starts the parallel view over at its own width.
+        if (parallelNow && camera.fov !== PARALLEL_FOV) {
+          camera.fov = PARALLEL_FOV
+          camera.updateProjectionMatrix()
+        }
         const fit = current.current.fitBodies
         if (fit?.length && next) {
           const at = new Vector3()
@@ -917,10 +923,14 @@ export function Viewport(props: Props) {
       const parallel = !!current.current.parallel
       if (parallel !== parallelNow) {
         parallelNow = parallel
-        const factor = Math.tan((PERSPECTIVE_FOV * Math.PI) / 360) / Math.tan((PARALLEL_FOV * Math.PI) / 360)
+        // The camera goes as far (or as near) as keeps the parts the size they look: the wheel then narrows or widens the
+        // view instead of moving the camera, or perspective would come back as it zoomed in.
+        const wide = Math.tan((camera.fov * Math.PI) / 360)
+        const next = parallel ? PARALLEL_FOV : PERSPECTIVE_FOV
         const away = camera.position.clone().sub(controls.target)
-        camera.fov = parallel ? PARALLEL_FOV : PERSPECTIVE_FOV
-        camera.position.copy(controls.target).addScaledVector(away, parallel ? factor : 1 / factor)
+        camera.position.copy(controls.target).addScaledVector(away, wide / Math.tan((next * Math.PI) / 360))
+        camera.fov = next
+        controls.enableZoom = !parallel
         camera.updateProjectionMatrix()
         controls.update()
         grown = true
@@ -1129,6 +1139,16 @@ export function Viewport(props: Props) {
     }
     // Capturing, so a box can be started before the orbit controls see the press.
     canvas.addEventListener('pointerdown', press, true)
+    /** The wheel in a parallel view: the view narrows (or widens) about 5% a notch, as the camera would have moved in. */
+    const zoomParallel = (event: WheelEvent) => {
+      if (!parallelNow) return
+      event.preventDefault()
+      const notches = (event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY) * 0.01
+      camera.fov = Math.min(PARALLEL_FOV * 8, Math.max(PARALLEL_FOV / 400, camera.fov * 0.95 ** -notches))
+      camera.updateProjectionMatrix()
+      draw()
+    }
+    canvas.addEventListener('wheel', zoomParallel, { passive: false })
     canvas.addEventListener('pointerup', pick)
     canvas.addEventListener('pointercancel', endBox)
     canvas.addEventListener('dblclick', open)
@@ -1142,6 +1162,7 @@ export function Viewport(props: Props) {
       transform.dispose()
       controls.dispose()
       canvas.removeEventListener('pointerdown', press, true)
+      canvas.removeEventListener('wheel', zoomParallel)
       canvas.removeEventListener('mousedown', noAutoscroll)
       canvas.removeEventListener('pointerup', pick)
       canvas.removeEventListener('pointercancel', endBox)
