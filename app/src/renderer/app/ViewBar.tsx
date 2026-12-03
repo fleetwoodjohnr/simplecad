@@ -48,11 +48,20 @@ const sides = ['viewFront', 'viewBack', 'viewLeft', 'viewRight', 'viewTop', 'vie
 
 /** The toolbar's menu of how the view looks: the standard sides, fitting, the parallel view, the grid and snapping. Each
  * is a command of its own as well. None of it changes the model. */
-export function ViewMenu({ actions, parallel, grid, snap }: { actions: CommandActions; parallel: boolean; grid: boolean; snap: boolean }) {
+export function ViewMenu({ actions, parallel, grid, snap, views, onViews }: {
+  actions: CommandActions; parallel: boolean; grid: boolean; snap: boolean
+  /** How the whole project is drawn: in the menu too, for a toolbar too narrow for its switch. */
+  views?: Views; onViews?: (views: Views) => void
+}) {
   const item = (id: CommandId) => <MenuItem key={id} disabled={!actions[id].enabled} onSelect={actions[id].run}>{commands[id].label}</MenuItem>
   return <Menu>
     <MenuTrigger asChild><IconBtn label="Views"><Camera className="size-4" /></IconBtn></MenuTrigger>
     <MenuContent align="end" aria-label="Views">
+      {views && onViews && <>
+        {projectModes.map(({ value, title }) => <MenuCheck key={value} checked={(views.all ?? 'own') === value}
+          onCheckedChange={() => onViews({ ...views, all: value === 'own' ? undefined : value })}>{title}</MenuCheck>)}
+        <MenuSep />
+      </>}
       {sides.map(item)}
       <MenuSep />
       {item('fit')}

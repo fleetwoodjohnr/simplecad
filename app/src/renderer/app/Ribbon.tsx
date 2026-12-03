@@ -1,16 +1,19 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
-import { ChevronDown, ClipboardCheck, FileInput, PenLine, Ruler, Shapes, type LucideIcon } from 'lucide-react'
+import { ChevronDown, ClipboardCheck, FileInput, Shapes, type LucideIcon } from 'lucide-react'
 import { Tip, cx } from '../ui'
 import { commands, type CommandActions, type CommandId } from './commands'
+import { icons } from './ContextBar'
 
-type Tool = { id: CommandId; icon: LucideIcon }
-
-// 0.6.0's short ribbon, as 0.2.0's: what starts a model or looks at it. Every other tool is in the bar beside the
-// selection, the right-click menu and command search (S), which lists them all.
-const groups: { group: string; tools: Tool[] }[] = [
-  { group: 'Create', tools: [{ id: 'shape', icon: Shapes }, { id: 'sketch', icon: PenLine }, { id: 'importModel', icon: FileInput }] },
-  { group: 'Inspect', tools: [{ id: 'measure', icon: Ruler }, { id: 'printCheck', icon: ClipboardCheck }] }
+// The common tools by what they do, each dimmed with what it is waiting for. The bar beside the selection, the
+// right-click menu and command search (S) offer these and the rest.
+const groups: { group: string; tools: CommandId[] }[] = [
+  { group: 'Create', tools: ['shape', 'sketch', 'importModel'] },
+  { group: 'Modify', tools: ['move', 'rotate', 'scale', 'hole', 'fillet', 'chamfer', 'shell', 'split'] },
+  { group: 'Arrange', tools: ['stack', 'lineUp', 'arrange'] },
+  { group: 'Combine', tools: ['join', 'subtract', 'intersect', 'group'] },
+  { group: 'Inspect', tools: ['measure', 'printCheck'] }
 ]
+const ribbonIcons: Partial<Record<CommandId, LucideIcon>> = { ...icons, shape: Shapes, importModel: FileInput, printCheck: ClipboardCheck }
 
 /** Shorter captions for long names, so the ribbon fits; each button keeps its full name for tooltips and screen readers. */
 const captions: Record<string, string> = {
@@ -40,15 +43,15 @@ function Tipped({ label, hint, shortcut, open, children }: { label: string; hint
 export function Ribbon({ actions, shortcuts, active }: { actions: CommandActions; shortcuts: Record<CommandId, string>; active: Partial<Record<CommandId, boolean>> }) {
   return <>
     {groups.map(({ group, tools }) => (
-      <div key={group} role="group" aria-label={group} className="flex h-full shrink-0 flex-col items-center justify-center border-r border-border px-1">
+      <div key={group} role="group" aria-label={group} className="flex h-full shrink-0 flex-col items-center justify-center border-r border-border px-1 @max-[1360px]:px-0.5">
         <div className="flex items-center gap-0.5">
-          {tools.map((tool) => {
-            const action = actions[tool.id]
-            const command = commands[tool.id]
-            return <Tipped key={tool.id} label={command.label} hint={action.enabled ? undefined : action.hint}
-              shortcut={shortcuts[tool.id]}>
-              <ToolBtn icon={tool.icon} label={command.label} disabled={!action.enabled} onClick={action.run}
-                aria-pressed={active[tool.id] ?? undefined} />
+          {tools.map((id) => {
+            const action = actions[id]
+            const command = commands[id]
+            return <Tipped key={id} label={command.label} hint={action.enabled ? undefined : action.hint}
+              shortcut={shortcuts[id]}>
+              <ToolBtn icon={ribbonIcons[id]!} label={command.label} disabled={!action.enabled} onClick={action.run}
+                aria-pressed={active[id] ?? undefined} />
             </Tipped>
           })}
         </div>

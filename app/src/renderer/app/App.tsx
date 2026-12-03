@@ -1210,8 +1210,8 @@ export function App() {
     cut: { enabled: canDelete && targets.length > 0, hint: 'Select a body', run: () => cutBodies(targets) },
     duplicate: { enabled: canDelete && targets.length > 0, hint: 'Select a body', run: () => duplicateBodies(targets) },
     paste: { enabled: canDelete, hint: 'Finish or cancel the open tool first', run: paste },
-    shape: { enabled: canUseFaceTool, run: () => { select(); setTool({ type: 'shape' }) } },
-    importModel: { enabled: ready, run: () => importSolid() },
+    shape: { enabled: canUseFaceTool, hint: 'Finish or cancel the open tool first', run: () => { select(); setTool({ type: 'shape' }) } },
+    importModel: { enabled: ready, hint: 'Wait for the engine', run: () => importSolid() },
     // After whatever opened it (command search) has closed and let the focus go.
     pushPull: { enabled: canPullFace, hint: 'Select a face', run: () => requestAnimationFrame(() => distanceField.current?.focus()) },
     arrange: { enabled: canTransform && model.bodies.filter((body) => body.visible && !body.empty).length > 1,
@@ -1226,16 +1226,16 @@ export function App() {
       } },
     lineUp: { enabled: ready && !lineUp && !blocksStack(tool) && lineUpItems.length > 1, hint: 'Choose two or more parts',
       run: () => { clearPreview(); setDistance(''); setTool({ type: 'lineUp' }) } },
-    sketch: { enabled: canUseFaceTool, run: () => void openSketch() },
+    sketch: { enabled: canUseFaceTool, hint: 'Finish or cancel the open tool first', run: () => void openSketch() },
     offsetPlane: { enabled: canUseFaceTool, run: () => openFaceTool('offset_plane') },
-    shell: { enabled: canUseFaceTool, run: () => openFaceTool('shell') },
+    shell: { enabled: canUseFaceTool, hint: 'Finish or cancel the open tool first', run: () => openFaceTool('shell') },
     vent: { enabled: canUseFaceTool, run: () => openFaceTool('vent_cut') },
     extrude: { enabled: canUseFaceTool && sketches.length >= 1, hint: 'Draw a sketch first', run: () => openSketchTool('extrude') },
     revolve: { enabled: canUseFaceTool && sketches.length >= 1, hint: 'Draw a sketch first', run: () => openSketchTool('revolve') },
     sweep: { enabled: canUseFaceTool && sketches.length >= 2, hint: 'Draw a profile and a path', run: () => openSketchTool('sweep') },
     loft: { enabled: canUseFaceTool && sketches.length >= 2, hint: 'Draw two profiles', run: () => openSketchTool('loft') },
     path_pattern: { enabled: canUseFaceTool && sketches.length > 0 && patternBodies.length > 0, run: () => openSketchTool('path_pattern') },
-    hole: { enabled: canUseFaceTool, run: () => { setHoleInitial(undefined); openFaceTool('hole') } },
+    hole: { enabled: canUseFaceTool, hint: 'Finish or cancel the open tool first', run: () => { setHoleInitial(undefined); openFaceTool('hole') } },
     // The one part or group chosen, named over in the Bodies list.
     rename: { enabled: ready && idle && renameTarget !== undefined, run: () => setRenaming(renameTarget) },
     // The chosen parts, or the part of the chosen face, or the only part there is.
@@ -1261,7 +1261,7 @@ export function App() {
       setPreview(undefined)
       setTool({ type: 'matchingPart' })
     } },
-    measure: { enabled: canUseFaceTool, run: () => {
+    measure: { enabled: canUseFaceTool, hint: 'Finish or cancel the open tool first', run: () => {
       // On a selected face, that face; with nothing selected, two points on the model (0.2.0's point-to-point).
       setTool({ type: 'measure', kind: selected === undefined ? 'point' : 'face' })
       setMeasurePoints([])
@@ -1270,8 +1270,8 @@ export function App() {
       setError('')
       setMeasurePicks(selected === undefined ? [] : [{ kind: 'face', face: selected }])
     } },
-    move: { enabled: canTransform, run: () => openTransform('move') },
-    rotate: { enabled: canTransform, run: () => openTransform('rotate') },
+    move: { enabled: canTransform, hint: 'Show a body first', run: () => openTransform('move') },
+    rotate: { enabled: canTransform, hint: 'Show a body first', run: () => openTransform('rotate') },
     mirror: { enabled: canTransform, hint: 'Show a body first', run: () => openBodyTool('mirror') },
     rectangularPattern: { enabled: canTransform, hint: 'Show a body first', run: () => openBodyTool('rectangular_pattern') },
     circularPattern: { enabled: canTransform, hint: 'Show a body first', run: () => openBodyTool('circular_pattern') },
@@ -1304,7 +1304,7 @@ export function App() {
     text: { enabled: canUseFaceTool, run: () => openFaceTool('text') },
     faceTexture: { enabled: canUseFaceTool, run: () => openFaceTool('face_texture') },
     settings: { enabled: preferencesLoaded, run: () => setSettingsOpen(true) },
-    printCheck: { enabled: !!model, run: () => setPrintCheck(true) },
+    printCheck: { enabled: !!model, hint: 'Wait for the engine', run: () => setPrintCheck(true) },
     fitClearance: { enabled: true, run: () => setFitPanel(true) },
     slicer: { enabled: ready && !!model?.shape.indices.length, hint: 'Show a body first', run: () => {
       if (revision === undefined) return
@@ -2070,8 +2070,9 @@ export function App() {
                   onSelect={() => exportProject(format)}>Export {format.toUpperCase()}</MenuItem>)}
             </MenuContent>
           </Menu>
-          <Ribbon actions={actions} shortcuts={shortcuts} active={{
-            shape: shapePanel, move: transformKind === 'move', rotate: transformKind === 'rotate', stack, arrange: !!arrange, sectionReplace: !!section, measure: !!measureKind, printCheck,
+          <Ribbon actions={barActions} shortcuts={shortcuts} active={{
+            shape: shapePanel, lineUp, connect: tool?.type === 'connect',
+            join: combining && bodyTool.operation === 'join', subtract: combining && bodyTool.operation === 'cut', intersect: combining && bodyTool.operation === 'intersect', move: transformKind === 'move', rotate: transformKind === 'rotate', stack, arrange: !!arrange, sectionReplace: !!section, measure: !!measureKind, printCheck,
             hole: faceTool === 'hole', thread: faceTool === 'thread', text: faceTool === 'text', faceTexture: faceTool === 'face_texture',
             offsetPlane: faceTool === 'offset_plane', shell: faceTool === 'shell', matchingPart, mirror: bodyTool?.kind === 'mirror',
             rectangularPattern: bodyTool?.kind === 'rectangular_pattern', circularPattern: bodyTool?.kind === 'circular_pattern',
@@ -2081,8 +2082,10 @@ export function App() {
           <IconBtn label={commands.undo.label} shortcut={shortcuts.undo} disabled={!actions.undo.enabled} onClick={actions.undo.run}><Undo2 className="size-4" /></IconBtn>
           <IconBtn label={commands.redo.label} shortcut={shortcuts.redo} disabled={!actions.redo.enabled} onClick={actions.redo.run}><Redo2 className="size-4" /></IconBtn>
           <div className="ml-auto flex items-center gap-1">
-            {model && model.bodies.length > 0 && <ProjectView views={views} onChange={setViews} />}
-            <ViewMenu actions={actions} parallel={preferences.parallel} grid={preferences.grid} snap={preferences.snap} />
+            {/* Too wide for a narrow toolbar: there, the Views menu holds it. */}
+            {model && model.bodies.length > 0 && <div className="@max-[1360px]:hidden"><ProjectView views={views} onChange={setViews} /></div>}
+            <ViewMenu actions={actions} parallel={preferences.parallel} grid={preferences.grid} snap={preferences.snap}
+              views={model?.bodies.length ? views : undefined} onViews={setViews} />
             <IconBtn label={commands.fit.label} shortcut={shortcuts.fit} disabled={!actions.fit.enabled} onClick={actions.fit.run}><Focus className="size-4" /></IconBtn>
             <IconBtn label="Command search" shortcut={shortcuts.search} onClick={() => setSearchOpen(true)}><Search className="size-4" /></IconBtn>
           </div>

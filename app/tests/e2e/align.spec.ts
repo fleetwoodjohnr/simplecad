@@ -132,7 +132,7 @@ test('spacing: even gaps need three; a set gap works from the first, with two', 
 test('a group lines up as one, and replays after the engine restarts', { tag: '@viewport' }, async () => {
   const { page } = await threeParts({ SIMPLECAD_ENGINE_DRILL: '1' })
   await choose(page, 'Box2', 'Box3')
-  await page.getByRole('button', { name: 'Group', exact: true }).click()
+  await page.getByRole('toolbar', { name: 'Selection tools' }).getByRole('button', { name: 'Group', exact: true }).click()
   await expect(bodies(page).getByRole('list', { name: 'Group' })).toBeVisible()
   // A plain click on a member takes the whole group; Box is added to it.
   await bodies(page).getByRole('list', { name: 'Group' }).getByRole('button', { name: 'Box3', exact: true }).click()
