@@ -158,3 +158,30 @@ test('a group lines up as one, and replays after the engine restarts', { tag: '@
   expect(await movedX(page, names.at(-1)!.trim())).toBe('-60')
   await expect(errors(page)).toHaveCount(0)
 })
+
+test('the ribbon Align opens under its button with picture buttons, and stays open while parts are clicked', { tag: '@viewport' }, async () => {
+  const { page } = await threeParts({ SIMPLECAD_WINDOW: '1024x728' })
+  const ribbon = page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('group', { name: 'Arrange', exact: true })
+  const align = ribbon.getByRole('button', { name: 'Align', exact: true })
+  await expect(align).toBeDisabled()
+  await choose(page, 'Box', 'Box2')
+  await align.click()
+  await expect(panel(page)).toBeVisible()
+  const [under, over] = [(await panel(page).boundingBox())!, (await align.boundingBox())!]
+  expect(under.y).toBeGreaterThan(over.y + over.height - 1)
+  // Its right edge at the button's, so it opens over the view and leaves the Bodies list clear.
+  expect(Math.abs(under.x + under.width - over.x - over.width)).toBeLessThan(40)
+  // Every alignment has a picture.
+  for (const name of ['Left', 'Centre in X', 'Right', 'Front', 'Back', 'Bottom', 'Top', 'Space along X']) {
+    await expect(button(page, name).locator('svg')).toHaveCount(1)
+  }
+  if (process.env.ALIGN_SHOTS) await page.screenshot({ path: `${process.env.ALIGN_SHOTS}/ribbon-align.png` })
+  // A third part, Ctrl-clicked in the list, joins in without closing it.
+  await part(page, 'Box3').click({ modifiers: ['ControlOrMeta'] })
+  await expect(moves(page)).toHaveText('Lining up Box, Box2 and Box3.')
+  await button(page, 'Left').click()
+  await expect(history(page)).toHaveCount(7)
+  await page.keyboard.press('Escape')
+  await expect(panel(page)).toHaveCount(0)
+  await expect(errors(page)).toHaveCount(0)
+})

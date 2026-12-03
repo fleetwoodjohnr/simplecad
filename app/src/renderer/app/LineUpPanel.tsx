@@ -1,13 +1,19 @@
 // Align: line the chosen parts up, or space them out. Pointing at a button previews it; a click applies it.
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import {
+  AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignStartHorizontal,
+  AlignStartVertical, AlignVerticalDistributeCenter, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
+  AlignVerticalSpaceAround, Crosshair, type LucideIcon
+} from 'lucide-react'
 import type { LineUpEdit, LineUpOp, LineUpReference } from '@/shared/engine-protocol'
 import { Btn, inputCls, Segmented } from '../ui'
 
-/** Each axis with its three sides, named as faces are. */
-const AXES: { axis: 0 | 1 | 2; name: string; sides: [string, string, string] }[] = [
-  { axis: 0, name: 'X', sides: ['Left', 'Centre', 'Right'] },
-  { axis: 1, name: 'Y', sides: ['Front', 'Centre', 'Back'] },
-  { axis: 2, name: 'Z', sides: ['Bottom', 'Centre', 'Top'] }
+/** Each axis with its three sides, named as faces are, and a picture of each and of spacing along it. The axis colours
+ * are the move arrows'. */
+const AXES: { axis: 0 | 1 | 2; name: string; colour: string; sides: [string, string, string]; pictures: [LucideIcon, LucideIcon, LucideIcon]; spread: LucideIcon }[] = [
+  { axis: 0, name: 'X', colour: 'text-[#e5484d]', sides: ['Left', 'Centre', 'Right'], pictures: [AlignStartVertical, AlignCenterVertical, AlignEndVertical], spread: AlignHorizontalSpaceAround },
+  { axis: 1, name: 'Y', colour: 'text-[#30a46c]', sides: ['Front', 'Centre', 'Back'], pictures: [AlignVerticalJustifyEnd, AlignVerticalJustifyCenter, AlignVerticalJustifyStart], spread: AlignVerticalSpaceAround },
+  { axis: 2, name: 'Z', colour: 'text-[#3e63dd]', sides: ['Bottom', 'Centre', 'Top'], pictures: [AlignEndHorizontal, AlignCenterHorizontal, AlignStartHorizontal], spread: AlignVerticalDistributeCenter }
 ]
 const SIDES = ['min', 'centre', 'max'] as const
 
@@ -35,11 +41,15 @@ export function LineUpPanel({ items, names, moved, orderKnown, busy, onPreview, 
   const fixed = gap.trim() === '' ? undefined : Number(gap)
   const enough = items.length >= 2
   const edit = (ops: LineUpOp[]): LineUpEdit => ({ lineUp: { items, ops, reference: chosen, ...(fixed === undefined ? {} : { gap: fixed }) } })
-  const button = (label: string, text: string, ops: LineUpOp[], unavailable?: string) => (
+  const pointed = useRef<string>(undefined)
+  /** A picture over its caption; `label` names it for tooltips and screen readers. */
+  const button = (label: string, text: string, Picture: LucideIcon, ops: LineUpOp[], unavailable?: string) => (
     <button key={label} type="button" aria-label={label} title={unavailable ?? label} disabled={busy || !enough || !!unavailable}
-      className="h-7 rounded-md border border-border bg-panel px-1.5 text-[12px] font-medium hover:bg-hover disabled:opacity-40"
-      onMouseEnter={() => onPreview(edit(ops))} onFocus={() => onPreview(edit(ops))}
-      onMouseLeave={() => onPreview()} onBlur={() => onPreview()} onClick={() => onApply(edit(ops))}>{text}</button>
+      className="flex h-11 flex-col items-center justify-center gap-0.5 rounded-md border border-border bg-panel px-1 text-[11px] font-medium text-text-2 hover:border-accent hover:bg-accent-soft hover:text-accent-ink disabled:opacity-40 disabled:hover:border-border disabled:hover:bg-panel"
+      // On a move, not on entering: the panel can open under a resting pointer, which previews nothing.
+      onMouseMove={() => { if (pointed.current !== label) { pointed.current = label; onPreview(edit(ops)) } }} onFocus={() => onPreview(edit(ops))}
+      onMouseLeave={() => { pointed.current = undefined; onPreview() }} onBlur={() => onPreview()} onClick={() => onApply(edit(ops))}>
+      <Picture className="size-5" strokeWidth={1.75} aria-hidden />{text}</button>
   )
   const staying = moved ? names.filter((_, i) => !items[i].some((body) => moved.includes(body))) : []
   const moving = moved ? names.filter((_, i) => items[i].some((body) => moved.includes(body))) : []
@@ -57,14 +67,16 @@ export function LineUpPanel({ items, names, moved, orderKnown, busy, onPreview, 
           { value: 'first', label: 'First chosen', title: `${names[0] ?? 'The first chosen'} stays put` },
           { value: 'last', label: 'Last chosen', title: `${names.at(-1) ?? 'The last chosen'} stays put` }]} />
       </div>}
-      {AXES.map(({ axis, name, sides }) => <div key={axis} className="grid grid-cols-[1rem_1fr_1fr_1fr] items-center gap-1">
-        <span className="font-semibold">{name}</span>
-        {sides.map((side, i) => button(side === 'Centre' ? `Centre in ${name}` : side, side, [{ axis, side: SIDES[i] }]))}
-      </div>)}
-      {button('Centres on all three', 'Centres on all three', AXES.map(({ axis }) => ({ axis, side: 'centre' })))}
-      <div className="grid gap-1">Space out
+      <div className="grid grid-cols-[1rem_1fr_1fr_1fr] items-center gap-1">
+        {AXES.map(({ axis, name, colour, sides, pictures }) => [
+          <span key={name} className={`font-semibold ${colour}`}>{name}</span>,
+          ...sides.map((side, i) => button(side === 'Centre' ? `Centre in ${name}` : side, side, pictures[i], [{ axis, side: SIDES[i] }]))
+        ])}
+      </div>
+      {button('Centres on all three', 'Centres on all three', Crosshair, AXES.map(({ axis }) => ({ axis, side: 'centre' })))}
+      <div className="grid gap-1"><span className="font-semibold">Space out</span>
         <div className="grid grid-cols-3 gap-1">
-          {AXES.map(({ axis, name }) => button(`Space along ${name}`, `Along ${name}`, [{ axis, side: 'spread' }], spacing))}
+          {AXES.map(({ axis, name, spread }) => button(`Space along ${name}`, `Along ${name}`, spread, [{ axis, side: 'spread' }], spacing))}
         </div>
         <label className="grid gap-1">Gap (mm)
           <input type="number" step="any" className={`${inputCls} w-full`} placeholder="Even, between the outer two" value={gap}

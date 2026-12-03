@@ -224,6 +224,7 @@ export function CtxSub({ label, icon, children }: { label: ReactNode; icon?: Rea
 export const Pop = Popover.Root
 export const PopTrigger = Popover.Trigger
 export const PopClose = Popover.Close
+export const PopAnchor = Popover.Anchor
 export function PopContent({ children, className, ...p }: ComponentProps<typeof Popover.Content>) {
   return (
     <Popover.Portal>

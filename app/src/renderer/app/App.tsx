@@ -1798,6 +1798,19 @@ export function App() {
       .then(add, (failure: Error) => setError(failure.message))
   }
 
+  // Align opens under its ribbon button, so the parts it lines up stay in sight.
+  const alignPanel = lineUp && model ? <LineUpPanel items={lineUpItems} names={lineUpNames} moved={preview?.moved} orderKnown={orderKnown} busy={busy}
+    onPreview={(edit) => { if (edit && revision !== undefined) livePreview(() => previewLineUp(revision, edit)); else clearPreview() }}
+    onApply={(edit) => {
+      if (revision === undefined) return
+      clearPreview()
+      mutate(() => applyLineUp(revision, edit).catch((failure: Error) => {
+        if (!failure.message.includes('Already lined up')) throw failure
+        setNotice('Already lined up.')
+        return undefined
+      }), false, chosenBodies)
+    }}
+    onStack={() => { clearPreview(); startStack() }} onClose={closeLineUp} /> : undefined
   const toolPanels = <>
             {model && colourTool && revision !== undefined && (() => {
               const first = model.bodies[colourTool.bodies[0]]
@@ -1827,18 +1840,6 @@ export function App() {
               onRemove={(key) => key.startsWith('point:') ? setMeasurePoints((points) => points.filter((_, i) => `point:${i}` !== key))
                 : setMeasurePicks((picks) => picks.filter((pick) => pickKey(pick) !== key))}
               onClose={closeMeasure} />}
-            {lineUp && model && <LineUpPanel items={lineUpItems} names={lineUpNames} moved={preview?.moved} orderKnown={orderKnown} busy={busy}
-              onPreview={(edit) => { if (edit && revision !== undefined) livePreview(() => previewLineUp(revision, edit)); else clearPreview() }}
-              onApply={(edit) => {
-                if (revision === undefined) return
-                clearPreview()
-                mutate(() => applyLineUp(revision, edit).catch((failure: Error) => {
-                  if (!failure.message.includes('Already lined up')) throw failure
-                  setNotice('Already lined up.')
-                  return undefined
-                }), false, chosenBodies)
-              }}
-              onStack={() => { clearPreview(); startStack() }} onClose={closeLineUp} />}
             {stackTool && model && <StackPanel faces={model.shape.faces} names={model.bodies.map((body) => body.name)} moving={stackTool.bodies}
               target={target} onTarget={pickTarget} contact={preview?.contact ?? stackTool.contact} chosen={stackTool.contact !== undefined}
               onAutomatic={() => { setPreview(undefined); setTool({ type: 'stack', bodies: stackTool.bodies }) }}
@@ -2037,7 +2038,8 @@ export function App() {
               onRepair={(replacement) => { if (revision !== undefined) mutate(() => repairInput(revision, { repairStepId: repairStep.id, ...replacement })) }}
               onCancel={() => { setRepairing(undefined); setError('') }} />}
   </>
-  const toolOpen = !!tool || !!missingInput || printCheck || fitPanel
+  // Align's panel is under its ribbon button, not over the view.
+  const toolOpen = (!!tool && !lineUp) || !!missingInput || printCheck || fitPanel
   // Each part's look, with what the open Colour panel would give its parts.
   const looks = model?.bodies.map((body, index) => {
     const own = { color: body.color, opacity: body.opacity }
@@ -2078,7 +2080,7 @@ export function App() {
             rectangularPattern: bodyTool?.kind === 'rectangular_pattern', circularPattern: bodyTool?.kind === 'circular_pattern',
             scale: bodyTool?.kind === 'scale', combine: bodyTool?.kind === 'boolean', split: bodyTool?.kind === 'split',
             fillet: edgeTool?.kind === 'fillet', chamfer: edgeTool?.kind === 'chamfer', hinge, clipJoint: clip, threadedConnection: threadPair
-          }} />
+          }} popover={alignPanel && { id: 'lineUp', content: alignPanel, onClose: closeLineUp }} />
           <IconBtn label={commands.undo.label} shortcut={shortcuts.undo} disabled={!actions.undo.enabled} onClick={actions.undo.run}><Undo2 className="size-4" /></IconBtn>
           <IconBtn label={commands.redo.label} shortcut={shortcuts.redo} disabled={!actions.redo.enabled} onClick={actions.redo.run}><Redo2 className="size-4" /></IconBtn>
           <div className="ml-auto flex items-center gap-1">
@@ -2134,7 +2136,7 @@ export function App() {
               : (measureKind === 'edge' || measureKind === 'vertex') && ready ? pickMeasureEdge
               : (constructionPhase === 'edges' || constructionPhase === 'points') && ready ? pickConstructionEdge : undefined}
             pickedEdges={arrange ? arrange.edges : edgeTool ? edgePicks : hinge ? hingeEdges : measureKind ? measuredEdges : selectedEdge ? selectedEdge.edges : measuredEdges}
-            toolOverlay={toolOpen && (arrange || transformKind || stack || lineUp || tool?.type === 'connect') ? 'dock' : toolOpen}
+            toolOverlay={toolOpen && (arrange || transformKind || stack || tool?.type === 'connect') ? 'dock' : toolOpen}
             overlay={toolOpen ? <section aria-label="Tool" data-tool-panel="" className="grid w-[min(18rem,calc(100vw-16px))] gap-2 overflow-y-auto rounded-xl border border-border bg-elev/95 p-3 text-xs shadow-lg backdrop-blur">{toolPanels}</section>
               : idle && model && (selectedFace || selectedEdge || chosenBodies.length || blocked) ? <div className="grid justify-items-start gap-1.5">
               {blocked && <section aria-label="Part can't change" className="max-w-sm rounded-xl border border-border bg-elev/95 p-2 text-xs shadow-lg backdrop-blur">
