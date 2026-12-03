@@ -261,3 +261,23 @@ export async function pickShape(form: import('@playwright/test').Locator, kind: 
   await tile.click()
   await expect(tile).toHaveAttribute('aria-checked', 'true')
 }
+
+/** How the whole project is drawn: the toolbar's switch, or in a narrow window (CI's), the same choices in the Views menu. */
+export function viewAll(page: Page) {
+  const group = page.getByRole('radiogroup', { name: 'View all parts' })
+  const views = page.getByRole('button', { name: 'Views', exact: true })
+  const inMenu = async <T>(name: string, run: (item: import('@playwright/test').Locator) => Promise<T>) => {
+    await views.click()
+    const result = await run(page.getByRole('menu', { name: 'Views' }).getByRole('menuitemcheckbox', { name, exact: true }))
+    if (await page.getByRole('menu', { name: 'Views' }).isVisible()) await views.click()
+    return result
+  }
+  return {
+    choose: async (name: string) => (await group.isVisible())
+      ? group.getByRole('radio', { name, exact: true }).click()
+      : inMenu(name, (item) => item.click()),
+    expectChosen: async (name: string) => expect.poll(async () => (await group.isVisible())
+      ? group.getByRole('radio', { name, exact: true }).getAttribute('aria-checked')
+      : inMenu(name, (item) => item.getAttribute('aria-checked'))).toBe('true')
+  }
+}

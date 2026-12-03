@@ -1,5 +1,5 @@
 import { Camera } from 'lucide-react'
-import { IconBtn, Menu, MenuCheck, MenuContent, MenuItem, MenuSep, MenuTrigger, Segmented } from '../ui'
+import { IconBtn, Menu, MenuCheck, MenuContent, MenuItem, MenuLabel, MenuSep, MenuTrigger, Segmented } from '../ui'
 import type { ViewMode, Views } from '../viewport/display'
 import { commands, type CommandActions, type CommandId } from './commands'
 
@@ -58,8 +58,9 @@ export function ViewMenu({ actions, parallel, grid, snap, views, onViews }: {
     <MenuTrigger asChild><IconBtn label="Views"><Camera className="size-4" /></IconBtn></MenuTrigger>
     <MenuContent align="end" aria-label="Views">
       {views && onViews && <>
-        {projectModes.map(({ value, title }) => <MenuCheck key={value} checked={(views.all ?? 'own') === value}
-          onCheckedChange={() => onViews({ ...views, all: value === 'own' ? undefined : value })}>{title}</MenuCheck>)}
+        <MenuLabel>View all parts</MenuLabel>
+        {projectModes.map(({ value, label, title }) => <MenuCheck key={value} checked={(views.all ?? 'own') === value} title={title}
+          onCheckedChange={() => onViews({ ...views, all: value === 'own' ? undefined : value })}>{label}</MenuCheck>)}
         <MenuSep />
       </>}
       {sides.map(item)}

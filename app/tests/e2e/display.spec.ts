@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import { addBox, command, errors, expect, launch, more, partAt, scratchDir, test, pickShape } from './helpers'
+import { addBox, command, errors, expect, launch, more, partAt, scratchDir, test, pickShape, viewAll } from './helpers'
 
 const canvas = (page: Page) => page.locator('canvas')
 /** How each shown part is drawn, by index, as the view publishes it. */
@@ -12,7 +12,6 @@ const drawnAs = (page: Page) => expect.poll(async () => JSON.parse((await canvas
 const drawn = async (page: Page) => ((await canvas(page).getAttribute('data-drawn')) ?? '').split(',').map(Number)
 const partList = (page: Page) => page.getByRole('list', { name: 'Bodies', exact: true })
 const part = (page: Page, name: string) => partList(page).getByRole('button', { name, exact: true })
-const view = (page: Page, name: string) => page.getByRole('radiogroup', { name: 'View all parts' }).getByRole('radio', { name, exact: true })
 
 /** Choose nothing: a chosen part is drawn by its move handles. */
 async function chooseNothing(page: Page) {
@@ -51,16 +50,16 @@ test('one part, several or the whole project can be drawn another way, and each 
   await expect(partList(page).locator('li').filter({ hasText: 'Box' }).first()).toContainText('X-ray')
   await expect(page.getByRole('slider', { name: 'X-ray opacity' })).toBeVisible()
 
-  await view(page, 'Wire').click()
+  await viewAll(page).choose('Wire')
   await drawnAs(page).toEqual({ 0: 'wireframe', 1: 'wireframe' })
   expect(await drawn(page)).toEqual([0, 0, 0, 24])
-  await expect(view(page, 'Wire')).toHaveAttribute('aria-checked', 'true')
-  await view(page, 'As set').click()
+  await viewAll(page).expectChosen('Wire')
+  await viewAll(page).choose('As set')
   await drawnAs(page).toEqual({ 0: 'xray', 1: 'edges' })
 
-  await view(page, 'Solid').click()
+  await viewAll(page).choose('Solid')
   await expect.poll(() => drawn(page)).toEqual([24, 0, 0, 0])
-  await view(page, 'As set').click()
+  await viewAll(page).choose('As set')
 
   // Several chosen parts change together.
   await part(page, 'Box').click()
@@ -123,7 +122,7 @@ test('changing views changes nothing in the project: no unsaved mark, no History
   const volume = await page.getByTestId('engine-status').textContent()
   await showAs(page, 'Box', 'Show as X-ray')
   await showAs(page, 'Box2', 'Show as wireframe')
-  for (const name of ['Solid', 'Edges', 'X-ray', 'Wire', 'As set']) await view(page, name).click()
+  for (const name of ['Solid', 'Edges', 'X-ray', 'Wire', 'As set']) await viewAll(page).choose(name)
   await page.getByRole('slider', { name: 'X-ray opacity' }).fill('0.7')
   await expect(page.getByText('Before.scad3', { exact: true })).toBeVisible()
   await expect(page.getByText('Before.scad3 •')).toHaveCount(0)
@@ -139,7 +138,7 @@ test('reopening a project starts its views over', { tag: '@viewport' }, async ()
   const { app, page } = await launch()
   await nested(page)
   await showAs(page, 'Box', 'Show as X-ray')
-  await view(page, 'Wire').click()
+  await viewAll(page).choose('Wire')
   const file = path.join(scratchDir('simplecad-view-'), 'Views.scad3')
   await app.evaluate(({ dialog }, filePath) => {
     dialog.showSaveDialog = async () => ({ filePath, canceled: false })
@@ -150,7 +149,7 @@ test('reopening a project starts its views over', { tag: '@viewport' }, async ()
   await expect(page.getByText('Views.scad3', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'File', exact: true }).click()
   await page.getByRole('menuitem', { name: /^Open/ }).click()
-  await expect(view(page, 'As set')).toHaveAttribute('aria-checked', 'true')
+  await viewAll(page).expectChosen('As set')
   await expect(partList(page)).not.toContainText('X-ray')
   await drawnAs(page).toEqual({ 0: 'edges', 1: 'edges' })
   await expect(errors(page)).toHaveCount(0)

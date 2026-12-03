@@ -3,7 +3,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import { addBox, command, errors, expect, launch, quitCleanly, scratchDir, test } from './helpers'
+import { addBox, command, errors, expect, launch, quitCleanly, scratchDir, test, viewAll } from './helpers'
 
 /** The main modifier is Command on a Mac and Ctrl elsewhere, and the page shows shortcuts as each platform writes them. */
 const mac = process.platform === 'darwin'
@@ -408,18 +408,17 @@ test('a key that types is not taken while typing: Command search on "/" opens fr
 
 test('X-ray, Wireframe and Hide or show parts each run, and run back', { tag: '@viewport' }, async () => {
   const { page } = await launch()
-  const mode = (name: string) => page.getByRole('radiogroup', { name: 'View all parts' }).getByRole('radio', { name })
-  await expect(mode('As set')).toHaveAttribute('aria-checked', 'true')
+  await viewAll(page).expectChosen('As set')
   await command(page, 'X-ray')
-  await expect(mode('X-ray')).toHaveAttribute('aria-checked', 'true')
+  await viewAll(page).expectChosen('X-ray')
   await command(page, 'X-ray')
-  await expect(mode('As set')).toHaveAttribute('aria-checked', 'true')
+  await viewAll(page).expectChosen('As set')
   await command(page, 'Wireframe')
-  await expect(mode('Wire')).toHaveAttribute('aria-checked', 'true')
+  await viewAll(page).expectChosen('Wire')
   await command(page, 'X-ray')
-  await expect(mode('X-ray')).toHaveAttribute('aria-checked', 'true')
+  await viewAll(page).expectChosen('X-ray')
   await command(page, 'X-ray')
-  await expect(mode('As set')).toHaveAttribute('aria-checked', 'true')
+  await viewAll(page).expectChosen('As set')
 
   // Hides the chosen part; the hidden part can be chosen again, and the same command shows it.
   await expect(page.getByRole('button', { name: 'Hide Box', exact: true })).toBeVisible()
