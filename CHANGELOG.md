@@ -3,7 +3,10 @@
 Each version's section is the GitHub release's notes, and what the in-app
 updater shows (`scripts/release_notes.py`).
 
-## Unreleased
+## 0.8.0 (2026-12-03)
+
+An easier-to-use toolbar and tools. Projects from 0.7.0 open and edit in 0.8.0
+unchanged.
 
 - **A fuller toolbar.** The common tools are grouped across the top: Create,
   Modify, Arrange, Combine and Inspect. A tool that can't be used yet is dimmed,

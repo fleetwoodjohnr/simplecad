@@ -79,13 +79,16 @@ sha256sum -c SHA256SUMS --ignore-missing     # macOS: shasum -a 256 -c SHA256SUM
 
 ## Interaction
 
-0.7.0 works the way 0.2.0 did: click what you want to change, then drag it or
-pick a tool from the bar beside it.
+Click what you want to change, then drag it or pick a tool from the bar beside
+it. The common tools are also grouped along the top: Create, Modify, Arrange,
+Combine and Inspect. A dimmed tool's tooltip says what it needs.
 
 ![Three parts box-selected: the bar leads with Arrange](docs/shots/context_bar.png)
 ![An edge rounded by dragging its handle, the radius at the cursor](docs/shots/fillet_drag.png)
 ![Subtract: the kept part tinted, the cutter see-through red, the panel naming both](docs/shots/combine_roles.png)
-![Stack & Place: the part's distances from the face's edges, drawn on the face](docs/shots/stack_guides.png)
+![Stack & Place: the target's six sides laid out flat, and where on the face as a 3 × 3 picture](docs/shots/stack_guides.png)
+![Align: picture buttons for each side and spacing, under the toolbar's Align](docs/shots/align.png)
+![Shape: a shaded picture of every shape](docs/shots/shapes.png)
 ![Connect: one gallery of joints, each with a picture and a sentence](docs/shots/connect.png)
 ![Settings > Controls: every shortcut and mouse button, recorded by pressing it, with clashes named](docs/shots/controls.png)
 ![Measure: the distance between two round sides' axes, from the exact shapes](docs/shots/measure.png)
