@@ -1,7 +1,8 @@
 // Stack & Place: its settings, its panel, and the guides and drag drawn on the target face.
 import type { FaceInfo, PlacementNote, StackSettings, Vec3 } from '@/shared/engine-protocol'
 import { displayLength, type DisplayUnit } from '@/shared/preferences'
-import { Btn, inputCls, More } from '../ui'
+import { CircleDot, Layers, Crosshair } from 'lucide-react'
+import { AnchorGrid, Btn, inputCls, More, Segmented, type Anchor } from '../ui'
 import type { TransformView } from '../viewport/transform'
 import { format, sideName } from './describe'
 
@@ -10,10 +11,21 @@ export const defaultStack: StackSettings = {
   horizontalGap: 0, verticalGap: 0
 }
 
-const SIDES: { side: string; normal: Vec3 }[] = [
-  { side: 'Top', normal: [0, 0, 1] }, { side: 'Left', normal: [-1, 0, 0] }, { side: 'Front', normal: [0, -1, 0] },
-  { side: 'Bottom', normal: [0, 0, -1] }, { side: 'Right', normal: [1, 0, 0] }, { side: 'Back', normal: [0, 1, 0] }
+/** The sides, top first (a Stack's own goes there); `at` is each one's place in the cube laid out flat: row, column. */
+const SIDES: { side: string; normal: Vec3; at: [number, number] }[] = [
+  { side: 'Top', normal: [0, 0, 1], at: [1, 2] }, { side: 'Left', normal: [-1, 0, 0], at: [2, 1] }, { side: 'Front', normal: [0, -1, 0], at: [2, 2] },
+  { side: 'Bottom', normal: [0, 0, -1], at: [3, 2] }, { side: 'Right', normal: [1, 0, 0], at: [2, 3] }, { side: 'Back', normal: [0, 1, 0], at: [2, 4] }
 ]
+
+/** Horizontal and vertical as one of the nine places on a face, and back. */
+const anchorOf = ({ horizontal: h, vertical: v }: StackSettings): Anchor =>
+  (h === 'center' && v === 'center' ? 'center' : v === 'center' ? h : h === 'center' ? v : `${v}_${h}`) as Anchor
+const sidesOf = (anchor: Anchor): Pick<StackSettings, 'horizontal' | 'vertical'> => {
+  const [first, second] = anchor.split('_')
+  if (second) return { vertical: first as StackSettings['vertical'], horizontal: second as StackSettings['horizontal'] }
+  return first === 'top' || first === 'bottom' ? { vertical: first, horizontal: 'center' }
+    : { horizontal: first as StackSettings['horizontal'], vertical: 'center' }
+}
 const along = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 /** The flat face of `body` that faces most nearly `toward` (at least within 8°, unless `any`): of those, the
@@ -48,41 +60,18 @@ export function stackFace(faces: FaceInfo[], body: number, moving: number[]) {
 /** "Box2", "Box2 and Box3", "Box2, Box3 and 2 more". */
 const listed = (names: string[]) => names.length <= 2 ? names.join(' and ') : `${names[0]}, ${names[1]} and ${names.length - 2} more`
 
-function StackOptions({ settings, onChange }: { settings: StackSettings; onChange: (next: StackSettings) => void }) {
-  const number = (key: 'offset' | 'rotation' | 'horizontalGap' | 'verticalGap', label: string) => (
-    <label className="grid min-w-0 gap-1">{label}
-      <input type="number" step="any" className={`${inputCls} w-full`} value={settings[key]}
-        onChange={(e) => onChange({ ...settings, [key]: Number(e.target.value) })} />
-    </label>
-  )
-  return <>
-    <label className="grid gap-1">Placement
-      <select className={inputCls} value={settings.operation}
-        onChange={(e) => onChange({ ...settings, operation: e.target.value as StackSettings['operation'] })}>
-        <option value="stack">Stack</option><option value="center">Center</option><option value="concentric">Concentric</option>
-      </select>
-    </label>
-    {settings.operation !== 'concentric' && <div className="grid grid-cols-2 gap-2">
-      <label className="grid gap-1">Horizontal
-        <select className={inputCls} value={settings.horizontal}
-          onChange={(e) => onChange({ ...settings, horizontal: e.target.value as StackSettings['horizontal'] })}>
-          <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
-        </select>
-      </label>
-      <label className="grid gap-1">Vertical
-        <select className={inputCls} value={settings.vertical}
-          onChange={(e) => onChange({ ...settings, vertical: e.target.value as StackSettings['vertical'] })}>
-          <option value="bottom">Bottom</option><option value="center">Center</option><option value="top">Top</option>
-        </select>
-      </label>
-      {number('horizontalGap', 'Horizontal gap')}
-      {number('verticalGap', 'Vertical gap')}
-    </div>}
-    <div className="grid grid-cols-2 gap-2">{number('offset', 'Offset (mm)')}{number('rotation', 'Rotation (°)')}</div>
-    <label className="flex items-center gap-2"><input type="checkbox" checked={settings.flip}
-      onChange={(e) => onChange({ ...settings, flip: e.target.checked })} />Flip</label>
-  </>
-}
+const number = (settings: StackSettings, onChange: (next: StackSettings) => void, key: 'offset' | 'rotation' | 'horizontalGap' | 'verticalGap', label: string) => (
+  <label className="grid min-w-0 gap-1">{label}
+    <input type="number" step="any" className={`${inputCls} w-full`} value={settings[key]}
+      onChange={(e) => onChange({ ...settings, [key]: Number(e.target.value) })} />
+  </label>
+)
+
+const placements: { value: StackSettings['operation']; label: string; icon: typeof Layers; title: string }[] = [
+  { value: 'stack', label: 'Stack', icon: Layers, title: 'Set it down on the face' },
+  { value: 'center', label: 'Center', icon: Crosshair, title: 'Set it down in the middle of the face' },
+  { value: 'concentric', label: 'Concentric', icon: CircleDot, title: 'Line up round faces on one axis' }
+]
 
 export function StackPanel({ faces, names, moving, target, onTarget, contact, chosen, onAutomatic, settings, onSettings, busy, canPlace, onPlace, onCancel }: {
   faces: FaceInfo[]
@@ -112,19 +101,42 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
     <section aria-label="Stack & Place" className="grid shrink-0 gap-2 text-xs">
       <p role="status" aria-label="What moves" className="break-words">Moving <b>{listed(moving.map((body) => names[body]))}</b>
         {onto ? <> onto <b>{named(onto)}</b></> : '. Click the face to stack onto, or a part in the list.'}</p>
-      {onto && settings.operation !== 'concentric' && <div role="radiogroup" aria-label="Side to stack onto" className="grid grid-cols-3 gap-0.5 rounded-lg bg-hover p-0.5">
-        {sides.map(({ side, normal, face }) => {
-          const on = along(onto.normal, normal) > 0.99
-          return <button key={side} type="button" role="radio" aria-checked={on} disabled={busy || face === undefined}
-            title={face === undefined ? `${names[onto.body]} has no flat face on that side` : undefined}
-            onClick={() => { if (!on && face !== undefined) onTarget(face) }}
-            className={`h-7 rounded-md text-[12px] font-medium text-text-2 disabled:opacity-40 ${on ? 'bg-panel text-text shadow-[0_1px_2px_rgb(0_0_0/0.1)]' : ''}`}>{side}</button>
-        })}
+      <div className="grid gap-1">Placement
+        <Segmented label="Placement" value={settings.operation} onChange={(operation) => onSettings({ ...settings, operation })}
+          options={placements.map(({ value, label, icon: Icon, title }) => ({ value, title,
+            label: <span className="flex items-center gap-1"><Icon className="size-3.5" aria-hidden />{label}</span> }))} />
+      </div>
+      {onto && settings.operation !== 'concentric' && <div className="flex flex-wrap items-start gap-3">
+        <div className="grid gap-1">Side
+          {/* The target part's cube laid out flat, so all six sides show: a click on one stacks onto it. */}
+          <div role="radiogroup" aria-label="Side to stack onto" className="grid grid-cols-[repeat(4,2.6rem)] grid-rows-[repeat(3,1.6rem)] gap-0.5">
+            {sides.map(({ side, normal, face, at: [row, column] }) => {
+              const on = along(onto.normal, normal) > 0.99
+              return <button key={side} type="button" role="radio" aria-checked={on} aria-label={side} disabled={busy || face === undefined}
+                title={face === undefined ? `${names[onto.body]} has no flat face on that side` : side}
+                style={{ gridRow: row, gridColumn: column }}
+                onClick={() => { if (!on && face !== undefined) onTarget(face) }}
+                className={`rounded-[3px] border text-[10px] font-semibold leading-none disabled:opacity-30 ${on ? 'border-accent bg-accent text-white' : 'border-border-strong bg-panel text-text-2 hover:border-accent hover:bg-accent-soft hover:text-accent-ink'}`}>{side}</button>
+            })}
+          </div>
+        </div>
+        <div className="grid gap-1">Where on it
+          <AnchorGrid label="Where on the face" value={anchorOf(settings)} disabled={busy}
+            onChange={(anchor) => onSettings({ ...settings, ...sidesOf(anchor) })} />
+        </div>
+      </div>}
+      {onto && settings.operation !== 'concentric' && <div className="grid grid-cols-2 gap-2">
+        {number(settings, onSettings, 'horizontalGap', 'Horizontal gap')}
+        {number(settings, onSettings, 'verticalGap', 'Vertical gap')}
       </div>}
       {down && <p className="text-text-2">Setting down {named(down)}{chosen ? '' : ' (chosen for you)'}.
         {chosen && <> <button type="button" className="underline" disabled={busy} onClick={onAutomatic}>Choose for me</button></>}
         {!chosen && ' Click another face of a moving part to use it instead.'}</p>}
-      <More><StackOptions settings={settings} onChange={onSettings} /></More>
+      <More>
+        <div className="grid grid-cols-2 gap-2">{number(settings, onSettings, 'offset', 'Offset (mm)')}{number(settings, onSettings, 'rotation', 'Rotation (°)')}</div>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={settings.flip}
+          onChange={(e) => onSettings({ ...settings, flip: e.target.checked })} />Flip</label>
+      </More>
       <div className="panel-actions flex gap-2">
         <Btn size="sm" variant="primary" disabled={!canPlace} onClick={onPlace}>Place</Btn>
         <Btn size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>

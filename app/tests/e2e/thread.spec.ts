@@ -1,6 +1,6 @@
 // Threads on shelled cylinders: a thread the wall can't take is refused and says what to change; one it can take is cut.
 import type { Page } from '@playwright/test'
-import { command, errors, expect, launch, test } from './helpers'
+import { command, errors, expect, launch, test, pickShape } from './helpers'
 
 const history = (page: Page) => page.getByRole('list', { name: 'Model history' }).locator('li')
 
@@ -16,7 +16,7 @@ async function shelledCylinder(radius: string, wall: string) {
   const { page } = launched
   await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('cylinder')
+  await pickShape(shape, 'cylinder')
   await shape.getByLabel('Radius').fill(radius)
   await shape.getByLabel('Height').fill('30')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()

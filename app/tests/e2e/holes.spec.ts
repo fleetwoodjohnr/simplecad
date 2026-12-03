@@ -1,7 +1,7 @@
 // Making holes: a picked face drills at its middle unless the hole is placed elsewhere.
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import { command, errors, expect, launch, partAt, test } from './helpers'
+import { command, errors, expect, launch, partAt, test, pickShape } from './helpers'
 
 const status = (page: Page) => page.getByTestId('engine-status')
 
@@ -12,7 +12,7 @@ async function boxAndCylinder() {
   await expect(status(page)).toContainText('24000 mm³')
   await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('cylinder')
+  await pickShape(shape, 'cylinder')
   await shape.getByLabel('Radius').fill('10')
   await shape.getByLabel('Height').fill('20')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
@@ -255,7 +255,7 @@ test('Hole is offered only where one can be drilled: not on a ball', { tag: '@vi
   await expect(status(page)).toContainText('24000 mm³')
   await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('sphere')
+  await pickShape(shape, 'sphere')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await command(page, 'Move')
   const move = page.getByRole('form', { name: 'Move', exact: true })

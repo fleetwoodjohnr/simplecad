@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
-import { addBox, edgePoints, expect, handleAt, launch, partAt, scratchDir, test, stackOnto } from './helpers'
+import { addBox, edgePoints, expect, handleAt, launch, partAt, scratchDir, test, stackOnto, pickShape } from './helpers'
 
 async function saveAs(app: ElectronApplication, page: Page, name: string) {
   const target = path.join(scratchDir('simplecad-saves-'), name)
@@ -158,7 +158,7 @@ test('a part placed on a face and dragged there saves as an Align step', { tag: 
   const faces = page.getByLabel('Planar face')
   await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('cylinder')
+  await pickShape(shape, 'cylinder')
   await shape.getByLabel('Radius').fill('5 mm')
   await shape.getByLabel('Height').fill('10 mm')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
@@ -189,7 +189,7 @@ test('Matching Part on a flat face saves a threaded Hole', async () => {
   const faces = page.getByLabel('Planar face')
   await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('cylinder')
+  await pickShape(shape, 'cylinder')
   await shape.getByLabel('Radius').fill('10 mm')
   await shape.getByRole('button', { name: 'Create' }).click()
   await faces.selectOption({ label: (await faces.locator('option', { hasText: 'Cylinder · Curved' }).first().innerText()).trim() })

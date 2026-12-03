@@ -194,8 +194,9 @@ export function Viewport(props: Props) {
     grid.material.transparent = true
     grid.material.opacity = 0.45
     scene.add(grid)
-    // X red, Y green, Z blue, from the origin.
-    scene.add(new AxesHelper(25))
+    // X red, Y green, Z blue, from the origin; shown with the grid.
+    const axes = new AxesHelper(25)
+    scene.add(axes)
 
     const body = new Mesh(new BufferGeometry(), new MeshStandardMaterial({
       color: 0x9aa1ab, roughness: 0.7, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
@@ -950,6 +951,7 @@ export function Viewport(props: Props) {
         grown = true
       }
       grid.visible = current.current.showGrid !== false
+      axes.visible = grid.visible
       canvas.dataset.projection = parallelNow ? 'parallel' : 'perspective'
       canvas.dataset.grid = grid.visible ? 'shown' : 'hidden'
       draw()

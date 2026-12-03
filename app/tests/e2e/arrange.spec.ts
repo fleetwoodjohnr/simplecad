@@ -1,6 +1,6 @@
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import { edgePoints, errors, expect, launch, scratchDir, test, command, more } from './helpers'
+import { edgePoints, errors, expect, launch, scratchDir, test, command, more, pickShape } from './helpers'
 
 /** Two small cylinders beside the 40 × 30 × 20 box, chosen in the Bodies list, and Arrange opened on them (as a row, which
  * needs three). */
@@ -10,7 +10,7 @@ async function twoCylinders(page: Page) {
   for (let count = 0; count < 2; count++) {
     await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
     const shape = page.getByRole('form', { name: 'Create shape' })
-    await shape.getByLabel('Shape type').selectOption('cylinder')
+    await pickShape(shape, 'cylinder')
     await shape.getByLabel('Radius').fill('4')
     await shape.getByLabel('Height').fill('6')
     await shape.getByRole('button', { name: 'Create', exact: true }).click()

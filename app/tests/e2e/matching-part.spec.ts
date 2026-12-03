@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { errors, expect, launch, test, command, more } from './helpers'
+import { errors, expect, launch, test, command, more, pickShape } from './helpers'
 
 test('creates a physical nut from an existing shaft thread without choosing the thread again', async () => {
   const { page } = await launch()
@@ -9,7 +9,7 @@ test('creates a physical nut from an existing shaft thread without choosing the 
   await page.getByRole('button', { name: 'Hide Box', exact: true }).click()
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('cylinder')
+  await pickShape(shape, 'cylinder')
   await shape.getByLabel('Radius').fill('15 mm')
   await shape.getByRole('button', { name: 'Create' }).click()
   await expect(status).toContainText('21205.75 mm³')
@@ -52,7 +52,7 @@ test('cuts the matching thread into the bore of an existing tube, as one undoabl
   const create = async (kind: string, fields: Record<string, string>) => {
     await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
     const shape = page.getByRole('form', { name: 'Create shape' })
-    await shape.getByLabel('Shape type').selectOption(kind)
+    await pickShape(shape, kind)
     for (const [label, value] of Object.entries(fields)) await shape.getByLabel(label).fill(value)
     await shape.getByRole('button', { name: 'Create' }).click()
     await expect(shape).toBeHidden()
@@ -130,7 +130,7 @@ test('a shaft and a hole clicked on two parts lead the bar with Thread together,
   const create = async (kind: string, fields: Record<string, string>) => {
     await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
     const shape = page.getByRole('form', { name: 'Create shape' })
-    await shape.getByLabel('Shape type').selectOption(kind)
+    await pickShape(shape, kind)
     for (const [label, value] of Object.entries(fields)) await shape.getByLabel(label, { exact: true }).fill(value)
     await shape.getByRole('button', { name: 'Create' }).click()
     await expect(shape).toBeHidden()
@@ -173,7 +173,7 @@ test('Matching Part on a flat face opens Hole set to a threaded hole that fits t
   await expect(page.getByTestId('engine-status')).toContainText('24000 mm³')
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('cylinder')
+  await pickShape(shape, 'cylinder')
   await shape.getByLabel('Radius').fill('10 mm')
   await shape.getByRole('button', { name: 'Create' }).click()
   const curved = await page.getByLabel('Planar face').locator('option', { hasText: 'Cylinder · Curved' }).first().textContent()

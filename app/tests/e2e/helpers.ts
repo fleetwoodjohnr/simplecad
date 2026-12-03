@@ -228,7 +228,7 @@ export async function partAt(page: Page, index: number): Promise<[number, number
 export async function addBox(page: Page, x: string) {
   await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('box')
+  await pickShape(shape, 'box')
   for (const [label, value] of [['Width', '20'], ['Depth', '20'], ['Height', '10']]) await shape.getByLabel(label).fill(value)
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await command(page, 'Move')
@@ -253,4 +253,11 @@ export async function searchCommand(page: Page, label: string) {
   const search = page.getByRole('dialog', { name: 'Command search' })
   await search.getByLabel('Search commands').fill(label)
   return search.getByRole('button', { name: label, exact: true })
+}
+
+/** Chooses a shape in the Create shape panel by its kind, as the engine names it (box, vent_plate…). */
+export async function pickShape(form: import('@playwright/test').Locator, kind: string) {
+  const tile = form.getByRole('radiogroup', { name: 'Shape type' }).locator(`[data-kind="${kind}"]`)
+  await tile.click()
+  await expect(tile).toHaveAttribute('aria-checked', 'true')
 }

@@ -41,7 +41,7 @@ test('choose a part, Stack, click where it goes: the face to set down is chosen,
   await expect(moves(page)).toHaveText('Moving Box2 onto Box · Top')
   await expect(panel(page)).toContainText('Setting down Box2 · Bottom (chosen for you).')
   await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
-  await expect(panel(page).getByRole('radio', { name: 'Top' })).toHaveAttribute('aria-checked', 'true')
+  await expect(panel(page).getByRole('radio', { name: 'Top', exact: true })).toHaveAttribute('aria-checked', 'true')
   if (process.env.STACK_SHOTS) await page.screenshot({ path: `${process.env.STACK_SHOTS}/onto-top.png` })
 
   // A click on the moving part, where it was, sets that face down instead.
@@ -51,12 +51,12 @@ test('choose a part, Stack, click where it goes: the face to set down is chosen,
   await expect(panel(page)).toContainText('Setting down Box2 · Bottom (chosen for you).')
 
   // Beside it instead: the side facing that way is set down.
-  await panel(page).getByRole('radio', { name: 'Right' }).click()
+  await panel(page).getByRole('radio', { name: 'Right', exact: true }).click()
   await expect(moves(page)).toHaveText('Moving Box2 onto Box · Right')
   await expect(panel(page)).toContainText('Setting down Box2 · Left (chosen for you).')
-  await panel(page).getByRole('radio', { name: 'Bottom' }).click()
+  await panel(page).getByRole('radio', { name: 'Bottom', exact: true }).click()
   await expect(panel(page)).toContainText('Setting down Box2 · Top (chosen for you).')
-  await panel(page).getByRole('radio', { name: 'Top' }).click()
+  await panel(page).getByRole('radio', { name: 'Top', exact: true }).click()
   await expect(place(page)).toBeEnabled()
   await place(page).click()
   await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Stack'])

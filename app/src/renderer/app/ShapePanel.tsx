@@ -1,6 +1,10 @@
 import { useState } from 'react'
 import type { ShapeEdit } from '@/shared/engine-protocol'
-import { Btn, inputCls, useLivePreview, firstField } from '../ui'
+import { Btn, cx, inputCls, useLivePreview, firstField } from '../ui'
+
+/** Each shape's picture, rendered from the real shape by `tests/probes/shape-renders.spec.ts`. */
+const pictures = Object.fromEntries(Object.entries(import.meta.glob<string>('../assets/shapes/*.png', { eager: true, import: 'default' }))
+  .map(([file, url]) => [file.slice(file.lastIndexOf('/') + 1, -'.png'.length), url]))
 
 type Field = [name: string, label: string, initial: number]
 const height = (initial: number): Field => ['height', 'Height', initial]
@@ -65,11 +69,19 @@ export function ShapePanel({ busy, saved, onApply, onPreview, onChange, onCancel
   useLivePreview(JSON.stringify([kind, edits]), !!saved && !busy && hasChanges, () => submit(false))
   return <form aria-label={saved ? `Edit ${saved.name}` : 'Create shape'} className="grid shrink-0 gap-2 text-xs"
     onSubmit={(event) => { event.preventDefault(); submit(true) }}>
-    {!saved && <label className="grid gap-1">Shape type
-      <select className={inputCls} value={kind} disabled={busy} onChange={(event) => { setKind(event.target.value); setEdits({}) }}>
-        {Object.entries(shapes).map(([key, shape]) => <option key={key} value={key}>{shape.label}</option>)}
-      </select>
-    </label>}
+    {!saved && <div role="radiogroup" aria-label="Shape type" className="grid grid-cols-4 gap-1">
+      {Object.entries(shapes).map(([key, shape]) => {
+        const on = key === kind
+        return <button key={key} type="button" role="radio" aria-checked={on} data-kind={key} title={shape.label} disabled={busy}
+          onClick={() => { if (!on) { setKind(key); setEdits({}) } }}
+          className={cx('flex min-w-0 flex-col items-center gap-0.5 rounded-lg border p-1 text-[10.5px] leading-tight disabled:opacity-40',
+            on ? 'border-accent bg-accent-soft font-semibold text-accent-ink' : 'border-transparent text-text-2 hover:border-border-strong hover:bg-hover hover:text-text')}>
+          {pictures[key] ? <img src={pictures[key]} alt="" draggable={false} className="size-11 object-contain" />
+            : <span aria-hidden className="size-11 rounded-md bg-hover" />}
+          <span className="w-full truncate text-center">{shape.label}</span>
+        </button>
+      })}
+    </div>}
     {fields.map(([key, label, initial], index) => <label key={key} className="grid gap-1">{label}
       <input className={inputCls} maxLength={255} value={edits[key] ?? initialText(key, initial)} required disabled={busy}
         {...(index === 0 && saved ? firstField : {})}

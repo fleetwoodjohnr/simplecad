@@ -2,7 +2,7 @@ import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
-import { edgePoints, errors, expect, handleAt, launch, partAt, scratchDir, test, command, more, searchCommand } from './helpers'
+import { edgePoints, errors, expect, handleAt, launch, partAt, scratchDir, test, command, more, searchCommand, pickShape } from './helpers'
 
 type Point = [number, number]
 
@@ -38,14 +38,22 @@ async function handle(page: Page, axis: 'x' | 'y' | 'z'): Promise<Point> {
   return JSON.parse((await canvas.getAttribute('data-handles'))!)[axis]
 }
 
-// 0.6.0's ribbon, as 0.2.0's: what starts a model or looks at it; everything else is beside the selection and in search.
-test('the short ribbon keeps Shape, Sketch, Import, Measure and Print, and the selection bar offers what fits the face', async () => {
+// The ribbon groups the common tools by what they do; the selection bar offers what fits what is chosen.
+test('the ribbon groups the common tools, and the selection bar offers what fits the face', async () => {
   const { page } = await launch()
   await expect(page.getByTestId('engine-status')).toHaveText(/24000 mm³/)
   const toolbar = page.getByRole('toolbar', { name: 'Modeling tools' })
-  for (const group of ['Create', 'Inspect']) await expect(toolbar.getByRole('group', { name: group, exact: true })).toBeVisible()
-  for (const name of ['Shape', 'Sketch', 'Import', 'Measure', 'Print check']) await expect(toolbar.getByRole('button', { name, exact: true })).toBeVisible()
-  await expect(toolbar.getByRole('button', { name: 'Fillet', exact: true })).toHaveCount(0)
+  const groups = { Create: ['Shape', 'Sketch', 'Import'], Modify: ['Move', 'Rotate', 'Scale', 'Hole', 'Fillet', 'Chamfer', 'Shell', 'Split'],
+    Arrange: ['Stack & Place', 'Align', 'Arrange'], Combine: ['Join', 'Subtract', 'Intersect', 'Group'], Inspect: ['Measure', 'Print check'] }
+  for (const [group, names] of Object.entries(groups)) {
+    const box = toolbar.getByRole('group', { name: group, exact: true })
+    await expect(box).toBeVisible()
+    for (const name of names) await expect(box.getByRole('button', { name, exact: true })).toHaveCount(1)
+  }
+  // Nothing chosen: Align and Join wait for two parts.
+  await expect(toolbar.getByRole('button', { name: 'Align', exact: true })).toBeDisabled()
+  await expect(toolbar.getByRole('button', { name: 'Join', exact: true })).toBeDisabled()
+  await expect(toolbar.getByRole('button', { name: 'Move', exact: true })).toBeEnabled()
   await expect(page.getByRole('toolbar', { name: 'Selection tools' })).toHaveCount(0)
 
   await page.getByLabel('Planar face').selectOption({ label: 'Top · 1200 mm²' })
@@ -191,14 +199,14 @@ test('groups bodies from the Bodies list, through undo, a worker restart and reo
     await expect(page.getByTestId('engine-status')).toHaveText(/24000 mm³/)
     await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
     const shape = page.getByRole('form', { name: 'Create shape' })
-    await shape.getByLabel('Shape type').selectOption('cylinder')
+    await pickShape(shape, 'cylinder')
     await shape.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(bodies).toContainText('Cylinder')
 
     await bodies.getByRole('button', { name: 'Box', exact: true }).click()
-    await expect(page.getByRole('button', { name: 'Group', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('toolbar', { name: 'Selection tools' }).getByRole('button', { name: 'Group', exact: true })).toHaveCount(0)
     await bodies.getByRole('button', { name: 'Cylinder', exact: true }).click({ modifiers: ['ControlOrMeta'] })
-    await page.getByRole('button', { name: 'Group', exact: true }).click()
+    await page.getByRole('toolbar', { name: 'Selection tools' }).getByRole('button', { name: 'Group', exact: true }).click()
     const group = bodies.getByRole('list', { name: 'Group' })
     await expect(group.getByRole('button', { name: /^(Box|Cylinder)$/ })).toHaveCount(2)
     // A plain click on a member chooses the whole group.
@@ -418,7 +426,7 @@ test('arrow keys nudge a selected face or chosen body as one exact step, and Esc
   const toolbar = page.getByRole('toolbar', { name: 'Modeling tools' })
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('cylinder')
+  await pickShape(shape, 'cylinder')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(steps).toHaveText(['Box', 'Pull', 'Move', 'Cylinder'])
   const bodies = page.getByRole('list', { name: 'Bodies', exact: true })
@@ -644,7 +652,7 @@ async function addBox(page: Page, x: string) {
   const toolbar = page.getByRole('toolbar', { name: 'Modeling tools' })
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('box')
+  await pickShape(shape, 'box')
   for (const [label, value] of [['Width', '20'], ['Depth', '20'], ['Height', '10']]) await shape.getByLabel(label).fill(value)
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await command(page, 'Move')
@@ -862,7 +870,7 @@ test('a right-drag box takes what it surrounds, or right to left what it touches
   await page.keyboard.down('Shift')
   await page.mouse.click(ax, ay)
   await page.keyboard.up('Shift')
-  await page.getByRole('button', { name: 'Group', exact: true }).click()
+  await page.getByRole('toolbar', { name: 'Selection tools' }).getByRole('button', { name: 'Group', exact: true }).click()
   // The Group step's result resets the selection, so the clicks wait for it.
   await expect(bodies.getByRole('list', { name: 'Group' })).toBeVisible()
   await page.mouse.click(area.x + 6, area.y + 6)
@@ -1249,7 +1257,7 @@ test('Thread is dimmed on a ball and on a flat face, and says why', { tag: '@vie
   const bar = page.getByRole('toolbar', { name: 'Selection tools' })
   await tools.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('sphere')
+  await pickShape(shape, 'sphere')
   await shape.getByLabel('Radius').fill('15')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(shape).toBeHidden()
@@ -1266,7 +1274,7 @@ test('Thread is dimmed on a ball and on a flat face, and says why', { tag: '@vie
   await page.keyboard.press('Escape')
   // A flat face: not a thing to thread either (the bar does not even list it there).
   await tools.getByRole('button', { name: 'Shape', exact: true }).click()
-  await shape.getByLabel('Shape type').selectOption('box')
+  await pickShape(shape, 'box')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(shape).toBeHidden()
   await page.keyboard.press('Escape')

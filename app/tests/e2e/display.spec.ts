@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import { addBox, command, errors, expect, launch, more, partAt, scratchDir, test } from './helpers'
+import { addBox, command, errors, expect, launch, more, partAt, scratchDir, test, pickShape } from './helpers'
 
 const canvas = (page: Page) => page.locator('canvas')
 /** How each shown part is drawn, by index, as the view publishes it. */
@@ -162,7 +162,7 @@ test('a joint tool draws the parts it joins see-through, and every way out gives
   const toolbar = page.getByRole('toolbar', { name: 'Modeling tools' })
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('box')
+  await pickShape(shape, 'box')
   for (const [label, value] of [['Width', '40'], ['Depth', '30'], ['Height', '20']]) await shape.getByLabel(label).fill(value)
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await command(page, 'Move')

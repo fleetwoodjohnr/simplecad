@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ArrangeEdit, ArrangementNote, ArrangePattern, ArrangePatternSettings, ArrangeRow } from '@/shared/engine-protocol'
-import { Btn, Segmented, inputCls, useLivePreview, More } from '../ui'
+import { AnchorGrid, Btn, Segmented, inputCls, useLivePreview, More } from '../ui'
 
 /** What the window is waiting for a click on. */
 export type ArrangeRole = 'target' | 'contact' | 'edges'
 
 const PATTERNS: [ArrangePattern | 'row', string][] = [['grid', 'Grid'], ['linear', 'Linear'], ['radial', 'Radial'],
   ['staggered', 'Staggered'], ['packed', 'Packed'], ['custom', 'Custom'], ['row', 'Row (no face)']]
-const ANCHORS = [['top_left', '↖'], ['top', '↑'], ['top_right', '↗'], ['left', '←'], ['center', '●'], ['right', '→'],
-  ['bottom_left', '↙'], ['bottom', '↓'], ['bottom_right', '↘']] as const
 
 type Text = 'gap' | 'gap_y' | 'margin' | 'inset_left' | 'inset_right' | 'inset_top' | 'inset_bottom' | 'direction' | 'rotation' |
   'radius' | 'start_angle' | 'normal_offset'
@@ -231,11 +229,7 @@ export function ArrangePanel({ busy, names, preset, pattern, target, plate, role
           {check('face_center', 'Turn each to face the centre')}
         </>}
         {s.pattern !== 'radial' && <div className="grid gap-1">Alignment within the boundary
-          <div role="radiogroup" aria-label="Alignment" className="grid w-24 grid-cols-3 gap-0.5">
-            {ANCHORS.map(([value, arrow]) => <button key={value} type="button" role="radio" aria-checked={s.align === value}
-              aria-label={value.replace('_', ' ')} disabled={busy} onClick={() => set({ align: value })}
-              className={`h-7 rounded-md ${s.align === value ? 'bg-panel text-text shadow-[0_1px_2px_rgb(0_0_0/0.1)]' : 'bg-hover text-text-2'}`}>{arrow}</button>)}
-          </div>
+          <AnchorGrid label="Alignment" value={s.align} disabled={busy} onChange={(align) => set({ align })} />
         </div>}
         <div className="font-semibold">Orientation</div>
         {check('orient', 'Stand objects on a flat face')}

@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { edgePoints, errors, expect, launch, scratchDir, test, command, searchCommand, more, stackOnto } from './helpers'
+import { edgePoints, errors, expect, launch, scratchDir, test, command, searchCommand, more, stackOnto, pickShape } from './helpers'
 
 test('patterns a body, edits the count from History in one step, and keeps it through restart and reopen', async () => {
   const scratch = await mkdtemp(path.join(os.tmpdir(), 'simplecad-pattern-'))
@@ -95,7 +95,7 @@ test('combines a cut that consumes its tool, then keeps the tool from History as
   await page.keyboard.press('Escape')
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('cylinder')
+  await pickShape(shape, 'cylinder')
   await shape.getByLabel('Radius').fill('5 mm')
   await shape.getByLabel('Height').fill('12 mm')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
@@ -244,7 +244,7 @@ test('arranges the shown bodies in a row with a fixed gap, and edits the gap fro
   for (let count = 0; count < 2; count++) {
     await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
     const shape = page.getByRole('form', { name: 'Create shape' })
-    await shape.getByLabel('Shape type').selectOption('cylinder')
+    await pickShape(shape, 'cylinder')
     await shape.getByRole('button', { name: 'Create', exact: true }).click()
   }
   await expect(steps).toHaveText(['Box', 'Cylinder', 'Cylinder2'])
@@ -281,7 +281,7 @@ test('sets a cylinder into the top of the box with Section Replace, and edits it
   await expect(status).toHaveText(/24000 mm³/)
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('cylinder')
+  await pickShape(shape, 'cylinder')
   await shape.getByLabel('Radius').fill('5 mm')
   await shape.getByLabel('Height').fill('10 mm')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
@@ -322,7 +322,7 @@ test('pushes a round face out along its radius from the selection bar, and edits
   await page.getByRole('button', { name: 'Hide Box', exact: true }).click()
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('cylinder')
+  await pickShape(shape, 'cylinder')
   await shape.getByLabel('Radius').fill('10 mm')
   await shape.getByLabel('Height').fill('20 mm')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
@@ -395,7 +395,7 @@ test('vents the top of the box from the selection bar, and makes a vent plate fr
 
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('vent_plate')
+  await pickShape(shape, 'vent_plate')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(toolbar.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled({ timeout: 60_000 })
   await expect(steps).toHaveText(['Box', 'Vent', 'Vent2'])
@@ -425,7 +425,7 @@ test('edits a saved Pull and a saved placement from History', async () => {
 
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('cylinder')
+  await pickShape(shape, 'cylinder')
   await shape.getByLabel('Radius').fill('5 mm')
   await shape.getByLabel('Height').fill('10 mm')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
@@ -454,7 +454,7 @@ test('hinges a lid to the box along its top back edge, and edits the knuckles fr
   // A 40 x 30 x 4 lid, 2 mm above the 40 x 30 x 20 box.
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('box')
+  await pickShape(shape, 'box')
   await shape.getByLabel('Height').fill('4')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(steps).toHaveText(['Box', 'Box2'])
@@ -500,7 +500,7 @@ test('joins two boxes with printed connectors, and edits the clearance from Hist
   // A second 40 x 30 x 20 box against the first one's right face.
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('box')
+  await pickShape(shape, 'box')
   for (const [label, value] of [['Width', '40'], ['Depth', '30'], ['Height', '20']]) await shape.getByLabel(label).fill(value)
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await command(page, 'Move')
@@ -588,7 +588,7 @@ test('joins two boxes with a dovetail rail, previews it slid out, edits the rail
   await expect(status).toHaveText(/24000 mm³/)
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('box')
+  await pickShape(shape, 'box')
   for (const [label, value] of [['Width', '40'], ['Depth', '30'], ['Height', '20']]) await shape.getByLabel(label).fill(value)
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await command(page, 'Move')
@@ -652,7 +652,7 @@ test('joins two boxes with snap tabs and with a keyed tab & slot, edits one from
   // A second 40 x 30 x 20 box against the first one's right face.
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('box')
+  await pickShape(shape, 'box')
   for (const [label, value] of [['Width', '40'], ['Depth', '30'], ['Height', '20']]) await shape.getByLabel(label).fill(value)
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await command(page, 'Move')
@@ -719,7 +719,7 @@ test('threads a shaft into the bore of a tube as a matched pair, and edits the c
   const create = async (kind: string, values: [string, string][]) => {
     await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
     const shape = page.getByRole('form', { name: 'Create shape' })
-    await shape.getByLabel('Shape type').selectOption(kind)
+    await pickShape(shape, kind)
     for (const [label, value] of values) await shape.getByLabel(label, { exact: true }).fill(value)
     await shape.getByRole('button', { name: 'Create', exact: true }).click()
   }
@@ -759,7 +759,7 @@ test('deletes a body with the step that made it, from the Bodies list and with t
   for (let count = 0; count < 2; count++) {
     await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
     const shape = page.getByRole('form', { name: 'Create shape' })
-    await shape.getByLabel('Shape type').selectOption('box')
+    await pickShape(shape, 'box')
     for (const [label, value] of [['Width', '10'], ['Depth', '10'], ['Height', '10']]) await shape.getByLabel(label).fill(value)
     await shape.getByRole('button', { name: 'Create', exact: true }).click()
   }
@@ -805,7 +805,7 @@ test('Stack & Place shows its gaps on the face and drags the part, catching flus
   await expect(page.getByTestId('engine-status')).toHaveText(/24000 mm³/)
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('cylinder')
+  await pickShape(shape, 'cylinder')
   await shape.getByLabel('Radius').fill('5 mm')
   await shape.getByLabel('Height').fill('10 mm')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()

@@ -2,7 +2,7 @@ import type { ElectronApplication } from '@playwright/test'
 import path from 'node:path'
 import os from 'node:os'
 import { copyFile, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { errors, expect, launch, quitCleanly, test, command, more, partAt, stackOnto } from './helpers'
+import { errors, expect, launch, quitCleanly, test, command, more, partAt, stackOnto, pickShape } from './helpers'
 
 test('pushes a face in the native worker, rejects an invalid push, and undoes and redoes', { tag: '@viewport' }, async () => {
   const { app, page } = await launch()
@@ -202,7 +202,7 @@ test('models a physical thread on a shaft and undoes it in one step', async () =
   await page.getByRole('button', { name: 'Hide Box', exact: true }).click()
   await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('cylinder')
+  await pickShape(shape, 'cylinder')
   await shape.getByLabel('Radius').fill('15 mm')
   await shape.getByRole('button', { name: 'Create' }).click()
   await expect(status).toContainText('21205.75 mm³')
@@ -491,7 +491,7 @@ test('creates a cylinder from expressions and undoes and redoes creation', async
   await expect(status).toHaveText(/24000 mm³/)
   await page.getByRole('button', { name: 'Shape', exact: true }).click()
   const panel = page.getByRole('form', { name: 'Create shape' })
-  await panel.getByLabel('Shape type').selectOption('cylinder')
+  await pickShape(panel, 'cylinder')
   await panel.getByLabel('Radius').fill('10 mm / 2')
   await panel.getByLabel('Height').fill('12 mm')
   await panel.getByRole('button', { name: 'Create', exact: true }).click()

@@ -1,7 +1,7 @@
 // Measure (brief §15): what the panel reads comes from the exact geometry. Known dimensions: the distance between two
 // parallel faces' planes, hole-to-hole (axis to axis) distance, angles, a ball's radius.
 import type { Page } from '@playwright/test'
-import { command, edgePoints, errors, expect, launch, test } from './helpers'
+import { command, edgePoints, errors, expect, launch, test, pickShape } from './helpers'
 
 const tools = (page: Page) => page.getByRole('toolbar', { name: 'Modeling tools' })
 const panel = (page: Page) => page.getByRole('region', { name: 'Measure' })
@@ -15,7 +15,7 @@ async function measureFaces(page: Page) {
 async function makeShape(page: Page, type: string, fields: Record<string, string>) {
   await tools(page).getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption(type)
+  await pickShape(shape, type)
   for (const [label, value] of Object.entries(fields)) await shape.getByLabel(label).fill(value)
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(shape).toBeHidden()
