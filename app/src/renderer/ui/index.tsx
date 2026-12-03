@@ -413,3 +413,23 @@ export const firstField = {
   autoFocus: true,
   onFocus: (event: { currentTarget: HTMLInputElement }) => event.currentTarget.select()
 }
+
+/** The nine places on a face, row by row from the top left; each is named by its words joined with `_`. */
+export const ANCHORS = ['top_left', 'top', 'top_right', 'left', 'center', 'right', 'bottom_left', 'bottom', 'bottom_right'] as const
+export type Anchor = (typeof ANCHORS)[number]
+
+/** Where on a face, as a picture of the face: a click on one of its nine places chooses it, which shows as a block. */
+export function AnchorGrid({ value, onChange, label, disabled }: { value: string; onChange: (value: Anchor) => void; label: string; disabled?: boolean }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="grid size-[4.5rem] shrink-0 grid-cols-3 rounded-md border-2 border-border-strong bg-hover p-0.5">
+      {ANCHORS.map((place) => {
+        const on = value === place
+        return <button key={place} type="button" role="radio" aria-checked={on} aria-label={place.replace('_', ' ')} title={place.replace('_', ' ')}
+          disabled={disabled} onClick={() => onChange(place)}
+          className="group/anchor flex items-center justify-center rounded-sm hover:bg-accent-soft disabled:opacity-40">
+          <span aria-hidden className={cx('rounded-[2px] transition-all', on ? 'size-3.5 bg-accent' : 'size-1 bg-text-3 group-hover/anchor:size-2 group-hover/anchor:bg-accent')} />
+        </button>
+      })}
+    </div>
+  )
+}
