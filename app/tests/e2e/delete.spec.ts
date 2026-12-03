@@ -2,7 +2,7 @@
 // afterwards the part stays gone with nothing left to repair.
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import { addFirstBox, command, errors, expect, launch, scratchDir, test } from './helpers'
+import { addFirstBox, command, errors, expect, launch, scratchDir, test, pickShape } from './helpers'
 
 const steps = (page: Page) => page.getByRole('list', { name: 'Model history' }).locator('li')
 const partList = (page: Page) => page.getByRole('list', { name: 'Bodies', exact: true })
@@ -25,7 +25,7 @@ async function arranged(page: Page) {
   for (let count = 0; count < 2; count++) {
     await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
     const shape = page.getByRole('form', { name: 'Create shape' })
-    await shape.getByLabel('Shape type').selectOption('cylinder')
+    await pickShape(shape, 'cylinder')
     await shape.getByLabel('Radius').fill('4')
     await shape.getByLabel('Height').fill('6')
     await shape.getByRole('button', { name: 'Create', exact: true }).click()

@@ -3,6 +3,18 @@
 Each version's section is the GitHub release's notes, and what the in-app
 updater shows (`scripts/release_notes.py`).
 
+## Unreleased
+
+- **A fuller toolbar.** The common tools are grouped across the top: Create,
+  Modify, Arrange, Combine and Inspect. A tool that can't be used yet is dimmed,
+  and its tooltip says what it needs.
+- **Align with pictures.** Align opens under its toolbar button. Each alignment
+  and spacing option is a picture with its name, and the panel stays open while
+  you choose parts.
+- **Stack & Place at a glance.** Pick the side from the part's six sides laid
+  out flat, and the place on that face from a 3 × 3 grid.
+- **Shapes with pictures.** The Shape panel shows a shaded picture of each shape.
+
 ## 0.7.0 (2026-12-02)
 
 Long sessions, easier joining, and keys and a mouse you can set. Projects saved

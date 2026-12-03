@@ -1,7 +1,7 @@
 // Connect (brief §6): choose two parts, choose a joint; the faces where they touch are found, shown through X-ray
 // with a colour each, and Cancel leaves everything as it was.
 import type { Page } from '@playwright/test'
-import { addBox, command, errors, expect, launch, test } from './helpers'
+import { addBox, command, errors, expect, launch, test, pickShape } from './helpers'
 
 const history = (page: Page) => page.getByRole('list', { name: 'Model history' }).locator('li')
 const part = (page: Page, name: string) => page.getByRole('list', { name: 'Bodies', exact: true }).getByRole('button', { name, exact: true })
@@ -331,7 +331,7 @@ test('a shaft in a hole is found for a threaded joint', { tag: '@viewport' }, as
   const make = async (type: string, fields: [string, string][]) => {
     await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Shape', exact: true }).click()
     const shape = page.getByRole('form', { name: 'Create shape' })
-    await shape.getByLabel('Shape type').selectOption(type)
+    await pickShape(shape, type)
     for (const [label, value] of fields) await shape.getByLabel(label).fill(value)
     await shape.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(shape).toBeHidden()

@@ -1,6 +1,6 @@
 // Magnetic snapping: points taken from the exact geometry, on parts of any size.
 import type { Page } from '@playwright/test'
-import { command, errors, expect, launch, partAt, test } from './helpers'
+import { command, errors, expect, launch, partAt, test, pickShape } from './helpers'
 
 const canvas = (page: Page) => page.locator('canvas')
 
@@ -25,7 +25,7 @@ test('a part with many faces offers its corners and midpoints like any other', {
   const { page } = await launch({ empty: true })
   await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('polygon_prism')
+  await pickShape(shape, 'polygon_prism')
   await shape.getByLabel('Sides').fill('100')
   await shape.getByLabel('Across flats').fill('60')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
@@ -103,7 +103,7 @@ test('circle centres are exact, and a point picked on a curved face lands on the
   const { page } = await launch({ empty: true })
   await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Shape', exact: true }).click()
   const shape = page.getByRole('form', { name: 'Create shape' })
-  await shape.getByLabel('Shape type').selectOption('cylinder')
+  await pickShape(shape, 'cylinder')
   await shape.getByLabel('Radius').fill('7')
   await shape.getByLabel('Height').fill('12')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
