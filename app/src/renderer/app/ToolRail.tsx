@@ -27,7 +27,7 @@ const railIcons: Partial<Record<CommandId, LucideIcon>> = {
 }
 
 // 32 px, 28 on a short window: the rail fits a 1024 × 728 window without scrolling.
-const button = 'flex size-8 [@media(max-height:780px)]:size-7 shrink-0 items-center justify-center rounded-lg text-text-2 transition-colors duration-100 hover:bg-hover hover:text-text ' +
+const button = 'flex size-8 [@media(max-height:780px)]:size-6.5 shrink-0 items-center justify-center rounded-lg text-text-2 transition-colors duration-100 hover:bg-hover hover:text-text ' +
   'disabled:pointer-events-none disabled:opacity-35 aria-pressed:bg-accent-soft aria-pressed:text-accent-ink'
 
 /** The tooltip sits on a wrapper: a disabled button gets no pointer events, and its reason matters most then. */
@@ -54,7 +54,7 @@ export function ToolRail({ actions, shortcuts, active, onClose }: {
   }
   return (
     <div role="toolbar" aria-label="Modeling tools" aria-orientation="vertical"
-      className="flex w-12 shrink-0 flex-col items-center overflow-y-auto overflow-x-hidden border-r border-border bg-panel py-1 [scrollbar-width:none]">
+      className="flex w-12 shrink-0 flex-col items-center overflow-y-auto overflow-x-hidden border-r border-border bg-panel py-1 [scrollbar-width:thin]">
       {(['undo', 'redo'] as const).map((id) => {
         const Icon = id === 'undo' ? Undo2 : Redo2
         return <Tipped key={id} label={commands[id].label} shortcut={shortcuts[id]}>

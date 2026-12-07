@@ -1,0 +1,166 @@
+// The README's pictures of the 0.9 window, at its default size (1440 x 920). SHOTS=<folder> says where they go; they
+// are looked at before they replace docs/shots.
+//   SHOTS=/tmp/shots npx playwright test -c tests/probes/readme-shots.config.mts
+import { copyFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import type { Page } from '@playwright/test'
+import { addBox, clearSelection, edgePoints, expect, handleAt, launch, partAt, pickShape, scratchDir, test } from '../e2e/helpers'
+
+const out = process.env.SHOTS ?? scratchDir('scad-shots-')
+const shot = async (page: Page, name: string) => {
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: path.join(out, `${name}.png`) })
+}
+const rail = (page: Page) => page.getByRole('toolbar', { name: 'Modeling tools' })
+const tool = (page: Page, name: string) => rail(page).getByRole('button', { name, exact: true }).click()
+const part = (page: Page, name: string) => page.getByRole('list', { name: 'Bodies', exact: true }).getByRole('button', { name, exact: true })
+async function shape(page: Page, kind: string, fields: Record<string, string> = {}) {
+  await tool(page, 'Shape')
+  const form = page.getByRole('form', { name: 'Create shape' })
+  await pickShape(form, kind)
+  for (const [label, value] of Object.entries(fields)) await form.getByLabel(label).fill(value)
+  await form.getByRole('button', { name: 'Create', exact: true }).click()
+  await page.keyboard.press('Escape')
+}
+async function fromMore(page: Page, group: string, label: string) {
+  await rail(page).getByRole('button', { name: `More ${group} tools` }).click()
+  await page.getByRole('menuitem', { name: new RegExp(`^${label}`) }).click()
+}
+
+test('selection_bar: a face chosen, its bar beside it, the part\'s size in the inspector', async () => {
+  const { page } = await launch()
+  await page.getByLabel('Planar face').selectOption({ label: 'Top · 1200 mm²' })
+  await expect(page.getByRole('toolbar', { name: 'Selection tools' })).toBeVisible()
+  await shot(page, 'selection_bar')
+})
+
+test('start: an empty project offers new, open, import and recent projects', async () => {
+  const userData = scratchDir('scad-shots-profile-')
+  const folder = scratchDir('scad-shots-projects-')
+  const names = ['Switch guard', 'Rail mount', 'Bracket']
+  names.forEach((name) => copyFileSync(path.join(__dirname, '../e2e/fixtures/features.scad3'), path.join(folder, `${name}.scad3`)))
+  writeFileSync(path.join(userData, 'recent-projects.json'), JSON.stringify(names.map((name) => path.join(folder, `${name}.scad3`))))
+  const { page } = await launch({ empty: true, userData })
+  await expect(page.getByRole('region', { name: 'Start' })).toBeVisible()
+  await shot(page, 'start')
+})
+
+test('section: the switch guard cut through, its insides shaded', async () => {
+  const { page } = await launch({ empty: true })
+  await shape(page, 'switch_guard')
+  await page.getByRole('button', { name: 'Fit view' }).click()
+  await page.getByRole('button', { name: 'Section view' }).click()
+  await page.getByRole('group', { name: 'Section view' }).getByRole('radio', { name: 'Y' }).click()
+  // The kept half's cut toward the view, so its insides show.
+  await page.getByRole('group', { name: 'Section view' }).getByLabel('Flip').check()
+  await shot(page, 'section')
+})
+
+test('shapes: the Shape panel on the rail, with its profiles', async () => {
+  const { page } = await launch({ empty: true })
+  await tool(page, 'Shape')
+  const form = page.getByRole('form', { name: 'Create shape' })
+  await pickShape(form, 'accessory_rail')
+  await shot(page, 'shapes')
+})
+
+test('stack_guides: Stack & Place in the inspector, the side and the place as pictures', async () => {
+  const { page } = await launch()
+  await addBox(page, '60')
+  await page.getByRole('button', { name: 'Fit view' }).click()
+  await clearSelection(page)
+  const [beside, onTop] = [await partAt(page, 1), await partAt(page, 0)]
+  await tool(page, 'Stack & Place')
+  await page.mouse.click(...beside)
+  await page.mouse.click(...onTop)
+  await expect(page.getByRole('region', { name: 'Tool' })).toContainText('Setting down')
+  await shot(page, 'stack_guides')
+})
+
+test('align: Align in the inspector with three parts chosen', async () => {
+  const { page } = await launch()
+  await addBox(page, '60')
+  await addBox(page, '90')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Clear selection' }).click().catch(() => {})
+  await tool(page, 'Align')
+  for (const name of ['Box', 'Box2', 'Box3']) await part(page, name).click()
+  await page.getByRole('region', { name: 'Align' }).getByRole('button', { name: 'Top', exact: true }).hover()
+  await page.waitForTimeout(600)
+  await page.screenshot({ path: path.join(out, 'align.png') })
+})
+
+test('combine_roles: Subtract, the kept part tinted and the cutter red', async () => {
+  const { page } = await launch()
+  await shape(page, 'cylinder', { Radius: '8 mm', Height: '30 mm' })
+  await tool(page, 'Subtract')
+  await part(page, 'Box').click()
+  await part(page, 'Cylinder').click()
+  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
+  await shot(page, 'combine_roles')
+})
+
+test('context_bar: three parts chosen, the bar for all of them', async () => {
+  const { page } = await launch()
+  await addBox(page, '60')
+  await addBox(page, '90')
+  await page.keyboard.press('Escape')
+  await part(page, 'Box').click()
+  await part(page, 'Box2').click({ modifiers: ['ControlOrMeta'] })
+  await part(page, 'Box3').click({ modifiers: ['ControlOrMeta'] })
+  await shot(page, 'context_bar')
+})
+
+test('connect: the joint gallery for two touching parts', async () => {
+  const { page } = await launch()
+  await addBox(page, '40')
+  await page.keyboard.press('Escape')
+  await part(page, 'Box2').click()
+  if (await part(page, 'Box2').getAttribute('aria-pressed') !== 'true') await part(page, 'Box2').click()
+  await part(page, 'Box').click({ modifiers: ['ControlOrMeta'] })
+  await fromMore(page, 'Combine', 'Connect')
+  await expect(page.getByRole('region', { name: 'Connect' }).getByRole('status', { name: 'What connects' })).toBeVisible()
+  await shot(page, 'connect')
+})
+
+test('measure: how far apart two round sides\' axes are', async () => {
+  const { page } = await launch({ empty: true })
+  await shape(page, 'cylinder', { Radius: '5', Height: '10' })
+  await shape(page, 'cylinder', { Radius: '3', Height: '20' })
+  await tool(page, 'Move')
+  const move = page.getByRole('form', { name: 'Move', exact: true })
+  await move.getByLabel('Body').selectOption({ index: (await move.getByLabel('Body').locator('option').count()) - 1 })
+  await move.getByLabel('X (mm)').fill('30')
+  await move.getByLabel('Y (mm)').fill('40')
+  await move.getByRole('button', { name: 'Apply' }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Fit view' }).click()
+  await tool(page, 'Measure')
+  await page.getByRole('region', { name: 'Measure' }).getByLabel('Measure selection').selectOption('face')
+  await page.getByLabel('Planar face').selectOption({ label: 'Cylinder · Curved · 314.16 mm²' })
+  await page.getByLabel('Planar face').selectOption({ label: 'Cylinder2 · Curved · 376.99 mm²' })
+  await expect(page.getByRole('region', { name: 'Measure' })).toContainText('50 mm')
+  await shot(page, 'measure')
+})
+
+test('fillet_drag: an edge rounded by dragging its handle, the radius at the pointer', async () => {
+  const { page } = await launch()
+  const bar = page.getByRole('toolbar', { name: 'Selection tools' })
+  let found = false
+  for (const [x, y] of await edgePoints(page)) {
+    await page.mouse.click(x, y)
+    if (await bar.getByRole('form', { name: 'Edge finish' }).count() && !(await bar.getByLabel('Pull distance').count())) { found = true; break }
+  }
+  expect(found).toBe(true)
+  const [x, y] = await handleAt(page.getByRole('button', { name: 'Drag to round the edge' }))
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  // Up and to the left: the bar sits below and right of the handle, and the reading at the pointer stays clear of it.
+  await page.mouse.move(x - 30, y - 30, { steps: 6 })
+  await expect(page.getByRole('status', { name: 'Handle reading' })).toContainText(/^R \d/)
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: path.join(out, 'fillet_drag.png') })
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+})

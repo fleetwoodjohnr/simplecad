@@ -9,17 +9,17 @@ and every dimension accepts an expression as readily as a number.
 
 | Area | |
 |---|---|
-| **Make** | Boxes, cylinders and the other basic shapes without sketching; sketches with constraints for extrude, revolve, sweep and loft; 3D text; construction planes, axes and points |
+| **Make** | Boxes, cylinders and the other basic shapes without sketching; sketches with constraints for extrude, revolve, sweep and loft; 3D text; construction planes, axes and points; an accessory rail (Picatinny or Weaver) and slide-switch knob caps and guards, with saved profiles for any shape |
 | **Change** | Click and drag to move or turn; push and pull faces; fillet, chamfer, shell, draft; split, combine, mirror, pattern, scale; face textures and vents; colour and opacity for each part; rename parts; replace a section |
 | **Place** | Stack & Place on a face; Arrange in rows, grids, circles and other patterns |
 | **Join** | Simple, counterbored, countersunk and threaded holes, dragged or typed into place on flat faces and round sides; printable threads and matching parts; clip joints and sliding rails; hinges |
-| **Check** | Measure points, edges, faces and bodies (axis-to-axis hole distance, the distance between parallel faces, angles, radius); print checks; fit and clearance calibration; thread test gauges |
+| **Check** | A section view through the parts; each part's exact size and position, typed to change them; measure points, edges, faces and bodies (axis-to-axis hole distance, the distance between parallel faces, angles, radius); print checks; fit and clearance calibration; thread test gauges |
 | **Files** | `.scad3` projects with full editable history. Imports STEP, B-Rep, IGES, STL, OBJ, 3MF, glTF and OpenSCAD (needs OpenSCAD installed). Exports STEP, STL, OBJ and 3MF; sends to your slicer |
 | **Keeps your work** | Autosave and crash recovery; the geometry engine runs in its own process, so a failed operation does not take the window with it |
 
 What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
-![The bar beside a selected part](docs/shots/selection_bar.png)
+![The window: tools down the left, a chosen face's bar beside it, and the part's exact size, the parts and History on the right](docs/shots/selection_bar.png)
 
 ## Requirements
 
@@ -80,15 +80,19 @@ sha256sum -c SHA256SUMS --ignore-missing     # macOS: shasum -a 256 -c SHA256SUM
 ## Interaction
 
 Click what you want to change, then drag it or pick a tool from the bar beside
-it. The common tools are also grouped along the top: Create, Modify, Arrange,
-Combine and Inspect. A dimmed tool's tooltip says what it needs.
+it. Every tool is also on the rail down the left, grouped as Create, Modify,
+Arrange, Combine and Inspect, with the rest of each group under its More button.
+A tool's settings open at the top of the inspector on the right. A dimmed tool's
+tooltip says what it needs. Press ? for every keyboard shortcut.
 
-![Three parts box-selected: the bar leads with Arrange](docs/shots/context_bar.png)
-![An edge rounded by dragging its handle, the radius at the cursor](docs/shots/fillet_drag.png)
-![Subtract: the kept part tinted, the cutter see-through red, the panel naming both](docs/shots/combine_roles.png)
-![Stack & Place: the target's six sides laid out flat, and where on the face as a 3 × 3 picture](docs/shots/stack_guides.png)
-![Align: picture buttons for each side and spacing, under the toolbar's Align](docs/shots/align.png)
-![Shape: a shaded picture of every shape](docs/shots/shapes.png)
+![Three parts chosen: the bar leads with Arrange, and the inspector gives their size together](docs/shots/context_bar.png)
+![An edge rounded by dragging its handle, the radius beside it](docs/shots/fillet_drag.png)
+![Subtract: the cutter see-through red, the panel naming both parts](docs/shots/combine_roles.png)
+![Stack & Place in the inspector: the target's six sides laid out flat, and where on the face as a 3 × 3 picture](docs/shots/stack_guides.png)
+![Align in the inspector: picture buttons for each side and spacing](docs/shots/align.png)
+![Section view: a switch guard cut through, set from the slider in the view's corner](docs/shots/section.png)
+![Shape: a shaded picture of every shape, in groups, and saved settings for each](docs/shots/shapes.png)
+![The start screen: new, open, import and the projects opened last](docs/shots/start.png)
 ![Connect: one gallery of joints, each with a picture and a sentence](docs/shots/connect.png)
 ![Settings > Controls: every shortcut and mouse button, recorded by pressing it, with clashes named](docs/shots/controls.png)
 ![Measure: the distance between two round sides' axes, from the exact shapes](docs/shots/measure.png)

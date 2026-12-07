@@ -108,3 +108,14 @@ for (const state of states) {
     await expect(errors(page)).toHaveCount(0)
   })
 }
+
+// The Windows and macOS runners' screens shrink the window to about 1024 x 700. Every tool fits there without
+// scrolling (at 28 px buttons it overflowed by 30 px, and the scrollbar was hidden, so Inspect's tools were out of
+// reach with nothing to say so). Shorter windows show a thin scrollbar.
+test('the whole rail fits a 1024 x 700 window', async () => {
+  const { page } = await launch({ env: { SIMPLECAD_WINDOW: '1024x700' } })
+  const rail = page.getByRole('toolbar', { name: 'Modeling tools' })
+  expect(await rail.evaluate((element) => element.scrollHeight <= element.clientHeight)).toBe(true)
+  await expect(rail.getByRole('button', { name: 'More Inspect tools' })).toBeInViewport({ ratio: 1 })
+})
+

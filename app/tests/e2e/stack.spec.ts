@@ -152,6 +152,8 @@ test('from the tool rail with nothing chosen: click the part, then where it goes
   await page.mouse.click(...onTop)
   await expect(moves(page)).toHaveText('Moving Box2 onto Box · Top')
   await expect(panel(page)).toContainText('Setting down Box2 · Bottom (chosen for you).')
+  // All of it fits the inspector's width: with icons on Placement's buttons it scrolled sideways.
+  expect(await page.getByRole('complementary', { name: 'Model inspector' }).evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
   await expect(place(page)).toBeEnabled()
   await place(page).click()
   await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Stack'])

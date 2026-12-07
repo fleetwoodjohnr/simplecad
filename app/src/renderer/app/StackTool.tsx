@@ -2,7 +2,6 @@
 import { useEffect, useState } from 'react'
 import type { FaceInfo, PlacementNote, StackSettings, Vec3 } from '@/shared/engine-protocol'
 import { displayLength, type DisplayUnit } from '@/shared/preferences'
-import { CircleDot, Layers, Crosshair } from 'lucide-react'
 import { AnchorGrid, Btn, inputCls, More, Segmented, type Anchor } from '../ui'
 import type { TransformView } from '../viewport/transform'
 import { format, sideName } from './describe'
@@ -75,15 +74,16 @@ function NumberText({ value, onChange }: { value: number; onChange: (value: numb
 }
 
 const number = (settings: StackSettings, onChange: (next: StackSettings) => void, key: 'offset' | 'rotation' | 'horizontalGap' | 'verticalGap', label: string) => (
-  <label className="grid min-w-0 gap-1">{label}
+  <label className="grid min-w-0 grid-cols-1 gap-1">{label}
     <NumberText value={settings[key]} onChange={(value) => onChange({ ...settings, [key]: value })} />
   </label>
 )
 
-const placements: { value: StackSettings['operation']; label: string; icon: typeof Layers; title: string }[] = [
-  { value: 'stack', label: 'Stack', icon: Layers, title: 'Set it down on the face' },
-  { value: 'center', label: 'Center', icon: Crosshair, title: 'Set it down in the middle of the face' },
-  { value: 'concentric', label: 'Concentric', icon: CircleDot, title: 'Line up round faces on one axis' }
+// Words only: with an icon each, the three were wider than the inspector.
+const placements: { value: StackSettings['operation']; label: string; title: string }[] = [
+  { value: 'stack', label: 'Stack', title: 'Set it down on the face' },
+  { value: 'center', label: 'Center', title: 'Set it down in the middle of the face' },
+  { value: 'concentric', label: 'Concentric', title: 'Line up round faces on one axis' }
 ]
 
 export function StackPanel({ faces, names, moving, target, onTarget, contact, chosen, onAutomatic, settings, onSettings, busy, canPlace, onPlace, onCancel }: {
@@ -118,8 +118,7 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
           {onto ? <> onto <b>{named(onto)}</b></> : '. Click the face to stack onto, or a part in the list.'}</>}</p>
       <div className="grid gap-1">Placement
         <Segmented label="Placement" value={settings.operation} onChange={(operation) => onSettings({ ...settings, operation })}
-          options={placements.map(({ value, label, icon: Icon, title }) => ({ value, title,
-            label: <span className="flex items-center gap-1"><Icon className="size-3.5" aria-hidden />{label}</span> }))} />
+          options={placements} />
       </div>
       {onto && settings.operation !== 'concentric' && <div className="flex flex-wrap items-start gap-3">
         <div className="grid gap-1">Side

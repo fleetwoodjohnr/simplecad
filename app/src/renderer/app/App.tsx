@@ -2277,7 +2277,6 @@ export function App() {
                   {blocked.step.missingInput && <Btn size="sm" disabled={!ready} onClick={() => repairHistoryStep(blocked.step)}>Repair input</Btn>}
                 </div>
               </section>}
-              {error && <p data-testid="selection-error" className="max-w-sm rounded-md bg-elev/95 px-2 py-1 text-xs text-danger shadow">{error}</p>}
               {selectionKinds.length > 0 && !blocked && <ContextBar actions={barActions} kinds={selectionKinds}
                 pull={selectedFace && chosenBodies.length <= 1 ? { distance, canPull: canPullFace, distanceRef: distanceField, onPull: () => pull(value),
                   onDistance: (next) => { setDistance(next); setError('') } } : undefined}

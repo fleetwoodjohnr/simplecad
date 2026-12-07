@@ -1705,3 +1705,38 @@ The request: "ensure all of the features actually work".
   (`build/archive/oracle-0.6.0/scad`) into the scratchpad and checked: PASS. Every original's checksum is unchanged
   before and after.
 
+## 0.9 Phase 6: version 0.9.0, pictures, the gate, 2026-12-06
+
+- **Version** 0.9.0 in `app/package.json` and its lock file, `engine/Cargo.toml` and `Cargo.lock` (only the three crates'
+  version lines), and the metainfo's releases; the CHANGELOG's 0.9.0 notes; `release.test.ts` 7 of 7.
+- **0.7.0's notes** said both that a stray Ctrl+R no longer reloads and that it still does. The fix (`a9d4e32`) came
+  after 0.7.0's version commit but before its tag, so the second line was the stale one and is gone.
+- **The 11 specs not yet run on the new window** (appearance, clipboard, controls, display, engine, history, holes,
+  matching-part, recovery, textures, views): 95 of 96 at 1600x1000. The one failure was a real regression. A hole
+  edited after the view had been moved away left its handles out of sight: Phase 3 had removed 0.8.0's
+  `clearHandles` with the floating-panel code, and it also brought handles that appeared off the view back into it.
+  That part is back (`bringHandles`, for every model handle). After it: holes and connect 17 of 17, and ux, clicks,
+  saves, matching-part, arrange, stack and body-operations 90 of 90.
+- **Found while taking the pictures**: with a target picked, Stack's panel was wider than the inspector (icons on the
+  three Placement buttons, and gap fields that grew past their columns), so the inspector scrolled sideways. The
+  buttons are words only and the fields fit; `stack.spec.ts` now checks nothing in the inspector is wider than it.
+  The Shape panel's "Choose saved settings…" was cut off; it is "Saved settings…".
+- **One copy of an error**: with parts chosen, an error showed beside the selection bar and again in the status bar.
+  It is in the status bar only (a tool's own error stays in its panel).
+- **README pictures** (`tests/probes/readme-shots.spec.ts`, 1440x920, looked at before use): nine retaken in the new
+  window, two new (section view, start screen). `controls.png` kept: its dialog has not changed.
+- **Gate**: `cargo fmt --check`, clippy with `-D warnings`, `cargo test` (243 passed), typecheck, vitest (165),
+  `npm run engine`, `npm run build`. After the last fixes: ux and tools 37 of 37.
+- **The rail at the runners' size**: the Windows and macOS runners' screens shrink the window to about 1024x700
+  (`helpers.ts`). There the rail overflowed by 30 px (by 2 px at 1024x728, so Phase 3's "fits 1024 × 728" was wrong),
+  and its scrollbar was hidden, so Inspect's tools could not be reached and nothing said so. Its buttons are 26 px on
+  a window under 780 px high (28 before), which fits 1024x700, and below about 690 px a thin scrollbar shows.
+  `rail.spec.ts` checks the whole rail fits at 1024x700.
+- **At 1024x700** (`SCAD_WINDOW`), with every fix above: holes, ux, clicks, saves, connect, body-operations, rail,
+  stack, align, features and outcomes, 124 of 124.
+- **Package**: `npm run dist` (version 0.9.0 in the app), then empty, features, accessories and rail against it
+  (`SCAD_PACKAGED=release/linux-unpacked/simplecad`): 13 of 13.
+
+Not done from the plan: Extrude offered on the selection bar after a sketch is saved; the tests at 800x600 (only the
+rail was measured there: it scrolls); collapsing the inspector; a handle on the section plane in the view.
+

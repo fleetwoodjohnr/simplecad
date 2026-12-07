@@ -368,6 +368,28 @@ export function Viewport(props: Props) {
         button.style.top = `${at.y}px`
       }
     }
+    /** Handles that appear outside the view (it had been turned or moved away, then a hole or joint is edited) are
+     * brought into it by sliding the view, once as they appear: not while one is dragged, and not when the user turns
+     * the view afterwards. */
+    let shownHandles = ''
+    const bringHandles = () => {
+      const handles = current.current.handles ?? []
+      const key = handles.map((h) => h.key).join()
+      if (key === shownHandles || handleDrag.current) return
+      shownHandles = key
+      const dots = handles.flatMap((h) => h.at)
+      if (!dots.some((dot) => { const at = toScreen(new Vector3(...dot)); return at.x < 0 || at.x > width || at.y < 0 || at.y > height })) return
+      // Their middle to the view's middle. Depth is measured along the view: the straight-line distance to a point far
+      // off it is much longer, and the view overshot. Dots behind the camera come to the distance the view turns about.
+      const middle = dots.reduce((sum, dot) => sum.add(new Vector3(...dot)), new Vector3()).divideScalar(dots.length)
+      const forward = camera.getWorldDirection(new Vector3())
+      const ahead = middle.clone().sub(camera.position).dot(forward)
+      const by = middle.sub(camera.position.clone().addScaledVector(forward, ahead > 0 ? ahead : camera.position.distanceTo(controls.target)))
+      camera.position.add(by)
+      controls.target.add(by)
+      controls.update()
+      draw()
+    }
     /** Beside the face, clear of the drag handle and inside the view; docked at the bottom without a point. */
     let held: { chosen: string; reach: ReturnType<typeof transform.reach> } | undefined
     const placeBar = (at?: Vector2) => {
@@ -626,6 +648,7 @@ export function Viewport(props: Props) {
         const busy = String(!displayed)
         if (canvas.getAttribute('aria-busy') !== busy) canvas.setAttribute('aria-busy', busy)
         placeHandles()
+        queueMicrotask(bringHandles)
         if (bar.current !== watched) {
           if (watched) sized.unobserve(watched)
           watched = bar.current

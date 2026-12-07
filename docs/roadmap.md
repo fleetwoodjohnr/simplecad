@@ -24,7 +24,7 @@ slide switch's knob cap and guard). Requirements and results are in [specs/test-
 | 3 | Top bar, tool rail, inspector; panels leave the view | done (`fc9eada`) |
 | 4 | Section view, size readout and resize, start screen with recent projects, shortcut sheet | done (`1510f16`) |
 | 5 | Every rail tool and More entry checked in four states; outcome tests; Desktop projects old vs new; docs | done |
-| 6 | Version, changelog, full gate, packages | not started |
+| 6 | Version, changelog, full gate, packages | done but the full window suite and a `release.yml` dry run, which wait to be asked for |
 
 ## Not carried over from the Python app
 

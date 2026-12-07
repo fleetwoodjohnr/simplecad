@@ -140,7 +140,7 @@ export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfi
       <div className="flex gap-1">
         <select aria-label="Profile" className={cx(inputCls, 'min-w-0 flex-1')} value={profile} disabled={busy}
           onChange={(event) => applyProfile(event.target.value)}>
-          <option value="">{offered.length ? 'Choose saved settings…' : 'None saved yet'}</option>
+          <option value="">{offered.length ? 'Saved settings…' : 'None saved yet'}</option>
           {offered.map((each) => <option key={each.name} value={each.name}>{each.name}</option>)}
         </select>
         <Btn type="button" size="sm" disabled={busy} onClick={() => setNaming(naming === undefined ? chosen?.name ?? '' : undefined)}>Save as…</Btn>

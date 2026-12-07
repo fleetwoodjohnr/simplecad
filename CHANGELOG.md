@@ -3,6 +3,39 @@
 Each version's section is the GitHub release's notes, and what the in-app
 updater shows (`scripts/release_notes.py`).
 
+## 0.9.0 (2026-12-06)
+
+A cleaner window, Stack and Align that work from the start, and new things to
+make and check. Projects from 0.8.0 open and edit in 0.9.0 unchanged. A project
+that uses one of the new shapes needs 0.9.0 to rebuild it: 0.8.0 keeps the
+shape as it was saved, or says which step it cannot rebuild.
+
+- **One slim bar and a tool rail.** File, the project's name and the view
+  controls share one bar at the top. The tools run down the left in groups:
+  Create, Modify, Arrange, Combine and Inspect. Each group's More menu holds the
+  rest of its kind, including tools that were only in command search. A dimmed
+  tool says what it needs.
+- **Tools open beside the view.** A tool's settings open at the top of the
+  inspector on the right, above the parts and History, so they never cover the
+  model.
+- **Stack & Place and Align work with nothing chosen.** Open either one from
+  the rail, then click the parts. Before, both stayed dimmed until parts were
+  chosen first. Join, Subtract, Intersect and Connect open the same way.
+- **Section view.** Cut the view through the parts along X, Y or Z to see
+  inside. Nothing in the project changes.
+- **Size and position.** With a part chosen, the inspector shows its exact
+  width, depth and height, and where it is. Type a new size or position to
+  change it; Undo puts it back.
+- **Start screen.** A new, empty project offers New shape, Open, Import and the
+  projects you opened or saved last.
+- **Keyboard shortcuts at a glance.** Press ? to see every shortcut as you have
+  set it.
+- **New shapes for printing.** An accessory rail (Picatinny or Weaver, with
+  your own slot size and spacing), and a knob cap and a guard for a slide
+  switch. Save any shape's settings as a profile and use them again.
+- **Fixed:** Join, Subtract and Intersect now take the parts you click in the
+  parts list, not only in the view.
+
 ## 0.8.0 (2026-12-03)
 
 An easier-to-use toolbar and tools. Projects from 0.7.0 open and edit in 0.8.0
@@ -71,8 +104,7 @@ not open in those versions.
 
 Not done, and known: Undo's 150 ms at 3,000 edits and a timing on native
 Wayland; rebinding Cmd+Z, X, C, V and A on a Mac is not checked (the default
-application menu may take them); Ctrl+R still reloads the window; Linux and
-Windows on ARM have no packages.
+application menu may take them); Linux and Windows on ARM have no packages.
 
 ## 0.6.0 (2026-11-25)
 
