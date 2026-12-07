@@ -217,7 +217,11 @@ export async function command(page: Page, label: string) {
   await search.getByRole('button', { name: label, exact: true }).click()
   // A dialog that stays open once was seen on a CI Mac and not explained: if it does again, say what it held.
   await expect(search).toHaveCount(0).catch(async (error) => {
-    const held = await search.evaluate((dialog) => dialog.outerHTML.slice(0, 1200)).catch(() => 'it had gone')
+    const held = await search.evaluate((dialog) => JSON.stringify({
+      query: dialog.querySelector('input')?.value,
+      results: [...dialog.querySelectorAll('li button')].map((b) => `${b.textContent}${(b as HTMLButtonElement).disabled ? ' (dimmed)' : ''}`),
+      focus: document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName,
+    })).catch(() => 'it had gone')
     throw new Error(`Command search stayed open after choosing "${label}": ${held}\n${String(error)}`)
   })
 }
