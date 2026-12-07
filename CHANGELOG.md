@@ -42,6 +42,8 @@ shape as it was saved, or says which step it cannot rebuild.
   switch. Save any shape's settings as a profile and use them again.
 - **Fixed:** Join, Subtract and Intersect now take the parts you click in the
   parts list, not only in the view.
+- **Security:** the engine's JSON reader is updated to serde_json 1.0.157 for
+  two advisories about reading untrusted JSON (RUSTSEC-2026-0649 and 0650).
 
 ## 0.8.0 (2026-12-03)
 
