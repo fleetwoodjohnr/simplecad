@@ -22,6 +22,7 @@ export const commands = {
   toggleGrid: { label: 'Grid' },
   toggleSnap: { label: 'Snap to steps' },
   toggleSection: { label: 'Section view' },
+  toggleInspector: { label: 'Side panel' },
   clear: { label: 'Clear selection' },
   selectAll: { label: 'Select all', shortcut: 'Mod-A' },
   delete: { label: 'Delete', shortcut: 'Delete' },

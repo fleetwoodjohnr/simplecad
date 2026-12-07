@@ -20,7 +20,7 @@ export function PrintCheckPanel({ findings, busy, onPlate, onFit, onClose }: {
         <div className="min-w-0"><div>{finding.message}</div>{finding.hint && <div className="text-text-2">{finding.hint}</div>}</div>
       </li>)}
     </ul>
-    <div className="flex flex-wrap gap-1">
+    <div className="panel-actions flex flex-wrap gap-1">
       <Btn size="sm" type="button" disabled={busy} title="Sit everything shown on the plate (z = 0)" onClick={() => onPlate('drop')}>Drop all</Btn>
       <Btn size="sm" type="button" disabled={busy} title="Centre everything shown on the build plate" onClick={() => onPlate('center')}>Center all</Btn>
       <Btn size="sm" type="button" disabled={busy} title="Turn each part to its flat lay with the least overhang" onClick={() => onPlate('orient')}>Orient each</Btn>

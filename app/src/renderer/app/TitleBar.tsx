@@ -19,8 +19,8 @@ function useOverlayInset(): number {
   return inset
 }
 
-export function TitleBar({ dark, onToggleTheme, project, dirty, file, view }: {
-  dark: boolean; onToggleTheme: () => void; project: string; dirty: boolean; file: ReactNode; view: ReactNode
+export function TitleBar({ dark, onToggleTheme, project, dirty, file, edit, view }: {
+  dark: boolean; onToggleTheme: () => void; project: string; dirty: boolean; file: ReactNode; edit: ReactNode; view: ReactNode
 }) {
   const isMac = window.simplecad.platform === 'darwin'
   const inset = useOverlayInset()
@@ -34,6 +34,7 @@ export function TitleBar({ dark, onToggleTheme, project, dirty, file, view }: {
         <span className="ml-1 min-w-0 truncate rounded-md px-2 py-1 text-xs text-text-2" title={project}>
           {dirty ? `${project} •` : project}
         </span>
+        <div className="no-drag flex items-center gap-0.5">{edit}</div>
         <div className="h-full flex-1" />
         <div className="no-drag flex items-center gap-0.5">{view}</div>
       </div>

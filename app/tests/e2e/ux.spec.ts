@@ -218,9 +218,9 @@ test('groups bodies from the Bodies list, through undo, a worker restart and reo
     await group.getByRole('button', { name: 'Box', exact: true }).click()
     await expect(group.getByRole('button', { name: 'Cylinder', exact: true })).toHaveAttribute('aria-pressed', 'true')
 
-    await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+    await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
     await expect(group).toHaveCount(0)
-    await toolbar.getByRole('button', { name: 'Redo', exact: true }).click()
+    await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Redo', exact: true }).click()
     await expect(group).toHaveCount(1)
     await page.evaluate(() =>
       (window as unknown as { simplecadDrill: { crashEngine(): Promise<unknown> } }).simplecadDrill.crashEngine().catch(() => {}))
@@ -317,10 +317,10 @@ test('orients a part stood on end to its lowest flat lay and drops it on the pla
   await expect(findings.nth(1)).toHaveText('Sitting on the build plate.')
   await expect(page.getByTestId('engine-status')).toHaveText(/24000 mm³/)
 
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(findings.nth(0)).toHaveText('Fits the Elegoo Centauri Carbon 2: 40.0 x 20.0 x 30.0 mm.')
   // Already in its best lay: nothing to turn, and the history is left alone.
-  await toolbar.getByRole('button', { name: 'Redo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Redo', exact: true }).click()
   await panel.getByRole('button', { name: 'Orient each', exact: true }).click()
   await expect(errors(page)).toHaveText('Every part is already in the best of its six flat lays.')
 })
@@ -367,7 +367,7 @@ test('adds the calibration test print as named pieces in one undoable step', asy
   await expect(bodies).toContainText('Calibration plate')
   await expect(page.getByRole('status', { name: 'Notice' })).toHaveText(/Print both pieces/)
   await expect(errors(page)).toHaveCount(0)
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(bodies).not.toContainText('Calibration')
   await expect(page.getByTestId('engine-status')).toHaveText(/24000 mm³/)
 })
@@ -388,7 +388,7 @@ test('adds the P30 thread gauges as named parts in one undoable step', async () 
   for (const name of ['P30 calibration plug', 'P30 gauge 0.40 mm', 'P30 gauge 0.60 mm', 'P30 gauge 0.80 mm', 'P30 gauge 1.00 mm']) {
     await expect(bodies).toContainText(name)
   }
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(bodies).not.toContainText('P30')
 })
 
@@ -439,8 +439,8 @@ test('arrow keys nudge a selected face or chosen body as one exact step, and Esc
   await bodies.getByRole('button', { name: 'Cylinder', exact: true }).click({ modifiers: ['ControlOrMeta'] })
   await page.keyboard.press('ArrowUp')
   await expect(steps).toHaveText(['Box', 'Pull', 'Move', 'Cylinder', 'Move2', 'Move3'])
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(bodies).not.toContainText('Cylinder')
 })
 
@@ -559,7 +559,7 @@ test('a right click picks the face under it and offers its tools, Edit and Delet
   await page.mouse.click(x, y, { button: 'right' })
   await page.getByRole('menu', { name: 'Face of Box' }).getByRole('menuitem', { name: 'Delete Box' }).click()
   await expect(page.getByRole('list', { name: 'Bodies', exact: true }).getByRole('button', { name: 'Box', exact: true })).toHaveCount(0)
-  await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Undo', exact: true }).click()
+  await page.getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(/24000 mm³/)
 
   // A right drag, even one starting on the model, draws a box: it takes what it surrounds, opens nothing, and leaves
@@ -791,7 +791,7 @@ test('Edit chosen in History while a step runs opens once that step is done', as
   // In one go, so Edit arrives while the Undo still runs.
   await page.evaluate(() => {
     const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!
-    button('[role=toolbar][aria-label="Modeling tools"] [aria-label="Undo"]').click()
+    button('[role=toolbar][aria-label="Project"] [aria-label="Undo"]').click()
     button('[aria-label="Model history"] [aria-label="Edit Box"]').click()
   })
   await expect(status).toContainText('24000 mm³')
@@ -1054,7 +1054,7 @@ test('Bevel turns the edge handle into a bevel; a typed size rounds two Shift-cl
   await expect(page.getByRole('status', { name: 'Handle reading' })).toContainText(/^C \d/)
   await page.mouse.up()
   await expect(steps).toHaveText(['Box', 'Chamfer'])
-  await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Undo', exact: true }).click()
+  await page.getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(/24000 mm³/)
 
   // Two edges: click one, Shift-click another; a typed size previews, and Enter rounds both as one Fillet.
@@ -1162,7 +1162,7 @@ test('Subtract shows the kept part and the cutters, Swap turns them round, and a
   await expect(canvas).toHaveAttribute('data-roles', '')
 
   // Three parts in a box: Subtract is on the bar for them too, the first kept.
-  await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Undo', exact: true }).click()
+  await page.getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(bodies.getByRole('button', { name: 'Box', exact: true })).toHaveCount(1)
   const area = (await canvas.boundingBox())!
   await page.mouse.move(area.x + 6, area.y + 6)

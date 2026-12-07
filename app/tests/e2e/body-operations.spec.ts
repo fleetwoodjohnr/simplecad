@@ -32,9 +32,9 @@ test('patterns a body, edits the count from History in one step, and keeps it th
     await saved.getByRole('button', { name: 'Apply' }).click()
     await expect(status).toHaveText(/48000 mm³/)
     await expect(steps).toHaveText(['Box', 'Rectangular Pattern'])
-    await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+    await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
     await expect(status).toHaveText(/72000 mm³/)
-    await toolbar.getByRole('button', { name: 'Redo', exact: true }).click()
+    await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Redo', exact: true }).click()
     await expect(status).toHaveText(/48000 mm³/)
 
     await page.evaluate(() =>
@@ -80,7 +80,7 @@ test('mirrors and scales a body as single undoable steps', async () => {
   await scale.getByRole('button', { name: 'Apply' }).click()
   await expect(steps).toHaveText(['Box', 'Mirror', 'Scale'])
   await expect(status).toHaveText(/6000 mm³/)
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(/48000 mm³/)
 })
 
@@ -121,7 +121,7 @@ test('combines a cut that consumes its tool, then keeps the tool from History as
   await saved.getByRole('button', { name: 'Apply' }).click()
   await expect(bodies).toContainText('Cylinder')
   await expect(steps).toHaveText(['Box', 'Cylinder', 'Combine'])
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(bodies).not.toContainText('Cylinder')
   await expect(status).toHaveText(new RegExp(`${cut} mm³`))
 })
@@ -147,7 +147,7 @@ test('shells a body through the selected face and edits its wall from History in
   await saved.getByRole('button', { name: 'Apply' }).click()
   await expect(status).toHaveText(/ 7152 mm³/)
   await expect(steps).toHaveText(['Box', 'Shell'])
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(/ 3784 mm³/)
 })
 
@@ -169,7 +169,7 @@ test('fillets every edge of a body, then chamfers one clicked edge and edits it 
   await expect(steps).toHaveText(['Box', 'Fillet'])
   // The box less (1 - π/4) r² along every edge between the rounds, and (1 - π/6) r³ at each corner.
   expect(Math.abs(await volume() - (24000 - (1 - Math.PI / 4) * 4 * (38 + 28 + 18) - 8 * (1 - Math.PI / 6)))).toBeLessThan(0.02)
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(/24000 mm³/)
 
   await command(page, 'Chamfer')
@@ -217,8 +217,8 @@ test('splits a body into two named halves, edits the cut from History, and saves
     await expect(errors(page)).toHaveCount(0)
     await expect(bodies.getByRole('button', { name: /^Box [AB]$/ })).toHaveCount(2)
 
-    await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
-    await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+    await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
+    await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
     await expect(bodies.getByRole('button', { name: 'Box', exact: true })).toHaveCount(1)
     await app.evaluate(({ dialog }, filePath) => {
       dialog.showSaveDialog = async () => ({ filePath, canceled: false })
@@ -267,7 +267,7 @@ test('arranges the shown bodies in a row with a fixed gap, and edits the gap fro
   await saved.getByRole('button', { name: 'Apply' }).click()
   await expect(errors(page)).toHaveCount(0)
   await expect(steps).toHaveText(['Box', 'Cylinder', 'Cylinder2', 'Arrange'])
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await page.getByRole('button', { name: 'Edit Arrange' }).click()
   await expect(page.getByRole('form', { name: 'Arrange' }).getByLabel('Gap')).toHaveValue('5 mm')
 })
@@ -309,7 +309,7 @@ test('sets a cylinder into the top of the box with Section Replace, and edits it
   await saved.getByRole('button', { name: 'Apply' }).click()
   await expect(errors(page)).toHaveCount(0)
   await expect(status).not.toHaveText(new RegExp(` ${set} mm³`))
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(new RegExp(` ${set} mm³`))
 })
 
@@ -340,7 +340,7 @@ test('pushes a round face out along its radius from the selection bar, and edits
   await saved.getByLabel('Radius change (mm)').fill('-3')
   await saved.getByRole('button', { name: 'Apply' }).click()
   await expect(status).toHaveText(/3078.76 mm³/)
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(/9047.79 mm³/)
 })
 
@@ -372,7 +372,7 @@ test('edits a saved Move from History, as one undoable step', async () => {
   await saved.getByRole('button', { name: 'Apply' }).click()
   await expect(steps).toHaveText(['Box', 'Move'])
   await expect.poll(centre).toBe('40, 15, 10 mm')
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect.poll(centre).toBe('30, 15, 10 mm')
 })
 
@@ -397,10 +397,10 @@ test('vents the top of the box from the selection bar, and makes a vent plate fr
   const shape = page.getByRole('form', { name: 'Create shape' })
   await pickShape(shape, 'vent_plate')
   await shape.getByRole('button', { name: 'Create', exact: true }).click()
-  await expect(toolbar.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled({ timeout: 60_000 })
+  await expect(toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true })).toBeEnabled({ timeout: 60_000 })
   await expect(steps).toHaveText(['Box', 'Vent', 'Vent2'])
   await expect(page.getByRole('list', { name: 'Bodies', exact: true })).toContainText('Vent')
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(new RegExp(` ${vented} mm³`))
 })
 
@@ -486,7 +486,7 @@ test('hinges a lid to the box along its top back edge, and edits the knuckles fr
   await saved.getByRole('button', { name: 'Apply' }).click()
   await expect(steps).toHaveText(['Box', 'Box2', 'Move', 'Hinge'])
   await expect(errors(page)).toHaveCount(0)
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await page.getByRole('button', { name: 'Edit Hinge' }).click()
   await expect(page.getByRole('form', { name: 'Hinge' }).getByLabel('Knuckles', { exact: true })).toHaveValue('5')
 })
@@ -530,7 +530,7 @@ test('joins two boxes with printed connectors, and edits the clearance from Hist
   await saved.getByRole('button', { name: 'Apply' }).click()
   await expect(steps).toHaveText(['Box', 'Box2', 'Move', 'Clip Joint'])
   await expect(errors(page)).toHaveCount(0)
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await page.getByRole('button', { name: 'Edit Clip Joint' }).click()
   await expect(page.getByRole('form', { name: 'Clip Joint' }).getByLabel('Clearance', { exact: true })).toHaveValue('0.15')
 })
@@ -564,7 +564,7 @@ test('drafts the side walls of a box, edits the angle from History in one step, 
   await saved.getByRole('button', { name: 'Apply' }).click()
   await expect(status).not.toHaveText(drafted)
   await expect(steps).toHaveText(['Box', 'Draft'])
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(drafted)
 
   const target = path.join(scratchDir('simplecad-draft-'), 'Draft.scad3')
@@ -625,7 +625,7 @@ test('joins two boxes with a dovetail rail, previews it slid out, edits the rail
   await saved.getByRole('button', { name: 'Apply' }).click()
   await expect(status).not.toHaveText(joined)
   await expect(steps).toHaveText(['Box', 'Box2', 'Move', 'Clip Joint'])
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(joined)
 
   const target = path.join(scratchDir('simplecad-rail-'), 'Rail.scad3')
@@ -687,9 +687,9 @@ test('joins two boxes with snap tabs and with a keyed tab & slot, edits one from
   await saved.getByRole('button', { name: 'Apply' }).click()
   await expect(status).not.toHaveText(snapped)
   await expect(steps).toHaveText(['Box', 'Box2', 'Move', 'Clip Joint'])
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(snapped)
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(/ 48000 mm³/)
 
   // A keyed tab & slot, the keys on Box2 this time.
@@ -734,7 +734,7 @@ test('threads a shaft into the bore of a tube as a matched pair, and edits the c
   await page.getByLabel('Planar face').selectOption({ label: 'Tube · Curved · 314.16 mm²' })
   await expect(pair.getByRole('status', { name: 'Threaded faces' })).toContainText('both threads are made together')
   await pair.getByRole('button', { name: 'Apply' }).click()
-  await expect(toolbar.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled({ timeout: 60_000 })
+  await expect(toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true })).toBeEnabled({ timeout: 60_000 })
   await expect(steps).toHaveText(['Box', 'Cylinder', 'Tube', 'Threaded Connection'])
   await expect(errors(page)).toHaveCount(0)
 
@@ -744,7 +744,7 @@ test('threads a shaft into the bore of a tube as a matched pair, and edits the c
   await saved.getByRole('combobox', { name: /^Clearance/ }).selectOption('loose')
   await saved.getByRole('button', { name: 'Apply' }).click()
   await expect(errors(page)).toHaveCount(0)
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await page.getByRole('button', { name: 'Edit Threaded Connection' }).click()
   await expect(page.getByRole('form', { name: 'Threaded Connection' }).getByRole('combobox', { name: /^Clearance/ })).toHaveValue('normal')
 })
@@ -786,9 +786,9 @@ test('deletes a body with the step that made it, from the Bodies list and with t
   await page.getByRole('menuitem', { name: /^Save As/ }).click()
   await expect(page.getByText('Deleted.scad3', { exact: true })).toBeVisible()
 
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(steps).toHaveText(['Box', 'Box3'])
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(steps).toHaveText(['Box', 'Box2', 'Box3'])
   await expect(status).toHaveText(/ 26000 mm³/)
   await expect(errors(page)).toHaveCount(0)

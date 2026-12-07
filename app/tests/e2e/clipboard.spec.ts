@@ -7,7 +7,7 @@ const history = (page: Page) => page.getByRole('list', { name: 'Model history' }
 const partList = (page: Page) => page.getByRole('list', { name: 'Bodies', exact: true })
 const part = (page: Page, name: string) => partList(page).getByRole('button', { name, exact: true })
 const status = (page: Page) => page.getByTestId('engine-status')
-const undo = (page: Page) => page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Undo', exact: true })
+const undo = (page: Page) => page.getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true })
 /** Something else on the clipboard, as another program would leave it. */
 const otherCopy = (app: ElectronApplication) => app.evaluate(({ clipboard }) => clipboard.writeText('a note from elsewhere'))
 

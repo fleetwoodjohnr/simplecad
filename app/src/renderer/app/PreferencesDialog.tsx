@@ -10,13 +10,15 @@ const snapChoices: Record<SnapKind, string> = {
   edge: 'Points on edges', grid: 'Grid points', surface: 'Points on faces'
 }
 
-export function PreferencesDialog({ current, onApply, onClose }: {
+export function PreferencesDialog({ current, onApply, onClose, start = 'general' }: {
+  /** The tab it opens on: the shortcut sheet opens it on Controls. */
+  start?: 'general' | 'controls'
   current: Preferences
   onApply: (preferences: Preferences) => void
   onClose: () => void
 }) {
   const [next, setNext] = useState(current)
-  const [section, setSection] = useState<'general' | 'controls'>('general')
+  const [section, setSection] = useState<'general' | 'controls'>(start)
   const set = (patch: Partial<Preferences>) => setNext((previous) => ({ ...previous, ...patch }))
   // Apply and Cancel sit in the dialog's own footer, which stays while the settings scroll.
   return <Modal title="Settings" open onOpenChange={(open) => { if (!open) onClose() }} footer={<>

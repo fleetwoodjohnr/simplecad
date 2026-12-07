@@ -31,7 +31,7 @@ async function putAway(app: ElectronApplication, page: Page, steps: number, name
     else if (await close.isVisible()) await close.click()
     else if (await page.getByRole('textbox', { name: /^Rename / }).count()) await page.keyboard.press('Escape')
     else if (await history(page).count() > steps) {
-      await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Undo', exact: true }).click()
+      await page.getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
       await expect(history(page)).toHaveCount(steps)
     } else await page.keyboard.press('Escape')
   }
@@ -69,6 +69,11 @@ for (const state of states) {
     const steps = await history(page).count()
     const rail = page.getByRole('toolbar', { name: 'Modeling tools' })
     const silent: string[] = []
+    // Every panel has its sticky row of actions at the bottom (one panel anatomy).
+    const bare: string[] = []
+    const footed = async (name: string) => {
+      if (await opened(app, page, steps) === 'panel' && !await page.locator('[data-tool-panel] .panel-actions').count()) bare.push(name)
+    }
     let [tried, dimmed] = [0, 0]
 
     for (const group of ['Create', 'Modify', 'Arrange', 'Combine', 'Inspect']) {
@@ -82,26 +87,32 @@ for (const state of states) {
         tried++
         await button.click()
         await expect.poll(() => opened(app, page, steps), { timeout: 5000 }).not.toBe('').catch(() => silent.push(name))
+        await footed(name)
         await putAway(app, page, steps, name)
       }
       const more = box.getByRole('button', { name: `More ${group} tools` })
       if (!await more.count()) continue
       await more.click()
       const items = (await page.getByRole('menuitem').evaluateAll((all) => all.map((each) => ({
-        text: each.textContent ?? '', disabled: each.getAttribute('aria-disabled') === 'true' || each.hasAttribute('data-disabled') }))))
+        text: each.textContent ?? '', disabled: each.getAttribute('aria-disabled') === 'true' || each.hasAttribute('data-disabled'),
+        icon: !!each.querySelector('svg') }))))
       await page.keyboard.press('Escape')
-      for (const { text, disabled } of items) {
+      for (const { text, disabled, icon } of items) {
         const label = text.split(' · ')[0].replace(/(Ctrl|⌘|F\d+|Shift).*$/, '').trim()
+        // Each entry has its picture (Vent, Rename and eleven others had none).
+        expect(icon, `${group} › ${label}: an icon`).toBe(true)
         if (disabled) { expect(text, `${label}: a reason`).toContain(' · '); dimmed++; continue }
         tried++
         await choose(page, state.choose)
         await more.click()
         await page.getByRole('menuitem').filter({ hasText: label }).first().click()
         await expect.poll(() => opened(app, page, steps), { timeout: 5000 }).not.toBe('').catch(() => silent.push(`${group} › ${label}`))
+        await footed(`${group} › ${label}`)
         await putAway(app, page, steps, label)
       }
     }
     expect(silent, 'tools that did nothing').toEqual([])
+    expect(bare, 'panels without their actions row').toEqual([])
     // All 17 on the rail and 34 in the More menus were tried or said why not.
     console.log(`${state.name}: ${tried} opened, ${dimmed} dimmed with a reason`)
     expect(tried + dimmed).toBe(51)
@@ -111,11 +122,14 @@ for (const state of states) {
 
 // The Windows and macOS runners' screens shrink the window to about 1024 x 700. Every tool fits there without
 // scrolling (at 28 px buttons it overflowed by 30 px, and the scrollbar was hidden, so Inspect's tools were out of
-// reach with nothing to say so). Shorter windows show a thin scrollbar.
-test('the whole rail fits a 1024 x 700 window', async () => {
-  const { page } = await launch({ env: { SIMPLECAD_WINDOW: '1024x700' } })
-  const rail = page.getByRole('toolbar', { name: 'Modeling tools' })
-  expect(await rail.evaluate((element) => element.scrollHeight <= element.clientHeight)).toBe(true)
-  await expect(rail.getByRole('button', { name: 'More Inspect tools' })).toBeInViewport({ ratio: 1 })
-})
+// reach with nothing to say so). Shorter windows than 800 x 600 show a thin scrollbar.
+// With Undo and Redo in the top bar and 24 px buttons on a window up to 640 px high, it fits 800 x 600 too.
+for (const size of ['1024x700', '800x600']) {
+  test(`the whole rail fits a ${size.replace('x', ' x ')} window`, async () => {
+    const { page } = await launch({ env: { SIMPLECAD_WINDOW: size } })
+    const rail = page.getByRole('toolbar', { name: 'Modeling tools' })
+    expect(await rail.evaluate((element) => element.scrollHeight <= element.clientHeight)).toBe(true)
+    await expect(rail.getByRole('button', { name: 'More Inspect tools' })).toBeInViewport({ ratio: 1 })
+  })
+}
 

@@ -205,6 +205,13 @@ test('Align from the tool rail opens with nothing chosen, in the inspector, and 
   await part(page, 'Box3').click()
   await expect(moves(page)).toHaveText('Lining up Box and Box2.')
   await part(page, 'Box3').click()
+  // Each chosen part is a chip, and its × leaves it out as a second click does.
+  const chips = panel(page).getByRole('list', { name: 'Chosen parts' }).getByRole('listitem')
+  await expect(chips).toHaveText(['Box', 'Box2', 'Box3'])
+  await panel(page).getByRole('button', { name: 'Leave Box3 out' }).click()
+  await expect(moves(page)).toHaveText('Lining up Box and Box2.')
+  await expect(chips).toHaveText(['Box', 'Box2'])
+  await part(page, 'Box3').click()
   await button(page, 'Left').click()
   await expect(history(page)).toHaveCount(7)
   expect(await movedX(page, 'Move3')).toBe('-60')

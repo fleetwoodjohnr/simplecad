@@ -3,8 +3,9 @@
 // lit, and its button closes it.
 import type { ReactNode } from 'react'
 import {
-  ArrowUpFromLine, ChevronRight, ClipboardCheck, Cylinder, FileInput, FlipHorizontal2, Grid2x2, Layers2, Redo2, Rotate3d, RotateCw,
-  Ruler, Shapes, Undo2, Waypoints, type LucideIcon
+  ChevronRight, ClipboardCheck, Cylinder, FileInput, FlipHorizontal2, Grid2x2, Redo2, Rotate3d,
+  Ruler, Shapes, Undo2, Wind, TextCursorInput, ArrowDownUp, Replace, Axis3d, SeparatorHorizontal, Route,
+  RotateCcwSquare, Triangle, Dot, Tangent, DoorOpen, Nut, type LucideIcon
 } from 'lucide-react'
 import { Menu, MenuContent, MenuItem, MenuTrigger, Tip, cx } from '../ui'
 import { commands, type CommandActions, type CommandId } from './commands'
@@ -22,17 +23,35 @@ const groups: { group: string; tools: CommandId[]; more: CommandId[] }[] = [
   { group: 'Inspect', tools: ['measure', 'printCheck'], more: ['fitClearance'] }
 ]
 const railIcons: Partial<Record<CommandId, LucideIcon>> = {
-  ...icons, shape: Shapes, importModel: FileInput, printCheck: ClipboardCheck, extrude: ArrowUpFromLine, revolve: RotateCw, sweep: Waypoints,
-  loft: Layers2, mirror: FlipHorizontal2, rectangularPattern: Grid2x2, circularPattern: Rotate3d, fitClearance: Ruler, draft: Cylinder
+  ...icons, shape: Shapes, importModel: FileInput, printCheck: ClipboardCheck,
+  mirror: FlipHorizontal2, rectangularPattern: Grid2x2, circularPattern: Rotate3d, fitClearance: Ruler, draft: Cylinder,
+  // Every More entry has a picture too, so the menus read as lists of tools rather than of words.
+  vent: Wind, rename: TextCursorInput, pushPull: ArrowDownUp, sectionReplace: Replace, axis: Axis3d, midplane: SeparatorHorizontal,
+  path_pattern: Route, planeAtAngle: RotateCcwSquare, planeThroughPoints: Triangle, point: Dot, tangentPlane: Tangent, hinge: DoorOpen,
+  threadedConnection: Nut
 }
 
-// 32 px, 28 on a short window: the rail fits a 1024 × 728 window without scrolling.
-const button = 'flex size-8 [@media(max-height:780px)]:size-6.5 shrink-0 items-center justify-center rounded-lg text-text-2 transition-colors duration-100 hover:bg-hover hover:text-text ' +
+// 32 px; 26 on a window up to 780 px high, 24 up to 640: the whole rail fits 1024 × 700 and 800 × 600 without scrolling
+// (a thin scrollbar below that).
+const button = 'flex size-8 [@media(min-height:641px)_and_(max-height:780px)]:size-6.5 [@media(max-height:640px)]:size-6 shrink-0 items-center justify-center rounded-lg text-text-2 transition-colors duration-100 hover:bg-hover hover:text-text ' +
   'disabled:pointer-events-none disabled:opacity-35 aria-pressed:bg-accent-soft aria-pressed:text-accent-ink'
 
 /** The tooltip sits on a wrapper: a disabled button gets no pointer events, and its reason matters most then. */
-const Tipped = ({ label, shortcut, children }: { label: string; shortcut?: string; children: ReactNode }) =>
-  <Tip label={label} shortcut={shortcut} side="right"><span className="inline-flex">{children}</span></Tip>
+const Tipped = ({ label, shortcut, children, side = 'right' }: { label: string; shortcut?: string; children: ReactNode; side?: 'right' | 'bottom' }) =>
+  <Tip label={label} shortcut={shortcut} side={side}><span className="inline-flex">{children}</span></Tip>
+
+/** Undo and Redo, in the top bar beside the project's name (as the plan had it; they began in the rail). */
+export function UndoRedo({ actions, shortcuts }: { actions: CommandActions; shortcuts: Record<CommandId, string> }) {
+  return <>{(['undo', 'redo'] as const).map((id) => {
+    const Icon = id === 'undo' ? Undo2 : Redo2
+    return <Tipped key={id} label={commands[id].label} shortcut={shortcuts[id]} side="bottom">
+      <button type="button" aria-label={commands[id].label} disabled={!actions[id].enabled} onClick={actions[id].run}
+        className="flex size-7 items-center justify-center rounded-md text-text-2 hover:bg-hover hover:text-text disabled:pointer-events-none disabled:opacity-35">
+        <Icon className="size-4" aria-hidden />
+      </button>
+    </Tipped>
+  })}</>
+}
 
 export function ToolRail({ actions, shortcuts, active, onClose }: {
   actions: CommandActions; shortcuts: Record<CommandId, string>; active: Partial<Record<CommandId, boolean>>
@@ -55,21 +74,13 @@ export function ToolRail({ actions, shortcuts, active, onClose }: {
   return (
     <div role="toolbar" aria-label="Modeling tools" aria-orientation="vertical"
       className="flex w-12 shrink-0 flex-col items-center overflow-y-auto overflow-x-hidden border-r border-border bg-panel py-1 [scrollbar-width:thin]">
-      {(['undo', 'redo'] as const).map((id) => {
-        const Icon = id === 'undo' ? Undo2 : Redo2
-        return <Tipped key={id} label={commands[id].label} shortcut={shortcuts[id]}>
-          <button type="button" aria-label={commands[id].label} disabled={!actions[id].enabled} onClick={actions[id].run} className={button}>
-            <Icon className="size-4" aria-hidden />
-          </button>
-        </Tipped>
-      })}
       {groups.map(({ group, tools, more }) => (
-        <div key={group} role="group" aria-label={group} className="mt-1 flex flex-col items-center border-t border-border pt-1">
+        <div key={group} role="group" aria-label={group} className="flex flex-col items-center border-border [&:not(:first-child)]:mt-1 [&:not(:first-child)]:border-t [&:not(:first-child)]:pt-1">
           {tools.map(tool)}
           {more.length > 0 && <Menu>
             <Tipped label={`More ${group.toLowerCase()} tools`}>
               <MenuTrigger asChild>
-                <button type="button" aria-label={`More ${group} tools`} className={cx(button, 'h-4 [@media(max-height:780px)]:h-4 text-text-3')}>
+                <button type="button" aria-label={`More ${group} tools`} className={cx(button, 'h-4 [@media(min-height:641px)_and_(max-height:780px)]:h-4 [@media(max-height:640px)]:h-3.5 text-text-3')}>
                   <ChevronRight className="size-3.5" aria-hidden />
                 </button>
               </MenuTrigger>

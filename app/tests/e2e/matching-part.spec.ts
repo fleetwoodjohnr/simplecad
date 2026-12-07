@@ -36,9 +36,9 @@ test('creates a physical nut from an existing shaft thread without choosing the 
   const combined = await status.textContent()
   expect(Number(combined?.match(/([\d.]+) mm³/)?.[1])).toBeGreaterThan(Number(shaft?.match(/([\d.]+) mm³/)?.[1]) + 1000)
 
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(shaft!)
-  await toolbar.getByRole('button', { name: 'Redo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Redo', exact: true }).click()
   await expect(status).toHaveText(combined!)
 })
 
@@ -80,11 +80,11 @@ test('cuts the matching thread into the bore of an existing tube, as one undoabl
   await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread', 'Tube', 'Matching Thread'])
   await expect(errors(page)).toHaveCount(0)
   await expect(status).not.toHaveText(before!)
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(before!)
 
   // History edits the thread's fit in place, as one step.
-  await toolbar.getByRole('button', { name: 'Redo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Redo', exact: true }).click()
   await expect(status).not.toHaveText(before!)
   const cut = (await status.textContent())!
   await page.getByRole('button', { name: 'Edit Matching Thread' }).click()
@@ -96,7 +96,7 @@ test('cuts the matching thread into the bore of an existing tube, as one undoabl
   await expect(status).not.toHaveText(cut)
   await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread', 'Tube', 'Matching Thread'])
   await expect(errors(page)).toHaveCount(0)
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toHaveText(cut)
 })
 

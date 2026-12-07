@@ -20,7 +20,7 @@ export function Tip({ label, shortcut, children, side = 'bottom', open }: { labe
     <Tooltip.Root open={open}>
       <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
       <Tooltip.Portal>
-        <Tooltip.Content side={side} sideOffset={6} className="pop-in pointer-events-none z-[100] flex items-center gap-2 rounded-md bg-[#1c1c22] px-2 py-1 text-[11.5px] font-medium text-white shadow-lg dark:bg-[#f0f0f3] dark:text-[#18181b]">
+        <Tooltip.Content side={side} sideOffset={6} className="pop-in pointer-events-none z-[100] flex items-center gap-2 rounded-md bg-tip px-2 py-1 text-[11.5px] font-medium text-tip-fg shadow-lg">
           {label}
           {shortcut && <span className="opacity-55">{formatShortcut(shortcut)}</span>}
         </Tooltip.Content>

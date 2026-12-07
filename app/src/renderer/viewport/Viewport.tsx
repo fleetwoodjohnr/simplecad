@@ -410,11 +410,17 @@ export function Viewport(props: Props) {
       const reach = transform.reach()
       if (reach || held?.chosen !== chosen) held = { chosen, reach }
       const gizmo = held.reach
+      // The other shown parts' points (their top faces' middles): in a small window the bar above one part covered the
+      // next, so a Shift-click on it hit the bar.
+      const others = (tops?.points ?? []).filter(([index]) => !current.current.chosen?.includes(index)).map(([, point]) => {
+        const v = point.clone().project(camera)
+        return new Vector2((v.x + 1) / 2 * width, (1 - v.y) / 2 * height)
+      })
       let x: number, y: number
       if (gizmo && gizmo.x >= 0 && gizmo.x <= width && gizmo.y >= 0 && gizmo.y <= height) {
         x = clamp(gizmo.x - w / 2, width - w)
-        const clear = (top: number) => top >= 8 && top + h <= floor - 8 &&
-          !(at && at.x > x - 20 && at.x < x + w + 20 && at.y > top - 20 && at.y < top + h + 20)
+        const covers = (p: Vector2, top: number, margin: number) => p.x > x - margin && p.x < x + w + margin && p.y > top - margin && p.y < top + h + margin
+        const clear = (top: number) => top >= 8 && top + h <= floor - 8 && !(at && covers(at, top, 20)) && !others.some((p) => covers(p, top, 12))
         y = [gizmo.y - gizmo.r - 8 - h, gizmo.y + gizmo.r + 8].find(clear) ?? floor - h - 12
       } else {
         x = at ? clamp(at.x + 24, width - w) : Math.max(8, (width - w) / 2)
@@ -1324,7 +1330,7 @@ export function Viewport(props: Props) {
           }} />
       )))}
       <span ref={handleReading} hidden role="status" aria-label="Handle reading"
-        className="pointer-events-none absolute z-20 whitespace-nowrap rounded-md bg-[#1c1c22]/90 px-2 py-1 text-[11.5px] font-medium tabular-nums text-white shadow-lg" />
+        className="pointer-events-none absolute z-20 whitespace-nowrap rounded-md bg-tip/90 px-2 py-1 text-[11.5px] font-medium tabular-nums text-tip-fg shadow-lg" />
       <button
         hidden ref={handle} type="button" aria-label="Drag face along its normal" title="Drag face along its normal"
         className="absolute z-10 grid size-7 -translate-x-1/2 -translate-y-1/2 touch-none place-items-center rounded-full bg-accent text-accent-fg shadow-md [cursor:grab] active:[cursor:grabbing] [&[hidden]]:hidden"
@@ -1356,10 +1362,11 @@ export function Viewport(props: Props) {
         }}
       >
         <ArrowUpDown className="size-4" />
-        <span ref={reading} hidden aria-hidden className="pointer-events-none absolute left-9 whitespace-nowrap rounded-md bg-[#1c1c22]/90 px-2 py-1 text-[11.5px] font-medium tabular-nums text-white shadow-lg" />
+        <span ref={reading} hidden aria-hidden className="pointer-events-none absolute left-9 whitespace-nowrap rounded-md bg-tip/90 px-2 py-1 text-[11.5px] font-medium tabular-nums text-tip-fg shadow-lg" />
       </button>
       {props.corner && <div className="absolute bottom-2 left-2 z-10 max-w-[calc(100%-16px)]">{props.corner}</div>}
-      {props.overlay && <div ref={bar} className="absolute z-20" style={{ left: 8, top: 8 }}>{props.overlay}</div>}
+      {/* Never wider than the view: in a narrow window the bar wraps instead of running under the inspector. */}
+      {props.overlay && <div ref={bar} className="absolute z-20 max-w-[calc(100%-16px)]" style={{ left: 8, top: 8 }}>{props.overlay}</div>}
     </div>
   )
 }

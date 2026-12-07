@@ -20,7 +20,7 @@ test('a new project is empty, takes a first shape, and saves and reopens either 
   }
   await nothing()
   await expect(hint).toContainText('Add a shape')
-  for (const name of ['Undo', 'Redo']) await expect(toolbar.getByRole('button', { name, exact: true })).toBeDisabled()
+  for (const name of ['Undo', 'Redo']) await expect(page.getByRole('toolbar', { name: 'Project' }).getByRole('button', { name, exact: true })).toBeDisabled()
   // Nothing to lose: no unsaved mark.
   await expect(page.getByText(/•/)).toHaveCount(0)
 
@@ -43,10 +43,10 @@ test('a new project is empty, takes a first shape, and saves and reopens either 
   await expect(page.locator('canvas')).toBeVisible()
   const boxed = await save('boxed.scad3')
 
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   // History keeps the undone step, to redo.
   await nothing(1)
-  await toolbar.getByRole('button', { name: 'Redo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Redo', exact: true }).click()
   await expect(status).toContainText('24000 mm³')
 
   await open(blank)

@@ -35,9 +35,9 @@ test('a part takes a colour and an opacity, shown before they are applied, and k
   await expect.poll(() => looks(page)).toEqual([['#e5484d|0.6', [0]]])
   await expect(status(page)).toContainText('24000 mm³')
 
-  await tools(page).getByRole('button', { name: 'Undo', exact: true }).click()
+  await tools(page).page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect.poll(() => looks(page)).toEqual([])
-  await tools(page).getByRole('button', { name: 'Redo', exact: true }).click()
+  await tools(page).page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Redo', exact: true }).click()
   await expect.poll(() => looks(page)).toEqual([['#e5484d|0.6', [0]]])
 
   // The engine restarts and replays what was done.

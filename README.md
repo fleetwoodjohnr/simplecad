@@ -82,15 +82,16 @@ sha256sum -c SHA256SUMS --ignore-missing     # macOS: shasum -a 256 -c SHA256SUM
 Click what you want to change, then drag it or pick a tool from the bar beside
 it. Every tool is also on the rail down the left, grouped as Create, Modify,
 Arrange, Combine and Inspect, with the rest of each group under its More button.
-A tool's settings open at the top of the inspector on the right. A dimmed tool's
-tooltip says what it needs. Press ? for every keyboard shortcut.
+A tool's settings open at the top of the inspector on the right; the button
+beside Section view in the top bar hides the inspector for a bigger view. A
+dimmed tool's tooltip says what it needs. Press ? for every keyboard shortcut.
 
 ![Three parts chosen: the bar leads with Arrange, and the inspector gives their size together](docs/shots/context_bar.png)
 ![An edge rounded by dragging its handle, the radius beside it](docs/shots/fillet_drag.png)
 ![Subtract: the cutter see-through red, the panel naming both parts](docs/shots/combine_roles.png)
 ![Stack & Place in the inspector: the target's six sides laid out flat, and where on the face as a 3 × 3 picture](docs/shots/stack_guides.png)
 ![Align in the inspector: picture buttons for each side and spacing](docs/shots/align.png)
-![Section view: a switch guard cut through, set from the slider in the view's corner](docs/shots/section.png)
+![Section view: a switch guard cut through, moved with the slider in the view's corner or the handle on the cut](docs/shots/section.png)
 ![Shape: a shaded picture of every shape, in groups, and saved settings for each](docs/shots/shapes.png)
 ![The start screen: new, open, import and the projects opened last](docs/shots/start.png)
 ![Connect: one gallery of joints, each with a picture and a sentence](docs/shots/connect.png)

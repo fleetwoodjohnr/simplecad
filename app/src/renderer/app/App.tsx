@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Search, SquareSplitHorizontal, Trash2, Ungroup, X } from 'lucide-react'
+import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, PanelRightClose, PanelRightOpen, Search, SquareSplitHorizontal, Trash2, Ungroup, X } from 'lucide-react'
 import type { HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { cleanColour, displayLength, MOST_RECENT_COLOURS } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
 import { deletePlan, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, readExtents, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
-import { ToolRail } from './ToolRail'
+import { ToolRail, UndoRedo } from './ToolRail'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
 import { DeleteDialog } from './DeleteDialog'
 import { ProjectView, SectionBar, ViewCorner, ViewMenu, type Section } from './ViewBar'
@@ -70,8 +70,13 @@ export function App() {
   const { preferences, apply: applyPreferences, loaded: preferencesLoaded } = usePreferences()
   const unit = preferences.displayUnit
   const dark = useTheme(preferences.theme)
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  // Open, and on which tab: the shortcut sheet's button goes straight to Controls.
+  const [settingsOpen, setSettingsOpen] = useState<false | 'general' | 'controls'>(false)
   const [sheetOpen, setSheetOpen] = useState(false)
+  /** The right-hand panel (parts, History, the size); it shows anyway while a tool is open, whose settings are there. */
+  const [inspectorShown, setInspectorShown] = useState(true)
+  /** The model revision a sketch just saved made: until anything else changes or is chosen, the bar offers Extrude. */
+  const [sketchedAt, setSketchedAt] = useState<number>()
   /** Section view: not saved, and it changes no part. */
   const [sectionView, setSectionView] = useState<Section>()
   /** A delete waiting for the user to choose what happens to the steps that use what goes. */
@@ -156,6 +161,7 @@ export function App() {
   /** Split's plane: across which axis, and its offset from the part's middle (mm), dragged in the view or typed. */
   const [split, setSplit] = useState<{ axis: 'x' | 'y' | 'z'; position: string }>({ axis: 'z', position: '0' })
   const splitFrom = useRef<number>(undefined)
+  const sectionFrom = useRef<number>(undefined)
   const [transformBody, setTransformBody] = useState<number>()
   const [transformSnap, setTransformSnap] = useState(0)
   const [transformPivot, setTransformPivot] = useState<Vec3>()
@@ -233,6 +239,7 @@ export function App() {
     if (face === undefined) {
       setChosenBodies([])
       setPickedFaces([])
+      setSketchedAt(undefined)
       cancelPlacement()
       closeMeasure()
       setTool((open) => keptOnSelect(open) ? open : undefined)
@@ -1274,9 +1281,10 @@ export function App() {
     toggleParallel: { enabled: true, run: () => applyPreferences({ ...preferences, parallel: !preferences.parallel }) },
     toggleGrid: { enabled: true, run: () => applyPreferences({ ...preferences, grid: !preferences.grid }) },
     toggleSnap: { enabled: true, run: () => applyPreferences({ ...preferences, snap: !preferences.snap }) },
+    toggleInspector: { enabled: true, run: () => setInspectorShown((on) => !on) },
     toggleSection: { enabled: !!model?.shape.indices.length, hint: 'Add a part first',
       run: () => setSectionView((on) => on ? undefined : { axis: 2, at: (spanOf(2)[0] + spanOf(2)[1]) / 2, flip: false }) },
-    clear: { enabled: !busy && (selected !== undefined || selectedEdge !== undefined || chosenBodies.length > 0), run: () => select() },
+    clear: { enabled: !busy && (selected !== undefined || selectedEdge !== undefined || chosenBodies.length > 0 || (sketchedAt !== undefined && sketchedAt === revision)), run: () => select() },
     // Every part that shows, groups whole, as 0.4.4's Ctrl+A.
     selectAll: { enabled: ready && idle && !!model?.bodies.some((body) => body.visible && !body.empty),
       run: () => {
@@ -1388,7 +1396,7 @@ export function App() {
       hint: 'Show two bodies first', run: () => openBodyTool('boolean') },
     text: { enabled: canUseFaceTool, hint: waitHint, run: () => openFaceTool('text') },
     faceTexture: { enabled: canUseFaceTool, hint: waitHint, run: () => openFaceTool('face_texture') },
-    settings: { enabled: preferencesLoaded, run: () => setSettingsOpen(true) },
+    settings: { enabled: preferencesLoaded, run: () => setSettingsOpen('general') },
     printCheck: { enabled: !!model, hint: 'Wait for the engine', run: () => setPrintCheck(true) },
     fitClearance: { enabled: true, run: () => setFitPanel(true) },
     slicer: { enabled: ready && !!model?.shape.indices.length, hint: showHint, run: () => {
@@ -1424,6 +1432,7 @@ export function App() {
   }
 
   // What is selected, for the bar: a clicked face (while one part or none is chosen), then the parts.
+  const justSketched = sketchedAt !== undefined && sketchedAt === revision && !selectedFace && !selectedEdge && !chosenBodies.length
   const selectionKinds: SelectionKind[] = [
     ...(roundPair && threadable === roundPair ? ['threadPair' as const] : []),
     ...(selectedEdge ? ['edge' as const] : []),
@@ -1432,6 +1441,7 @@ export function App() {
     ...(holeOfWall.length && chosenBodies.length <= 1 ? ['holeWall' as const] : []),
     ...(textureOfFace.length && chosenBodies.length <= 1 ? ['texturedFace' as const] : []),
     ...(matchable.length && selectedFace && chosenBodies.length <= 1 ? ['matchable' as const] : []),
+    ...(justSketched ? ['sketch' as const] : []),
     ...(chosenGroup ? ['group' as const] : chosenBodies.length === 1 ? ['part' as const]
       : chosenBodies.length === 2 ? ['parts' as const] : chosenBodies.length > 2 ? ['manyParts' as const] : [])
   ]
@@ -1646,6 +1656,28 @@ export function App() {
     })
   }
 
+  // The section cut's own handle: a dot in the middle of the cut, dragged along its axis (the slider does the same).
+  if (sectionView && ready) {
+    const { axis } = sectionView
+    const [low, high] = spanOf(axis)
+    const middle = [0, 1, 2].map((i) => i === axis ? sectionView.at : (spanOf(i)[0] + spanOf(i)[1]) / 2) as Vec3
+    const moved = (d: number) => Math.min(high, Math.max(low, snapped((sectionFrom.current ?? sectionView.at) + d, 0.1)))
+    modelHandles.push({
+      key: 'section', label: 'Drag the section cut', at: [middle], axis: [0, 1, 2].map((i) => Number(i === axis)) as Vec3,
+      reading: (d) => `${'XYZ'[axis]} ${lengthText(moved(d))}`,
+      onDrag: (d, commit) => {
+        sectionFrom.current ??= sectionView.at
+        setSectionView({ ...sectionView, at: moved(d) })
+        if (commit) sectionFrom.current = undefined
+      },
+      onCancel: () => {
+        const from = sectionFrom.current
+        sectionFrom.current = undefined
+        if (from !== undefined) setSectionView((now) => now && { ...now, at: from })
+      }
+    })
+  }
+
   // A joint's spots: dots on the second part's face, dragged across it, coloured by how each rates.
   if (spotting && joints && !busy) {
     shownSpots.forEach((uv, i) => {
@@ -1757,7 +1789,7 @@ export function App() {
     setMenu({ body: index, ...menuAt(event) })
   }
 
-  const nudgeBlocked = toolEngaged || !!sketchEditor || searchOpen || settingsOpen || sheetOpen || !!asking
+  const nudgeBlocked = toolEngaged || !!sketchEditor || searchOpen || !!settingsOpen || sheetOpen || !!asking
   useNudge({ nudgeBlocked, busy, busyRef, revision, model, selected, chosenBodies, distance, setDistance, setPreview, setNotice,
     readViewFrame, pull, mutate })
   const escapeTool = () => {
@@ -1785,7 +1817,7 @@ export function App() {
     setRepairing(undefined)
     setError('')
   }
-  useShortcuts({ busy, sketchEditorOpen: !!sketchEditor, searchOpen, dialogOpen: settingsOpen || sheetOpen || !!asking, shortcuts,
+  useShortcuts({ busy, sketchEditorOpen: !!sketchEditor, searchOpen, dialogOpen: !!settingsOpen || sheetOpen || !!asking, shortcuts,
     escape: tool || missingInput ? escapeTool : undefined, actions: toolActions })
 
 
@@ -1925,6 +1957,7 @@ export function App() {
 
   // Align, in the inspector beside the view, so the parts it lines up stay in sight.
   const alignPanel = lineUp && model ? <LineUpPanel items={lineUpItems} names={lineUpNames} moved={preview?.moved} orderKnown={orderKnown} busy={busy}
+    onRemove={(index) => { clearPreview(); setChosenBodies((chosen) => chosen.filter((body) => !lineUpItems[index].includes(body))) }}
     onPreview={(edit) => { if (edit && revision !== undefined) livePreview(() => previewLineUp(revision, edit)); else clearPreview() }}
     onApply={(edit) => {
       if (revision === undefined) return
@@ -2189,6 +2222,7 @@ export function App() {
       {menu && menuItems.length > 0 && <SelectionMenu at={menu} label={menuLabel} items={menuItems} onClose={() => setMenu(undefined)} />}
       <main className="flex h-screen flex-col bg-bg text-text">
         <TitleBar dark={dark} onToggleTheme={toggle} project={fileName} dirty={dirty}
+          edit={<UndoRedo actions={toolActions} shortcuts={shortcuts} />}
           file={<Menu>
             <MenuTrigger asChild><Btn variant="primary" size="sm">File</Btn></MenuTrigger>
             <MenuContent>
@@ -2210,6 +2244,8 @@ export function App() {
             {model && model.bodies.length > 0 && <div className="@max-[1100px]:hidden"><ProjectView views={views} onChange={setViews} /></div>}
             <IconBtn label={commands.toggleSection.label} active={!!sectionView} disabled={!actions.toggleSection.enabled}
               onClick={actions.toggleSection.run}><SquareSplitHorizontal className="size-4" /></IconBtn>
+            <IconBtn label={commands.toggleInspector.label} active={inspectorShown} onClick={actions.toggleInspector.run}>
+              {inspectorShown ? <PanelRightClose className="size-4" /> : <PanelRightOpen className="size-4" />}</IconBtn>
             <ViewMenu actions={actions} parallel={preferences.parallel} grid={preferences.grid} snap={preferences.snap} section={!!sectionView}
               views={model?.bodies.length ? views : undefined} onViews={setViews} />
             <IconBtn label={commands.fit.label} shortcut={shortcuts.fit} disabled={!actions.fit.enabled} onClick={actions.fit.run}><Focus className="size-4" /></IconBtn>
@@ -2268,7 +2304,7 @@ export function App() {
               : (measureKind === 'edge' || measureKind === 'vertex') && ready ? pickMeasureEdge
               : (constructionPhase === 'edges' || constructionPhase === 'points') && ready ? pickConstructionEdge : undefined}
             pickedEdges={arrange ? arrange.edges : edgeTool ? edgePicks : hinge ? hingeEdges : measureKind ? measuredEdges : selectedEdge ? selectedEdge.edges : measuredEdges}
-            overlay={idle && model && (selectedFace || selectedEdge || chosenBodies.length || blocked) ? <div className="grid justify-items-start gap-1.5">
+            overlay={idle && model && (selectedFace || selectedEdge || chosenBodies.length || blocked || justSketched) ? <div className="grid justify-items-start gap-1.5">
               {blocked && <section aria-label="Part can't change" className="max-w-sm rounded-xl border border-border bg-elev/95 p-2 text-xs shadow-lg backdrop-blur">
                 <p><strong>{blocked.body.name}</strong> can't change until <strong>{blocked.step.name}</strong> is kept as it is or repaired.
                   {blocked.step.message ? ` ${blocked.step.message}` : ''}</p>
@@ -2370,7 +2406,7 @@ export function App() {
             onDragCancel={() => setDistance('')}
             onError={setViewportError}
           />
-          <aside aria-label="Model inspector" className="flex min-h-0 w-72 shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-panel p-3">
+          {(inspectorShown || toolShowsError) && <aside aria-label="Model inspector" className="flex min-h-0 w-72 shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-panel p-3">
             {(toolOpen || alignPanel) && <section aria-label="Tool" data-tool-panel="" className="grid shrink-0 gap-2 rounded-xl border border-border bg-panel-2 p-3 text-xs">
               <header className="-mt-1 flex items-center gap-2">
                 <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{openToolName}</span>
@@ -2444,7 +2480,7 @@ export function App() {
               editing={[editingFace, editingShape, bodyTool?.editing, edgeTool?.editing, construction?.editing, arrange?.editing, section?.editing, editingMove]}
               onEdit={editHistoryStep} onRepair={repairHistoryStep} onKeep={keepHistoryStep} onMenu={menuHistoryStep}
               onDelete={deleteHistoryStep} />
-          </aside>
+          </aside>}
         </div>
         {Object.entries(warnings).map(([kind, message]) => message && (
           <div key={kind} role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-panel px-2 py-1.5 text-xs text-danger">
@@ -2482,10 +2518,10 @@ export function App() {
             ? [{ id: `construction:${step.id}`, name: step.name, plane: step.constructionPlane }] : []) ?? []}
           onApply={(recipe) => mutate(() => applySketchDraft(revision, { sketchDraft: {
             id: sketchEditor.id, creating: sketchEditor.creating, recipe: JSON.stringify(recipe)
-          } }))} />}
+          } }), false, undefined, sketchEditor.creating ? (next) => { setSketchedAt(next.revision); return [] } : undefined)} />}
         {sheetOpen && <ShortcutSheet shortcuts={shortcuts} mouse={effectiveMouse(preferences.mouse)} onClose={() => setSheetOpen(false)}
-          onSettings={() => { setSheetOpen(false); setSettingsOpen(true) }} />}
-        {settingsOpen && <PreferencesDialog current={preferences} onClose={() => setSettingsOpen(false)}
+          onSettings={() => { setSheetOpen(false); setSettingsOpen('controls') }} />}
+        {settingsOpen && <PreferencesDialog current={preferences} start={settingsOpen} onClose={() => setSettingsOpen(false)}
           onApply={(next) => { applyPreferences(next); setSettingsOpen(false) }} />}
         {searchOpen && <CommandSearch actions={toolActions} shortcuts={shortcuts} close={() => setSearchOpen(false)} />}
         {asking && <DeleteDialog what={asking.what} plan={asking.plan} onChoose={chooseDelete} onCancel={() => setDeleteAsk(undefined)} />}

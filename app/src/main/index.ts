@@ -64,7 +64,8 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width,
     height,
-    minWidth: 960,
+    // An 800 x 600 screen holds the whole window: the rail scrolls, and the inspector can be hidden (0.9).
+    minWidth: 800,
     minHeight: 600,
     show: false,
     title: 'SimpleCAD',

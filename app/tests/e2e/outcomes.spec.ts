@@ -6,7 +6,7 @@ import { edgePoints, errors, expect, launch, pickShape, scratchDir, test } from 
 const status = (page: Page) => page.getByTestId('engine-status')
 const steps = (page: Page) => page.getByRole('list', { name: 'Model history' }).locator('li')
 const rail = (page: Page) => page.getByRole('toolbar', { name: 'Modeling tools' })
-const undo = (page: Page) => rail(page).getByRole('button', { name: 'Undo', exact: true }).click()
+const undo = (page: Page) => rail(page).page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
 async function fromMore(page: Page, group: string, label: string) {
   await rail(page).getByRole('button', { name: `More ${group} tools` }).click()
   await page.getByRole('menuitem', { name: new RegExp(`^${label}`) }).click()
@@ -131,7 +131,7 @@ test('Plane through Points takes three corners of the box\'s top; Undo takes the
   await expect(errors(page)).toHaveCount(0)
   await expect(status(page)).toContainText('24000 mm³')
   await undo(page)
-  await expect(rail(page).getByRole('button', { name: 'Redo', exact: true })).toBeEnabled()
+  await expect(rail(page).page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Redo', exact: true })).toBeEnabled()
   await expect(steps(page).last()).toHaveClass(/text-text-3/)
 })
 

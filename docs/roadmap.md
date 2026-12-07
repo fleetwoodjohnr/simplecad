@@ -23,8 +23,9 @@ slide switch's knob cap and guard). Requirements and results are in [specs/test-
 | 2 | Accessory rail, knob cap and guard, saved shape profiles | done (`253a12c`) |
 | 3 | Top bar, tool rail, inspector; panels leave the view | done (`fc9eada`) |
 | 4 | Section view, size readout and resize, start screen with recent projects, shortcut sheet | done (`1510f16`) |
-| 5 | Every rail tool and More entry checked in four states; outcome tests; Desktop projects old vs new; docs | done |
-| 6 | Version, changelog, full gate, packages | done but the full window suite and a `release.yml` dry run, which wait to be asked for |
+| 5 | Every rail tool and More entry checked in four states; outcome tests; Desktop projects old vs new; docs | done (`fac5306`) |
+| 6 | Version, changelog, full gate, packages | done (`140456b`) |
+| 7 | Extrude after a sketch, hiding the inspector, the section handle, Undo and Redo in the top bar, Align's chips, icons on every More entry, the window at 800x600, projects against 0.8.0 | done |
 
 ## Not carried over from the Python app
 

@@ -3,10 +3,10 @@ import { useRef, useState } from 'react'
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignStartHorizontal,
   AlignStartVertical, AlignVerticalDistributeCenter, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
-  AlignVerticalSpaceAround, Crosshair, type LucideIcon
+  AlignVerticalSpaceAround, Crosshair, X, type LucideIcon
 } from 'lucide-react'
 import type { LineUpEdit, LineUpOp, LineUpReference } from '@/shared/engine-protocol'
-import { Btn, inputCls, Segmented } from '../ui'
+import { Btn, IconBtn, inputCls, Segmented } from '../ui'
 
 /** Each axis with its three sides, named as faces are, and a picture of each and of spacing along it. The axis colours
  * are the move arrows'. */
@@ -19,7 +19,7 @@ const SIDES = ['min', 'centre', 'max'] as const
 
 const listed = (names: string[]) => names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 
-export function LineUpPanel({ items, names, moved, orderKnown, busy, onPreview, onApply, onStack, onClose }: {
+export function LineUpPanel({ items, names, moved, orderKnown, busy, onPreview, onApply, onRemove, onStack, onClose }: {
   /** The parts to line up, in the order chosen; a group is one item. */
   items: number[][]
   /** Each item's name. */
@@ -32,6 +32,8 @@ export function LineUpPanel({ items, names, moved, orderKnown, busy, onPreview, 
   /** Undefined takes the preview down. */
   onPreview: (edit?: LineUpEdit) => void
   onApply: (edit: LineUpEdit) => void
+  /** Leaves item `index` out, as clicking it again does. */
+  onRemove: (index: number) => void
   onStack: () => void
   onClose: () => void
 }) {
@@ -61,6 +63,11 @@ export function LineUpPanel({ items, names, moved, orderKnown, busy, onPreview, 
         : !moved ? `Lining up ${listed(names)}.`
         : !moving.length ? 'Already lined up.'
         : `Moves ${listed(moving)}${staying.length ? `; ${listed(staying)} ${staying.length > 1 ? 'stay' : 'stays'} put` : ''}.`}</p>
+      {items.length > 0 && <ul aria-label="Chosen parts" className="flex flex-wrap gap-1">
+        {names.map((name, index) => <li key={`${index}-${name}`} className="flex items-center gap-0.5 rounded-md bg-hover py-0.5 pl-2 pr-0.5">
+          {name}<IconBtn label={`Leave ${name} out`} size="sm" disabled={busy} onClick={() => onRemove(index)}><X className="size-3" /></IconBtn>
+        </li>)}
+      </ul>}
       <p className="text-text-2">Click a part to add it, or again to leave it out.</p>
       {orderKnown && <div className="grid gap-1">Line up with
         <Segmented label="Line up with" value={chosen} onChange={setReference} options={[

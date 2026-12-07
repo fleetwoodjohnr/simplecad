@@ -12,6 +12,8 @@
   --color-border: var(--border);
   --color-border-strong: var(--border-strong);
   --color-text: var(--text);
+  --color-tip: var(--tip);
+  --color-tip-fg: var(--tip-fg);
   --color-text-2: var(--text-2);
   --color-text-3: var(--text-3);
   --color-hover: var(--hover);
@@ -38,6 +40,9 @@
   --border: #e8e8ec;
   --border-strong: #d6d6dc;
   --text: #17171c;
+  /* Tooltips and readings over the view: dark on the light theme, light on the dark one. */
+  --tip: #1c1c22;
+  --tip-fg: #ffffff;
   --text-2: #55555f;
   --text-3: #696973; /* ≥4.5:1 on every light surface */
   --hover: rgb(20 20 40 / 0.045);
@@ -64,6 +69,8 @@
   --border: #2a2a2f;
   --border-strong: #3a3a40;
   --text: #ececf0;
+  --tip: #f0f0f3;
+  --tip-fg: #18181b;
   --text-2: #a7a7b1;
   --text-3: #8a8a94; /* ≥4.5:1 on every dark surface */
   --danger: #f27a83; /* text and icons: ≥5.9:1 on dark surfaces */

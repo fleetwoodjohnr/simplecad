@@ -45,9 +45,9 @@ test('a part is renamed where it stands: F2 or the menu, Enter or Escape, with i
   await page.getByLabel('Rename Lid').fill('Cover')
   await page.getByLabel('Rename Lid').press('Enter')
   await expect(bodies(page).getByRole('button', { name: 'Cover', exact: true })).toBeVisible()
-  await tools(page).getByRole('button', { name: 'Undo', exact: true }).click()
+  await tools(page).page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(bodies(page).getByRole('button', { name: 'Lid', exact: true })).toBeVisible()
-  await tools(page).getByRole('button', { name: 'Redo', exact: true }).click()
+  await tools(page).page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Redo', exact: true }).click()
   await expect(bodies(page).getByRole('button', { name: 'Cover', exact: true })).toBeVisible()
 
   // Hidden and coloured as it was, after the engine restarts and replays the rename.
@@ -211,7 +211,7 @@ test('in the parallel view the wheel zooms by narrowing the view, not by moving 
   await page.mouse.move(now.arrow[0] + along[0] * 50, now.arrow[1] + along[1] * 50, { steps: 8 })
   await page.mouse.up()
   await expect(history(page)).toHaveText(['Box', 'Move'])
-  await tools(page).getByRole('button', { name: 'Undo', exact: true }).click()
+  await tools(page).page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(history(page).filter({ hasText: 'Move' })).toHaveClass(/text-text-3/)
 
   // Back in perspective, the part is the size it was on screen, and the view as wide as it was.

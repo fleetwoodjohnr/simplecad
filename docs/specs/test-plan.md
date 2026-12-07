@@ -1737,6 +1737,68 @@ The request: "ensure all of the features actually work".
 - **Package**: `npm run dist` (version 0.9.0 in the app), then empty, features, accessories and rail against it
   (`SCAD_PACKAGED=release/linux-unpacked/simplecad`): 13 of 13.
 
-Not done from the plan: Extrude offered on the selection bar after a sketch is saved; the tests at 800x600 (only the
-rail was measured there: it scrolls); collapsing the inspector; a handle on the section plane in the view.
+Not done from the plan at this point: Extrude offered on the selection bar after a sketch is saved; the tests at
+800x600 (only the rail was measured there: it scrolls); collapsing the inspector; a handle on the section plane in the
+view. All four are in Phase 7.
 
+## 0.9 Phase 7: the plan's last items, 2026-12-07
+
+Each item and the test that checks it:
+
+- **Extrude after a sketch.** Saving a new sketch puts Extrude and Revolve on the selection bar, with Sweep and Loft
+  under its More button. A click on empty view space or Clear puts the bar away, and so does any change. Saving an
+  edited sketch offers nothing, because its solid already exists. `sketch.spec.ts` extrudes from the bar and checks
+  that the bar stays empty after an edit.
+- **Hiding the inspector.** A "Side panel" button in the top bar (also in command search) hides the inspector, and
+  the view takes the room. The inspector comes back while a tool is open, since the tool's settings are there.
+  `features.spec.ts` checks that the view widens by more than 200 px, that Shape brings the inspector back, that
+  Close puts it away again, and that a second click shows it.
+- **The section cut's handle.** A dot in the middle of the cut drags it along its axis. It snaps to 0.1 mm, stays
+  within the parts, and its reading shows the axis and the position. Escape puts the cut back where it was.
+  `features.spec.ts` drags it 30 px up and checks the cut and the slider.
+- **Undo and Redo** are in the top bar after the project's name, as the plan had them. This leaves the rail only
+  the tools. 77 test lookups now look in `toolbar "Project"`.
+- **Align's chosen parts** show as chips, each with a button that leaves the part out. `align.spec.ts` checks this.
+- **Icons on every More entry**: Vent, Rename and 11 others had none. `rail.spec.ts` checks every entry for an icon.
+- **Change in Settings** on the shortcut sheet opens Settings on Controls. `features.spec.ts` checks this.
+- **No hard-coded colours.** Tooltips and the view's readings use `--tip` and `--tip-fg`, so the readings now follow
+  the theme the way tooltips already did.
+- **One panel anatomy.** Every panel that the rail opens has the sticky row of actions at the bottom. Print Check's
+  row lacked it. `rail.spec.ts` checks every panel it opens in its four states.
+- **800 x 600.** The window's minimum width was 960, so an 800 px window was really 960 px. It is now 800.
+
+- **The Desktop projects against 0.8.0** (plan 5.5). The installed 0.8.0 rpm has only the Node addon, so `scad` was
+  built from `v0.8.0` (`engine` and `data`, exported to a scratch folder with its own target). `oracle.mjs record`
+  with it, then `check` with this branch's `scad` at 0.9.0: all 15 projects pass. Their hashes were the same before
+  and after.
+- **The release dry run on 140456b** (47753017907) failed in the four window jobs. Build, unit tests and audit
+  passed. The failures were in the tests, not the app:
+  - `extents()` asked the engine for the parts' boxes while a typed move was still landing. The engine answers "The
+    model changed", and `expect.poll` does not retry a thrown error. This failed in every job; the helper now asks
+    again.
+  - On the Intel Mac runner, which has no WebGL and so no canvas, two tests waited on the canvas. They were the
+    shortcut sheet's test and `stack.spec`'s `twoParts`. Neither needs it now. The new side-panel test measures the
+    canvas, so it is `@viewport`.
+  - On the Apple Silicon runner, the rail overflowed in "fits 1024 x 700": that screen shrinks the window below 700.
+    With Undo and Redo in the top bar, the rail is two buttons shorter.
+- **Full suite at 1600x1000** on the Phase 7 build: 249 of 250. The one failure was a rail lookup of Undo my rewrite
+  missed (`empty.spec.ts`, a loop over the two names); fixed, 3 of 3.
+- **Full suite at 1024x700**: 250 of 250.
+- **Full suite at 800x600**: 249 of 250. The failure was real. The selection bar was wider than the 464 px view,
+  so it ran under the inspector with its last button cut off. It also sat above the chosen part, across the part
+  beside it, so a Shift-click on that part hit the bar (`ux.spec.ts`, the right-drag box test). Two fixes:
+  - The bar is never wider than the view, and wraps.
+  - Placed above or below the chosen part's handle, it must also clear the other shown parts' top-face points;
+    otherwise it docks at the bottom.
+  After both, the test passes at 800x600 (looked at: two rows at the bottom, clear of both boxes).
+- **The rail at 800x600** overflowed by 31 px (550 of 519). Its buttons are 24 px on a window up to 640 px high (26
+  up to 780, 32 above), and the More buttons are 14 px there. The rail fits, and `rail.spec.ts` checks the fit at
+  1024x700 and 800x600. The tools need 550 px at 26 px buttons, so at 1024 wide they fit any window from about 631 px
+  high. The macOS runner's window, which overflowed at 611, should fit now.
+- **README pictures** retaken (`readme-shots.spec.ts`, 11 of 11, looked at). They show the new top bar, the section
+  handle and Align's chips.
+
+- **Gate** on the final tree: `cargo fmt --check`, clippy `-D warnings`, `cargo test` (243), typecheck, vitest (165),
+  `npm run engine`, `npm run build`, `npm run dist`.
+- **Full suite on the final build**: 251 of 251 at 1600x1000, 251 of 251 at 1024x700, 251 of 251 at 800x600. Against
+  the package (`SCAD_PACKAGED`): empty, features, accessories and rail, 16 of 16.

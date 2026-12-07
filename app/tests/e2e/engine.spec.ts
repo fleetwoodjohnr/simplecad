@@ -184,9 +184,9 @@ test('drills and edits a blind hole, preserving its parametric history', async (
   await hole.getByLabel('Depth', { exact: true }).fill('12 mm')
   await hole.getByRole('button', { name: 'Apply' }).click()
   await expect(status).toContainText('23660.71 mm³')
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toContainText('23773.81 mm³')
-  await toolbar.getByRole('button', { name: 'Redo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Redo', exact: true }).click()
   await expect(status).toContainText('23660.71 mm³')
   await page.evaluate(() =>
     (window as unknown as { simplecadDrill: { crashEngine(): Promise<unknown> } }).simplecadDrill.crashEngine().catch(() => {}))
@@ -213,14 +213,14 @@ test('models a physical thread on a shaft and undoes it in one step', async () =
   await thread.getByLabel('Thread size').selectOption('M30')
   await thread.getByLabel('Threaded length').fill('10 mm')
   await thread.getByRole('button', { name: 'Apply' }).click()
-  await expect(toolbar.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled({ timeout: 60_000 })
+  await expect(toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true })).toBeEnabled({ timeout: 60_000 })
   // The native thread test uses the same 1 mm³ bound for compiler-dependent
   // B-spline integration outside Linux. Keep the Fedora result to display precision.
   await expect.poll(async () => {
     const volume = Number((await status.textContent())?.match(/([\d.]+) mm³/)?.[1])
     return Math.abs(volume - 20578.55)
   }).toBeLessThan(process.platform === 'linux' ? 0.005 : 1)
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toContainText('21205.75 mm³')
 })
 
@@ -245,9 +245,9 @@ test('creates a threaded through hole from the standard size picker', async () =
   await hole.getByLabel('Thread size').selectOption('M30')
   await hole.getByRole('button', { name: 'Apply' }).click()
   await expect(status).toContainText('11534.33 mm³')
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(status).toContainText('19200 mm³')
-  await toolbar.getByRole('button', { name: 'Redo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Redo', exact: true }).click()
   await expect(status).toContainText('11534.33 mm³')
 })
 
@@ -274,7 +274,7 @@ test('measures a body and the spacing between two faces without changing history
   await expect(reading('Minimum distance')).toHaveText('20 mm')
   await expect(reading('Angle')).toHaveText('0 °')
   await expect(history).toHaveText(['Box'])
-  await expect(toolbar.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
+  await expect(toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
 })
 
 test('the more actions menu fits above its trigger and Escape restores focus', async () => {
@@ -407,9 +407,9 @@ test('moves and rotates by expressions and preserves both steps through restart 
     await expect(steps).toHaveText(['Box', 'Move', 'Rotate'])
     const turned = [-moved[4], moved[0], moved[2], -moved[1], moved[3], moved[5]]
     matchBounds(await bounds(), turned)
-    await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+    await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
     matchBounds(await bounds(), moved)
-    await toolbar.getByRole('button', { name: 'Redo', exact: true }).click()
+    await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Redo', exact: true }).click()
     matchBounds(await bounds(), turned)
 
     await page.evaluate(() =>

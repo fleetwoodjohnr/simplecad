@@ -179,9 +179,19 @@ export async function handleAt(handle: Locator): Promise<[number, number]> {
   return [box.x + box.width / 2, box.y + box.height / 2]
 }
 
-/** Each part's exact box in the model as it stands, by index: [x0, y0, z0, x1, y1, z1]. */
-export const extents = (page: Page, bodies: number[]) => page.evaluate((list) =>
-  (window as unknown as { simplecadDrill: { extentsNow(list: number[]): Promise<(number[] | null)[]> } }).simplecadDrill.extentsNow(list), bodies)
+/** Each part's exact box in the model as it stands, by index: [x0, y0, z0, x1, y1, z1]. Asked while a change is still
+ * landing, the engine answers "The model changed" (every CI runner hit this after a typed move): it asks again. */
+export async function extents(page: Page, bodies: number[]): Promise<(number[] | null)[]> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await page.evaluate((list) => (window as unknown as { simplecadDrill: { extentsNow(list: number[]): Promise<(number[] | null)[]> } })
+        .simplecadDrill.extentsNow(list), bodies)
+    } catch (failure) {
+      if (tries >= 20 || !String(failure).includes('The model changed')) throw failure
+      await page.waitForTimeout(100)
+    }
+  }
+}
 
 /** Clears the selection, as the status bar's ⋯ menu does. */
 export async function clearSelection(page: Page) {

@@ -85,7 +85,7 @@ test('a restarted engine starts from the kept base and undoes past it', async ()
   await expect(status).toHaveText(/19200 mm³/)
   // history.spec.ts checks starting from a base on every system.
   if (process.platform !== 'win32') await expect.poll(() => log).toContain('restored 2 edits, 2 of them from the base')
-  const undo = page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Undo', exact: true })
+  const undo = page.getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true })
   await undo.click()
   await expect(status).toHaveText(/21600 mm³/)
   await undo.click()

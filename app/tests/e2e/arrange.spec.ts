@@ -62,7 +62,7 @@ test('lays two cylinders out in a grid on the box top, takes a suggestion, edits
   await saved.getByRole('button', { name: 'Apply' }).click()
   await expect(errors(page)).toHaveCount(0)
   await expect(steps).toHaveText(['Box', 'Cylinder', 'Cylinder2', 'Arrange'])
-  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+  await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
   await page.getByRole('button', { name: 'Edit Arrange' }).click()
   await expect(page.getByRole('form', { name: 'Arrange' }).getByLabel('Edge margin')).toHaveValue('2')
   await page.getByRole('form', { name: 'Arrange' }).getByRole('button', { name: 'Cancel' }).click()

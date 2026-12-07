@@ -7,7 +7,7 @@ import { addFirstBox, command, errors, expect, launch, scratchDir, test, pickSha
 const steps = (page: Page) => page.getByRole('list', { name: 'Model history' }).locator('li')
 const partList = (page: Page) => page.getByRole('list', { name: 'Bodies', exact: true })
 const part = (page: Page, name: string) => partList(page).getByRole('button', { name, exact: true })
-const undo = (page: Page) => page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Undo', exact: true })
+const undo = (page: Page) => page.getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true })
 
 /** Nothing in History needs attention, and no error is shown. */
 async function sound(page: Page) {
@@ -79,7 +79,7 @@ test('deleting a part another step uses asks first; Cancel, and keeping the othe
   await undo(page).click()
   await expect(steps(page)).toHaveText(['Box', 'Cylinder', 'Cylinder2', 'Arrange'])
   await expect(status).toHaveText(whole)
-  await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Redo', exact: true }).click()
+  await page.getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Redo', exact: true }).click()
   await expect(status).toHaveText(kept)
 
   // Saved and opened again, it is the same.
@@ -125,7 +125,7 @@ test('saved after undoing a delete, it can still be redone when reopened', async
   await page.getByRole('menuitem', { name: /^Open/ }).click()
   await expect(status).toHaveText(whole)
   await sound(page)
-  await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Redo', exact: true }).click()
+  await page.getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Redo', exact: true }).click()
   await expect(status).toHaveText(kept)
   await expect(steps(page).filter({ hasText: 'Arrange (kept)' })).toHaveCount(1)
   await expect(part(page, 'Cylinder')).toHaveCount(0)

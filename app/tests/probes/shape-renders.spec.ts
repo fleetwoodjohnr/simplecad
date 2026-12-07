@@ -49,7 +49,7 @@ test('render every shape', async () => {
     execFileSync('magick', [raw, '-trim', '+repage', '-resize', '88x88', '-background', 'none', '-gravity', 'center', '-extent', '96x96',
       '-strip', '-define', 'png:compression-level=9', path.join(out, `${kind}.png`)])
     rmSync(raw)
-    await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+    await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
     await expect(steps.first()).toHaveClass(undone)
   }
 })
