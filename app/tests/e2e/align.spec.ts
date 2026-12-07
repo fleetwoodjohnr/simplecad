@@ -1,7 +1,7 @@
 // Align (brief §5): line parts up or space them out, previewed by pointing and applied by a click as one Undo. Each
 // moved part gets a Move step, whose settings in History say exactly how far it went.
 import type { Page } from '@playwright/test'
-import { addBox, command, errors, expect, launch, test } from './helpers'
+import { addBox, clearSelection, command, errors, expect, extents, launch, partAt, test } from './helpers'
 
 const history = (page: Page) => page.getByRole('list', { name: 'Model history' }).locator('li')
 const bodies = (page: Page) => page.getByRole('list', { name: 'Bodies', exact: true })
@@ -129,6 +129,24 @@ test('spacing: even gaps need three; a set gap works from the first, with two', 
   await expect(errors(page)).toHaveCount(0)
 })
 
+test('a group with a hidden member lines up whole: the hidden part goes along', async () => {
+  const { page } = await threeParts()
+  await choose(page, 'Box2', 'Box3')
+  await page.getByRole('toolbar', { name: 'Selection tools' }).getByRole('button', { name: 'Group', exact: true }).click()
+  const group = bodies(page).getByRole('list', { name: 'Group' })
+  await expect(group).toBeVisible()
+  await page.getByRole('button', { name: 'Hide Box3', exact: true }).click()
+  await clearSelection(page)
+  await command(page, 'Align')
+  await group.getByRole('button', { name: 'Box2', exact: true }).click()
+  await part(page, 'Box').click()
+  await expect(moves(page)).toHaveText('Lining up Group and Box.')
+  await button(page, 'Left').click()
+  // The group's left, 60, goes to 0: Box3, hidden, keeps its 30 mm from Box2.
+  await expect.poll(async () => ((await extents(page, [1, 2])) as number[][]).map((box) => Math.round(box[0]) + 0)).toEqual([0, 30])
+  await expect(errors(page)).toHaveCount(0)
+})
+
 test('a group lines up as one, and replays after the engine restarts', { tag: '@viewport' }, async () => {
   const { page } = await threeParts({ SIMPLECAD_ENGINE_DRILL: '1' })
   await choose(page, 'Box2', 'Box3')
@@ -159,14 +177,16 @@ test('a group lines up as one, and replays after the engine restarts', { tag: '@
   await expect(errors(page)).toHaveCount(0)
 })
 
-test('the ribbon Align opens under its button with picture buttons, and stays open while parts are clicked', { tag: '@viewport' }, async () => {
+test('the ribbon Align opens with nothing chosen, under its button, and plain clicks add parts or take them away', { tag: '@viewport' }, async () => {
   const { page } = await threeParts({ SIMPLECAD_WINDOW: '1024x728' })
   const ribbon = page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('group', { name: 'Arrange', exact: true })
   const align = ribbon.getByRole('button', { name: 'Align', exact: true })
-  await expect(align).toBeDisabled()
-  await choose(page, 'Box', 'Box2')
+  await clearSelection(page)
+  await expect(align).toBeEnabled()
   await align.click()
   await expect(panel(page)).toBeVisible()
+  await expect(moves(page)).toHaveText('Click two or more parts to line up.')
+  await expect(button(page, 'Left')).toBeDisabled()
   const [under, over] = [(await panel(page).boundingBox())!, (await align.boundingBox())!]
   expect(under.y).toBeGreaterThan(over.y + over.height - 1)
   // Its right edge at the button's, so it opens over the view and leaves the Bodies list clear.
@@ -176,12 +196,41 @@ test('the ribbon Align opens under its button with picture buttons, and stays op
     await expect(button(page, name).locator('svg')).toHaveCount(1)
   }
   if (process.env.ALIGN_SHOTS) await page.screenshot({ path: `${process.env.ALIGN_SHOTS}/ribbon-align.png` })
-  // A third part, Ctrl-clicked in the list, joins in without closing it.
-  await part(page, 'Box3').click({ modifiers: ['ControlOrMeta'] })
+  // No Ctrl needed while Align is open: a click adds a part, and a second click on it takes it away.
+  await part(page, 'Box').click()
+  await part(page, 'Box2').click()
+  await expect(moves(page)).toHaveText('Lining up Box and Box2.')
+  await part(page, 'Box3').click()
   await expect(moves(page)).toHaveText('Lining up Box, Box2 and Box3.')
+  await part(page, 'Box3').click()
+  await expect(moves(page)).toHaveText('Lining up Box and Box2.')
+  await part(page, 'Box3').click()
   await button(page, 'Left').click()
   await expect(history(page)).toHaveCount(7)
-  await page.keyboard.press('Escape')
+  expect(await movedX(page, 'Move3')).toBe('-60')
   await expect(panel(page)).toHaveCount(0)
+  await expect(errors(page)).toHaveCount(0)
+})
+
+// ponytail: skipped in a shrunk window while Align is a popover over the view (at 1024x728 it covers the parts); the
+// inspector the 0.9 shell puts it in leaves the view clear, and this runs at every size again.
+test('with Align open, parts clicked in the view are added, and the lined-up part sits where it should', async () => {
+  test.skip(!!process.env.SCAD_WINDOW, 'Align\'s popover covers the parts in a small window')
+  const { page } = await threeParts()
+  await page.getByRole('button', { name: 'Fit view' }).click()
+  await clearSelection(page)
+  await command(page, 'Align')
+  await expect(panel(page)).toBeVisible()
+  // Box2 and Box3, which the panel leaves clear (it opens over Box from the default view).
+  for (const index of [1, 2]) await page.mouse.click(...await partAt(page, index))
+  await expect(moves(page)).toHaveText('Lining up Box2 and Box3.')
+  await button(page, 'Left').click()
+  await expect(history(page)).toHaveCount(6)
+  // Box3's left side, at 90, comes to Box2's, at 60; nothing else about it changes.
+  const [box2, box3] = (await extents(page, [1, 2])) as number[][]
+  expect(box3[0]).toBeCloseTo(box2[0], 4)
+  expect(box3[0]).toBeCloseTo(60, 4)
+  expect(box3[1]).toBeCloseTo(box2[1], 4)
+  expect(box3[5]).toBeCloseTo(10, 4)
   await expect(errors(page)).toHaveCount(0)
 })

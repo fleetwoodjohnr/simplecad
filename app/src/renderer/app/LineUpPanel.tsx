@@ -57,10 +57,11 @@ export function LineUpPanel({ items, names, moved, orderKnown, busy, onPreview, 
     : fixed === undefined && items.length < 3 ? 'Even gaps need three parts or groups; for two, set a gap' : undefined
   return (
     <section aria-label="Align" className="grid shrink-0 gap-2 text-xs">
-      <p role="status" aria-label="What moves" className="break-words">{!enough ? 'Choose two or more parts (Ctrl-click for more).'
+      <p role="status" aria-label="What moves" className="break-words">{!enough ? 'Click two or more parts to line up.'
         : !moved ? `Lining up ${listed(names)}.`
         : !moving.length ? 'Already lined up.'
         : `Moves ${listed(moving)}${staying.length ? `; ${listed(staying)} ${staying.length > 1 ? 'stay' : 'stays'} put` : ''}.`}</p>
+      <p className="text-text-2">Click a part to add it, or again to leave it out.</p>
       {orderKnown && <div className="grid gap-1">Line up with
         <Segmented label="Line up with" value={chosen} onChange={setReference} options={[
           { value: 'all', label: 'All', title: 'The outermost side, or the middle, of all of them' },

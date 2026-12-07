@@ -50,8 +50,9 @@ export type ActiveTool =
   /** The faces to taper, all of one body. */
   | { type: 'draft'; picks: number[] }
   | { type: 'threadPair'; entry: number[]; view?: ViewMode; connect?: [number, number] }
-  /** Choosing a joint for two parts, the first carrying the male side; `faces` already clicked on them. */
-  | { type: 'connect'; bodies: [number, number]; faces?: [number, number] }
+  /** Choosing a joint for two parts, the first carrying the male side; `faces` already clicked on them. Opened with
+   * fewer than two, the rest are clicked. */
+  | { type: 'connect'; bodies: number[]; faces?: number[] }
   | { type: 'construction'; kind: Construction; editing?: string; axisFrom: AxisFrom }
   | ({ type: 'arrange' } & ArrangeState)
   /** Section Replace, or the saved step History is editing. */

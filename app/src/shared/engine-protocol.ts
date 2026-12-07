@@ -483,6 +483,8 @@ export type RendererCommand =
   | { op: 'measure'; revision: number; picks: MeasurePick[] }
   /** Each face: a hole (true), a shaft (false), or not round (null). */
   | { op: 'roundFaces'; revision: number; faces: number[] }
+  /** Each part's exact low and high corner, [x0, y0, z0, x1, y1, z1]; null for one with no geometry. */
+  | { op: 'extents'; revision: number; bodies: number[] }
   /** The Hole steps that made the round hole whose wall this is. */
   | { op: 'holeSteps'; revision: number; face: number }
   /** Whether Texture step `step` made the clicked face what it is (answered 'yes', or ''). */
@@ -531,7 +533,7 @@ export type RendererRequest = RendererCommand & { id: number }
 export interface EngineWarning { warning: 'autosave' | 'memory'; message: string }
 
 export type EngineResponse =
-  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | DeletePlan | SnapCandidate[] | HoleWall | Vec3 | [number, number] | CopiedParts | null }
+  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | (number[] | null)[] | DeletePlan | SnapCandidate[] | HoleWall | Vec3 | [number, number] | CopiedParts | null }
   | { id: number; ok: false; error: string }
 
 export const MAX_BODIES = 10_000
@@ -966,6 +968,7 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         (m.op === 'measure' && Array.isArray(m.picks) && m.picks.length <= MAX_BODIES && m.picks.every(isMeasurePick)) ||
         (m.op === 'holeSteps' && isIndex(m.face) && (m.face as number) <= 0xffffffff) ||
         (m.op === 'textureStep' && isIndex(m.face) && (m.face as number) <= 0xffffffff && isName(m.step)) ||
+        (m.op === 'extents' && isBodyList(m.bodies)) ||
         (m.op === 'roundFaces' && Array.isArray(m.faces) && m.faces.length <= 16 && m.faces.every((face) => isIndex(face) && (face as number) <= 0xffffffff)) ||
         (m.op === 'open' && isProjectData(m.data) && isName(m.name) && (m.recovered === undefined || typeof m.recovered === 'boolean')) ||
         (m.op === 'show' && isIndex(m.body) && (m.body as number) < MAX_BODIES && typeof m.visible === 'boolean') ||

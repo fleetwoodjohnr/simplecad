@@ -44,8 +44,10 @@ function Tipped({ label, hint, shortcut, open, children }: { label: string; hint
  * the view; Escape or the panel's own Close shuts it. */
 export interface RibbonPopover { id: CommandId; content: ReactNode; onClose: () => void }
 
-export function Ribbon({ actions, shortcuts, active, popover }: {
+export function Ribbon({ actions, shortcuts, active, popover, onClose }: {
   actions: CommandActions; shortcuts: Record<CommandId, string>; active: Partial<Record<CommandId, boolean>>; popover?: RibbonPopover
+  /** Closes the open tool: its own button, pressed again, puts it away rather than sitting there dimmed. */
+  onClose: () => void
 }) {
   return <>
     {groups.map(({ group, tools }) => {
@@ -54,9 +56,10 @@ export function Ribbon({ actions, shortcuts, active, popover }: {
           {tools.map((id) => {
             const action = actions[id]
             const command = commands[id]
-            return <Tipped key={id} label={command.label} hint={action.enabled ? undefined : action.hint}
+            const on = !!active[id]
+            return <Tipped key={id} label={on ? `${command.label} · click to close` : command.label} hint={action.enabled || on ? undefined : action.hint}
               shortcut={shortcuts[id]}>
-              <ToolBtn icon={ribbonIcons[id]!} label={command.label} disabled={!action.enabled} onClick={action.run}
+              <ToolBtn icon={ribbonIcons[id]!} label={command.label} disabled={!action.enabled && !on} onClick={on ? onClose : action.run}
                 aria-pressed={active[id] ?? undefined} />
             </Tipped>
           })}

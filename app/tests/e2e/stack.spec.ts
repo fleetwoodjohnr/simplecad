@@ -1,6 +1,6 @@
 // Stack (brief §5): choose the parts, then click where they go. The face to set down is chosen for you.
 import type { Page } from '@playwright/test'
-import { addBox, command, errors, expect, launch, partAt, stackOnto, test } from './helpers'
+import { addBox, clearSelection, command, errors, expect, extents, launch, partAt, stackOnto, test } from './helpers'
 
 const history = (page: Page) => page.getByRole('list', { name: 'Model history' }).locator('li')
 const bodies = (page: Page) => page.getByRole('list', { name: 'Bodies', exact: true })
@@ -18,10 +18,7 @@ async function twoParts() {
   await expect(history(launched.page)).toHaveText(['Box', 'Box2', 'Move'])
   // Both in view.
   await launched.page.getByRole('button', { name: 'Fit view' }).click()
-  await launched.page.getByRole('button', { name: 'More actions' }).click()
-  const clear = launched.page.getByRole('menuitem', { name: 'Clear selection' })
-  if (await clear.isEnabled()) await clear.click()
-  else await launched.page.keyboard.press('Escape')
+  await clearSelection(launched.page)
   await expect(launched.page.locator('canvas')).not.toHaveAttribute('data-handles', /./)
   return launched
 }
@@ -74,26 +71,39 @@ test('choose a part, Stack, click where it goes: the face to set down is chosen,
   await expect(errors(page)).toHaveCount(0)
 })
 
-test('several parts stack as one step, chosen from the list and the keyboard', { tag: '@viewport' }, async () => {
+test('several parts stack as one step: the last chosen is where they go, or they are clicked in the list', { tag: '@viewport' }, async () => {
   const { page } = await twoParts()
   await addBox(page, '90')
   await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Box3', 'Move2'])
   await page.getByRole('button', { name: 'Fit view' }).click()
   const started = [await partAt(page, 1), await partAt(page, 2)]
   const moved = async () => [!near(await partAt(page, 1), started[0]), !near(await partAt(page, 2), started[1])]
+  // Two chosen one by one: the first goes onto the last.
   await part(page, 'Box2').click()
   await part(page, 'Box3').click({ modifiers: ['ControlOrMeta'] })
   await command(page, 'Stack & Place')
-  await expect(moves(page)).toContainText('Moving Box2 and Box3')
-  // A part chosen in the list: onto its top.
-  await part(page, 'Box').click()
-  await expect(moves(page)).toHaveText('Moving Box2 and Box3 onto Box · Top')
+  await expect(moves(page)).toHaveText('Moving Box2 onto Box3 · Top')
   await panel(page).getByRole('button', { name: 'Cancel' }).click()
   await expect(panel(page)).toHaveCount(0)
 
+  // Opened with nothing chosen: a part clicked in the list moves, Ctrl adds another, and a plain click is where they go.
+  await clearSelection(page)
+  await command(page, 'Stack & Place')
+  await expect(moves(page)).toHaveText('Click the part to move (Ctrl-click for more), then where it goes.')
   await part(page, 'Box2').click()
   await part(page, 'Box3').click({ modifiers: ['ControlOrMeta'] })
+  await expect(moves(page)).toHaveText('Moving Box2 and Box3. Click the face to stack onto, or a part in the list.')
+  await part(page, 'Box').click()
+  await expect(moves(page)).toHaveText('Moving Box2 and Box3 onto Box · Top')
+  await panel(page).getByRole('button', { name: 'Cancel' }).click()
+
+  // All three chosen in order: the first two go onto the last; picked again from the keyboard's face list.
+  await clearSelection(page)
+  await part(page, 'Box2').click()
+  await part(page, 'Box3').click({ modifiers: ['ControlOrMeta'] })
+  await part(page, 'Box').click({ modifiers: ['ControlOrMeta'] })
   await command(page, 'Stack & Place')
+  await expect(moves(page)).toHaveText('Moving Box2 and Box3 onto Box · Top')
   await stackOnto(page, /^Box · Top/)
   await expect(moves(page)).toHaveText('Moving Box2 and Box3 onto Box · Top')
   await expect(place(page)).toBeEnabled()
@@ -118,5 +128,75 @@ test('with both parts chosen, the first goes onto the last', { tag: '@viewport' 
   await command(page, 'Stack & Place')
   await expect(moves(page)).toHaveText('Moving Box2 onto Box · Top')
   await expect(place(page)).toBeEnabled()
+  await expect(errors(page)).toHaveCount(0)
+})
+
+test('from the ribbon with nothing chosen: click the part, then where it goes, and it sits centred on top', { tag: '@viewport' }, async () => {
+  const { page } = await twoParts()
+  const beside = await partAt(page, 1)
+  const onTop = await partAt(page, 0)
+  const ribbon = page.getByRole('toolbar', { name: 'Modeling tools' })
+  const button = ribbon.getByRole('button', { name: 'Stack & Place', exact: true })
+  await expect(button).toBeEnabled()
+  await button.click()
+  await expect(moves(page)).toHaveText('Click the part to move (Ctrl-click for more), then where it goes.')
+  await expect(place(page)).toBeDisabled()
+  // Its own button stays lit, not dimmed, and closes it.
+  await expect(button).toHaveAttribute('aria-pressed', 'true')
+  await button.click()
+  await expect(panel(page)).toHaveCount(0)
+  await button.click()
+
+  await page.mouse.click(...beside)
+  await expect(moves(page)).toHaveText('Moving Box2. Click the face to stack onto, or a part in the list.')
+  await page.mouse.click(...onTop)
+  await expect(moves(page)).toHaveText('Moving Box2 onto Box · Top')
+  await expect(panel(page)).toContainText('Setting down Box2 · Bottom (chosen for you).')
+  await expect(place(page)).toBeEnabled()
+  await place(page).click()
+  await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Stack'])
+  // Where it went: its bottom on Box's top, its middle over Box's.
+  const [box, box2] = (await extents(page, [0, 1])) as number[][]
+  expect(box2[2]).toBeCloseTo(box[5], 4)
+  expect((box2[0] + box2[3]) / 2).toBeCloseTo((box[0] + box[3]) / 2, 4)
+  expect((box2[1] + box2[4]) / 2).toBeCloseTo((box[1] + box[4]) / 2, 4)
+  await expect(errors(page)).toHaveCount(0)
+})
+
+test('chosen all at once there is no last to stack onto, so the parts are clicked', { tag: '@viewport' }, async () => {
+  const { page } = await twoParts()
+  await page.keyboard.press('ControlOrMeta+a')
+  await expect(part(page, 'Box2')).toHaveAttribute('aria-pressed', 'true')
+  await command(page, 'Stack & Place')
+  await expect(moves(page)).toHaveText('Click the part to move (Ctrl-click for more), then where it goes.')
+  await part(page, 'Box2').click()
+  await part(page, 'Box').click()
+  await expect(moves(page)).toHaveText('Moving Box2 onto Box · Top')
+  await expect(errors(page)).toHaveCount(0)
+})
+
+test('a group whose first member is hidden stacks whole: the hidden part goes along', async () => {
+  const { page } = await twoParts()
+  await addBox(page, '90')
+  await part(page, 'Box2').click()
+  await part(page, 'Box3').click({ modifiers: ['ControlOrMeta'] })
+  await page.getByRole('toolbar', { name: 'Selection tools' }).getByRole('button', { name: 'Group', exact: true }).click()
+  await expect(bodies(page).getByRole('list', { name: 'Group' })).toBeVisible()
+  await page.getByRole('button', { name: 'Hide Box2', exact: true }).click()
+  await clearSelection(page)
+  const before = (await extents(page, [1, 2])) as number[][]
+  await command(page, 'Stack & Place')
+  await part(page, 'Box3').click()
+  await part(page, 'Box').click()
+  await expect(moves(page)).toHaveText(/onto Box · Top$/)
+  await expect(place(page)).toBeEnabled()
+  await place(page).click()
+  await expect(history(page).last()).toHaveText('Stack')
+  // Both moved by the same amount, Box3 now standing on Box's top.
+  const after = (await extents(page, [0, 1, 2])) as number[][]
+  const moved = [1, 2].map((part) => [0, 1, 2].map((axis) => after[part][axis] - before[part - 1][axis]))
+  moved[1].forEach((value, axis) => expect(value).toBeCloseTo(moved[0][axis], 4))
+  expect(Math.hypot(...moved[0])).toBeGreaterThan(1)
+  expect(after[2][2]).toBeCloseTo(after[0][5], 4)
   await expect(errors(page)).toHaveCount(0)
 })

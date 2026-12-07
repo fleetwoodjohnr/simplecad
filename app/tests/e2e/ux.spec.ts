@@ -50,7 +50,7 @@ test('the ribbon groups the common tools, and the selection bar offers what fits
     await expect(box).toBeVisible()
     for (const name of names) await expect(box.getByRole('button', { name, exact: true })).toHaveCount(1)
   }
-  // Nothing chosen: Align and Join wait for two parts.
+  // One part: Align and Join need a second one to show (with two, they open and take the parts as clicked).
   await expect(toolbar.getByRole('button', { name: 'Align', exact: true })).toBeDisabled()
   await expect(toolbar.getByRole('button', { name: 'Join', exact: true })).toBeDisabled()
   await expect(toolbar.getByRole('button', { name: 'Move', exact: true })).toBeEnabled()

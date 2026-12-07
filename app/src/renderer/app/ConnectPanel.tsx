@@ -60,16 +60,18 @@ export const JOINTS: { group: string; joints: Joint[] }[] = [
 ]
 
 export function ConnectPanel({ names, busy, onChoose, onCancel }: {
-  /** The two parts, the one that carries the male side first. */
-  names: [string, string]
+  /** The two parts, the one that carries the male side first; fewer while they are being clicked. */
+  names: string[]
   busy: boolean
   onChoose: (joint: Joint) => void
   onCancel: () => void
 }) {
   return (
     <section aria-label="Connect" className="grid shrink-0 gap-2 text-xs">
-      <p role="status" aria-label="What connects" className="break-words">Connect <b>{names[0]}</b> to <b>{names[1]}</b>. Choose a joint.</p>
-      {JOINTS.map(({ group, joints }) => <div key={group} role="group" aria-label={group} className="grid gap-1">
+      <p role="status" aria-label="What connects" className="break-words">{names.length < 2
+        ? <>{names.length ? <>Connect <b>{names[0]}</b> to… click</> : 'Click the part with the peg or tab, then'} the part it joins.</>
+        : <>Connect <b>{names[0]}</b> to <b>{names[1]}</b>. Choose a joint.</>}</p>
+      {names.length === 2 && JOINTS.map(({ group, joints }) => <div key={group} role="group" aria-label={group} className="grid gap-1">
         <div className="font-semibold">{group}</div>
         {joints.map((joint) => <button key={joint.id} type="button" disabled={busy} onClick={() => onChoose(joint)} aria-label={joint.name} aria-describedby={`joint-${joint.id}`}
           className="grid grid-cols-[2.75rem_1fr] items-center gap-2 rounded-lg border border-border bg-panel p-1.5 text-left hover:bg-hover disabled:opacity-40">

@@ -26,6 +26,8 @@ export interface TransformView {
   /** 0.2.0's magnets: a move lines the parts' box up with the other parts' edges, middles, corners and centres;
    * the parts' names say what it met. Off for Arrange's pattern drag. */
   magnets?: string[]
+  /** A world axis (0 X, 1 Y, 2 Z) whose arrow is left off: the tool takes no move along it. */
+  hideAxis?: number
   onCommit: (transform: Transform) => void
 }
 
@@ -482,6 +484,9 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
     }
     drawn = shape
     config = next
+    arrows.showX = next?.hideAxis !== 0
+    arrows.showY = next?.hideAxis !== 1
+    arrows.showZ = next?.hideAxis !== 2
     thin = look.seeThrough
     if (!active) mesh.material = resting()
     const shown = arrows.object !== undefined || rings.object !== undefined

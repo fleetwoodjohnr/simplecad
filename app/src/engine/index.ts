@@ -190,6 +190,7 @@ async function onRenderer(channel: PortLike, data: unknown) {
       case 'save': result = new Uint8Array(document.save(req.revision)); break
       case 'measure': result = addon.measureShapes(document.measurementPicks(req.revision, req.picks)); break
       case 'roundFaces': result = document.roundFaces(req.revision, req.faces); break
+      case 'extents': result = document.extents(req.revision, req.bodies); break
       case 'holeSteps': result = document.holeSteps(req.revision, req.face); break
       case 'textureStep': result = document.isTextureOf(req.revision, req.face, req.step) ? 'yes' : ''; break
       case 'calibrate': calibrate(); result = ''; break

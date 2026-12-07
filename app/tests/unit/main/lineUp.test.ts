@@ -32,6 +32,13 @@ describe('Align', () => {
     close(distributeOffsets([BOXES[2], BOXES[0], BOXES[1]], 0, 5), [-25, 0, -5])
   })
 
+  it('spaces out from the first or last chosen, which stays put', () => {
+    const spread = [{ axis: 0 as const, side: 'spread' as const }]
+    close(lineUpOffsets(BOXES, spread, 'all', 5).map((move) => move[0]), [0, -5, -25])
+    close(lineUpOffsets(BOXES, spread, 'last', 5).map((move) => move[0]), [25, 20, 0])
+    close(lineUpOffsets([BOXES[2], BOXES[0], BOXES[1]], spread, 'first', 5).map((move) => move[0]), [0, 25, 20])
+  })
+
   it('centres on all three axes, and takes tiny differences as lined up', () => {
     const moves = lineUpOffsets(BOXES.slice(0, 2), [{ axis: 0, side: 'centre' }, { axis: 1, side: 'centre' }, { axis: 2, side: 'centre' }], 'first')
     expect(moves[0]).toEqual([0, 0, 0])

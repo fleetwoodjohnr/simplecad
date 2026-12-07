@@ -27,10 +27,11 @@ export function CommandSearch({ actions, shortcuts, close }: { actions: BarActio
       <ul className="mt-2 grid gap-0.5">
         {results.map((id) => {
           const shortcut = id in commands ? shortcuts[id as CommandId] : undefined
+          const { enabled, hint } = actions[id]
           return (
             <li key={id}>
-              <Btn className="w-full justify-between" variant="ghost" aria-label={barLabel(id)} disabled={!actions[id].enabled} onClick={() => run(id)}>
-                {barLabel(id)}
+              <Btn className="w-full justify-between" variant="ghost" aria-label={barLabel(id)} disabled={!enabled} onClick={() => run(id)}>
+                <span className="truncate">{barLabel(id)}{!enabled && hint && <span className="ml-2 text-xs font-normal">· {hint}</span>}</span>
                 {shortcut && <span className="text-xs text-text-3">{formatShortcut(shortcut)}</span>}
               </Btn>
             </li>

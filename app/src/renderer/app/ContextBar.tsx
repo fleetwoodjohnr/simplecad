@@ -121,7 +121,8 @@ export function ContextBar({ actions, kinds, pull, edge }: Props) {
       <Menu>
         <MenuTrigger asChild><IconBtn label="More tools" tip={false}><Ellipsis className="size-4" /></IconBtn></MenuTrigger>
         <MenuContent side="top" align="end">
-          {more.map((id) => <MenuItem key={id} disabled={!actions[id].enabled} onSelect={actions[id].run}>{barLabel(id)}</MenuItem>)}
+          {more.map((id) => <MenuItem key={id} disabled={!actions[id].enabled} onSelect={actions[id].run}>
+            {barLabel(id)}{!actions[id].enabled && actions[id].hint && <span className="text-xs text-text-3">· {actions[id].hint}</span>}</MenuItem>)}
           {more.length > 0 && <MenuSep />}
           <MenuItem disabled={!actions.clear.enabled} onSelect={actions.clear.run}>{commands.clear.label}</MenuItem>
         </MenuContent>

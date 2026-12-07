@@ -77,6 +77,8 @@ function send<T>(req: RendererCommand): Promise<T> {
 
 /** The parts of the last model, by the engine's shape key: the engine sends only those the window lacks. */
 let held = new Map<number, PartDisplay>()
+/** The revision of the last model the window was sent. */
+let latest: number | undefined
 function accept(sent: ModelResult): ModelResult {
   let result = sent
   if (sent.parts) {
@@ -86,6 +88,7 @@ function accept(sent: ModelResult): ModelResult {
     result = { ...rest, shape: combine(received.parts) }
   }
   checkpoint = result.checkpoint
+  latest = result.revision
   const retained = new Set(checkpoint.edits.flatMap((step) => 'importId' in step ? [step.importId] : []))
   for (const id of imports.keys()) if (!retained.has(id)) imports.delete(id)
   return result
@@ -228,6 +231,11 @@ export const importModel = (revision: number, edit: ModelImport) => {
 export const saveModel = (revision: number) => send<Uint8Array>({ op: 'save', revision })
 export const measure = (revision: number, picks: MeasurePick[]) =>
   send<Measurement[]>({ op: 'measure', revision, picks })
+/** Each part's exact low and high corner, [x0, y0, z0, x1, y1, z1]. */
+export const readExtents = (revision: number, bodies: number[]) =>
+  send<(number[] | null)[]>({ op: 'extents', revision, bodies })
+/** For tests: the parts' boxes in the model as it stands now. */
+export const extentsNow = (bodies: number[]) => latest === undefined ? Promise.resolve([]) : readExtents(latest, bodies)
 export const roundFaces = (revision: number, faces: number[]) =>
   send<(boolean | null)[]>({ op: 'roundFaces', revision, faces })
 export const holeSteps = (revision: number, face: number) =>

@@ -550,6 +550,12 @@ export class EngineDocument {
     }
   }
 
+  /** Each part's exact box, as Align measures it (a mesh's bounds are only near it). */
+  extents(revision: number, bodies: number[]) {
+    this.checkRevision(revision)
+    return bodies.map((body) => this.current.bodies[body]?.shape?.extents() ?? null)
+  }
+
   roundFaces(revision: number, faces: number[]) {
     this.checkRevision(revision)
     return faces.map((face) => {

@@ -47,7 +47,12 @@ export function lineUpOffsets(boxes: Box[], ops: LineUpOp[], reference: LineUpRe
     const moved = boxes.map((box, i) => ({
       low: box.low.map((v, k) => v + offsets[i][k]) as Vec3, high: box.high.map((v, k) => v + offsets[i][k]) as Vec3
     }))
-    const by = which === 'spread' ? distributeOffsets(moved, axis, gap) : alignOffsets(moved, axis, which, reference)
+    let by = which === 'spread' ? distributeOffsets(moved, axis, gap) : alignOffsets(moved, axis, which, reference)
+    // Spaced out with First or Last chosen, that part stays put and the others space out from it.
+    if (which === 'spread' && reference !== 'all') {
+      const kept = by[reference === 'first' ? 0 : by.length - 1]
+      by = by.map((distance) => distance - kept)
+    }
     by.forEach((distance, i) => { offsets[i][axis] += distance })
   }
   // Rounded to a millionth, past the extents' own tolerance, so a Move's settings read -60 rather than -59.9999999.

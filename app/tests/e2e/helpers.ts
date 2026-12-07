@@ -179,6 +179,18 @@ export async function handleAt(handle: Locator): Promise<[number, number]> {
   return [box.x + box.width / 2, box.y + box.height / 2]
 }
 
+/** Each part's exact box in the model as it stands, by index: [x0, y0, z0, x1, y1, z1]. */
+export const extents = (page: Page, bodies: number[]) => page.evaluate((list) =>
+  (window as unknown as { simplecadDrill: { extentsNow(list: number[]): Promise<(number[] | null)[]> } }).simplecadDrill.extentsNow(list), bodies)
+
+/** Clears the selection, as the status bar's ⋯ menu does. */
+export async function clearSelection(page: Page) {
+  await page.getByRole('button', { name: 'More actions' }).click()
+  const clear = page.getByRole('menuitem', { name: 'Clear selection' })
+  if (await clear.isEnabled()) await clear.click()
+  else await page.keyboard.press('Escape')
+}
+
 /** With Stack open: where to put the parts, chosen from the keyboard's face list. */
 export async function stackOnto(page: Page, face: string | RegExp) {
   const faces = page.getByLabel('Planar face')

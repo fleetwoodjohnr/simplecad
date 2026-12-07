@@ -308,8 +308,9 @@ fn view_axes(base: &Frame, direction: V, up: V) -> Option<(V, V)> {
         scale(base.y_axis, -1.0),
     ];
     let nearest = |axis, best, guide| {
-        // Python's max keeps the first of equals.
-        if dot(axis, guide) > dot(best, guide) {
+        // Python's max keeps the first of equals. Equal within rounding counts as equal: from the default view a top
+        // face's -X and +Y sit at 45° on screen, and float noise picked either.
+        if dot(axis, guide) > dot(best, guide) + 1e-9 {
             axis
         } else {
             best
@@ -1156,6 +1157,26 @@ mod tests {
     use super::{PickedFace, format_g, place};
     use crate::document::Model;
     use serde_json::json;
+
+    #[test]
+    fn a_top_face_seen_from_the_default_corner_gets_the_same_axes_whatever_the_rounding() {
+        let top = super::Frame {
+            center: [0.0, 0.0, 0.0],
+            normal: [0.0, 0.0, 1.0],
+            x_axis: [1.0, 0.0, 0.0],
+            y_axis: [0.0, 1.0, 0.0],
+            x_bounds: (-1.0, 1.0),
+            y_bounds: (-1.0, 1.0),
+        };
+        // Fit view looks from (1, -1, 1), Z up: on the top face, -X and +Y are equally "up" on screen.
+        let axes = |nudge: f64| {
+            super::view_axes(&top, [-1.0 + nudge, 1.0, -1.0], [0.0, 0.0, 1.0]).unwrap()
+        };
+        let exact = axes(0.0);
+        for nudge in [1e-13, -1e-13, 3e-15, -3e-15] {
+            assert_eq!(axes(nudge), exact, "nudged by {nudge}");
+        }
+    }
 
     #[test]
     fn numbers_read_as_python_formats_them_with_g() {

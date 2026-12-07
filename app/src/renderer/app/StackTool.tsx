@@ -1,4 +1,5 @@
 // Stack & Place: its settings, its panel, and the guides and drag drawn on the target face.
+import { useEffect, useState } from 'react'
 import type { FaceInfo, PlacementNote, StackSettings, Vec3 } from '@/shared/engine-protocol'
 import { displayLength, type DisplayUnit } from '@/shared/preferences'
 import { CircleDot, Layers, Crosshair } from 'lucide-react'
@@ -60,10 +61,22 @@ export function stackFace(faces: FaceInfo[], body: number, moving: number[]) {
 /** "Box2", "Box2 and Box3", "Box2, Box3 and 2 more". */
 const listed = (names: string[]) => names.length <= 2 ? names.join(' and ') : `${names[0]}, ${names[1]} and ${names.length - 2} more`
 
+/** A number field that keeps what is typed ("-", "", "1.") until it reads as a number, and follows changes made
+ * elsewhere (a drag sets the gaps). Writing the number straight back turned a half-typed "-" into 0. */
+function NumberText({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+  const [text, setText] = useState(String(value))
+  useEffect(() => setText((now) => Number(now) === value && now.trim() !== '' ? now : String(value)), [value])
+  return <input type="number" step="any" className={`${inputCls} w-full`} value={text}
+    onChange={(e) => {
+      setText(e.target.value)
+      const next = Number(e.target.value)
+      if (e.target.value.trim() !== '' && Number.isFinite(next)) onChange(next)
+    }} />
+}
+
 const number = (settings: StackSettings, onChange: (next: StackSettings) => void, key: 'offset' | 'rotation' | 'horizontalGap' | 'verticalGap', label: string) => (
   <label className="grid min-w-0 gap-1">{label}
-    <input type="number" step="any" className={`${inputCls} w-full`} value={settings[key]}
-      onChange={(e) => onChange({ ...settings, [key]: Number(e.target.value) })} />
+    <NumberText value={settings[key]} onChange={(value) => onChange({ ...settings, [key]: value })} />
   </label>
 )
 
@@ -99,8 +112,10 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
   const named = (face: FaceInfo) => `${names[face.body]} · ${sideName(face)}`
   return (
     <section aria-label="Stack & Place" className="grid shrink-0 gap-2 text-xs">
-      <p role="status" aria-label="What moves" className="break-words">Moving <b>{listed(moving.map((body) => names[body]))}</b>
-        {onto ? <> onto <b>{named(onto)}</b></> : '. Click the face to stack onto, or a part in the list.'}</p>
+      <p role="status" aria-label="What moves" className="break-words">{!moving.length
+        ? 'Click the part to move (Ctrl-click for more), then where it goes.'
+        : <>Moving <b>{listed(moving.map((body) => names[body]))}</b>
+          {onto ? <> onto <b>{named(onto)}</b></> : '. Click the face to stack onto, or a part in the list.'}</>}</p>
       {onto && settings.operation !== 'concentric' && <div className="flex flex-wrap items-start gap-3">
         <div className="grid gap-1">Side
           {/* The target part's cube laid out flat, so all six sides show: a click on one stacks onto it. */}
@@ -117,7 +132,7 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
         </div>
         <div className="grid gap-1">Where on it
           <AnchorGrid label="Where on the face" value={anchorOf(settings)} disabled={busy}
-            onChange={(anchor) => onSettings({ ...settings, ...sidesOf(anchor) })} />
+            onChange={(anchor) => onSettings({ ...settings, ...sidesOf(anchor), horizontalGap: 0, verticalGap: 0 })} />
         </div>
       </div>}
       {down && <p className="text-text-2">Setting down {named(down)}{chosen ? '' : ' (chosen for you)'}.
@@ -179,6 +194,10 @@ export function stackDragOf(placeNote: PlacementNote, moving: number[], names: s
   setStackSettings: (change: (settings: StackSettings) => StackSettings) => void): TransformView {
   return {
     kind: 'move', body: moving[0], bodies: moving, enabled: ready, snap: 0.25, magnets: names,
+    // Only a move across the face counts: an arrow off it would snap back on release.
+    // ponytail: on a tilted face all three show and only their part across the face counts; arrows in the face's own
+    // axes if that confuses people.
+    hideAxis: placeNote.normal.findIndex((component) => Math.abs(component) > 0.999),
     formatLength: (mm) => `${format.format(displayLength(mm, unit))} ${unit}`,
     onCommit: ({ values }) => {
       const delta = values.map(Number)

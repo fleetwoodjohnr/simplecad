@@ -1532,3 +1532,49 @@ menu has no Reload or Developer Tools" (failed before the change, passes after).
 start 0": the wait for the camera to settle accepted the camera before the first framing, which sits on its target and
 holds still, so every later ratio was 0/0. The camera after Front view was right. The wait now needs a camera with a
 distance above 0 (`views.spec.ts`, `settled`). Passes locally (4/4); the arm64 runner is to confirm.
+
+## 0.9 Phase 1: Stack, Align and the other tools open before anything is chosen, 2026-12-06
+
+The report: "stacking and alignment is not working… button stays greyed out". Cause: Stack & Place and Align were enabled
+only once the parts were chosen (Align: two, the second Ctrl-clicked), and the open tool's own ribbon button turned dimmed
+and unclickable. Tests chose parts first and opened tools from command search, so none clicked those ribbon buttons.
+
+What changed:
+- Stack & Place, Align, Connect, Join, Subtract and Intersect open once two parts are shown. Each panel says what to click.
+  Stack: the first part clicked moves (Ctrl adds more), the next part clicked is where it goes. Align: while it is open a
+  plain click adds a part (its whole group) or takes it away. Connect: two clicks.
+- Chosen one by one, the last chosen is where Stack puts the others; chosen all at once (Ctrl+A, a box) the parts are clicked.
+- An open tool's ribbon button stays lit and closes it.
+- The ribbon, command search and keyboard shortcuts run the same action for every command (Arrange as Grid only from the
+  selection bar), so Fillet, Chamfer and Clip take the clicked edges or faces from all three.
+- A dimmed command says why in command search and the bar's ⋯ menu, not only in a tooltip.
+- Align is refused for a part whose step lost an input, as Stack and Arrange were.
+- A group's hidden members move with it in Stack and Align (they stayed behind, and the group came apart).
+- Align's Space out keeps the First or Last chosen part still, as "Line up with" says (the lowest one stayed).
+- Stack's drag no longer shows the arrow along the face's normal, whose move snapped back on release (axis-aligned faces;
+  on a tilted face the three world arrows still show).
+- Stack's number fields take a half-typed "-" or an empty field; a new place on the face starts with no gap.
+- A Stack view-axis tie at the default corner view (top face, -X and +Y equally near) resolved by rounding: now the first
+  axis wins unless another is clearly nearer (`align.rs`, unit test with nudged views, fails without the fix).
+- A new engine request `extents` gives each part's exact box; tests read it through `window.simplecadDrill.extentsNow`.
+
+Not changed: Center doesn't turn the part to meet the face (reported from reading the code, not reproduced). align.rs
+ports 0.2.0 line for line, and changing it would rebuild saved projects differently. On the Phase 5 audit list to
+reproduce. Also not done: the plan's removable chips for Align's parts; a second click on a part takes it away instead.
+To revisit when Align moves into the inspector.
+
+Results (isolated Xvfb, `nice`/`ionice`):
+- stack, align, body-operations, connect, ux, clicks, empty at 1600x1000, on the committed code: 92 passed.
+- The same at `SCAD_WINDOW=1024x728`: 90 passed, 1 skipped, 1 failed.
+  - Align's "parts clicked in the view" is skipped at that size: the Align popover covers the parts. Phase 3 moves it into
+    the inspector.
+  - ux.spec "measures an edge it is clicked on, and the distance between two corners" fails at 1024x728 on the 0.8.0 code
+    too (checked with the changes stashed): the second corner click adds nothing. Open; to look at when panels leave the
+    view in Phase 3.
+- New checks of where parts land, from exact extents: Stack from the ribbon with nothing chosen sets Box2 on Box's top,
+  centred in X and Y; Align Left with two parts clicked in the view; a group with a hidden member lines up whole; a group
+  whose first member is hidden stacks whole (both parts move by the same amount).
+- Copies of all 15 Desktop projects opened in the new build (a probe, not kept): every one with two or more parts opens
+  Stack and Align with nothing chosen and the click prompt; none has a blocked part. Addi_Keychain has a step that "Needs
+  attention" (an input deleted in that file).
+- vitest 164 passed; cargo test `scad` lib 44 passed; fmt and clippy clean.
