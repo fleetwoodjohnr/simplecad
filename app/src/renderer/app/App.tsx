@@ -1114,6 +1114,17 @@ export function App() {
     else requestDelete(`the ${step.name} step`, { deleteStepId: step.id })
   }
   /** A plain click chooses a body, or its whole group; Ctrl- or Shift-click adds or removes one. */
+  /** Combine, from the view or the Bodies list (0.2.0's): the first part clicked is kept; each other part clicked is
+   * added as a tool, or taken away again. */
+  const pickCombinePart = (body: number) => {
+    if (!combining) return
+    clearPreview()
+    if (transformBody === undefined) setTransformBody(body)
+    else if (body !== transformBody) {
+      const tools = bodyTool.tools ?? []
+      updateTool('body', () => ({ tools: tools.includes(body) ? tools.filter((entry) => entry !== body) : [...tools, body] }))
+    }
+  }
   const chooseBody = (body: number, adding: boolean) => {
     if (stackTool && model) {
       if (!stackTool.bodies.length || adding) {
@@ -1128,6 +1139,10 @@ export function App() {
     }
     if (tool?.type === 'connect' && tool.bodies.length < 2) {
       pickConnectPart(body)
+      return
+    }
+    if (combining) {
+      pickCombinePart(body)
       return
     }
     const group = model?.groups.find(({ members }) => members.includes(body))?.members
@@ -2340,14 +2355,7 @@ export function App() {
               } else if (bodyTool?.kind === 'boolean' && !bodyTool.editing) {
                 // As 0.2.0's Combine: the first part clicked is kept; each other part clicked is added as a tool, or
                 // taken away again. The model is picked under a preview too.
-                if (face === undefined) return
-                const body = model.shape.faces[face].body
-                clearPreview()
-                if (transformBody === undefined) setTransformBody(body)
-                else if (body !== transformBody) {
-                  const tools = bodyTool.tools ?? []
-                  updateTool('body', () => ({ tools: tools.includes(body) ? tools.filter((entry) => entry !== body) : [...tools, body] }))
-                }
+                if (face !== undefined) pickCombinePart(model.shape.faces[face].body)
               } else if (transformKind || bodyTool) {
                 if (face !== undefined) {
                   clearPreview()

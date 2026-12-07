@@ -12,15 +12,15 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 5 | Stack and Align as 0.2.0 | target-face dropdown; no line-up Align | done (`stack.rs`, `stack.spec.ts`, `align.spec.ts`, `lineUp.test.ts`); picking two particular edges to join isn't offered |
 | 6 | One simple Connect tool, auto X-ray, editing, validation | three separate tools | partial: one Connect tool over the existing joints, faces found, two-colour X-ray (`connect.rs`, `connect.spec.ts`). Peg & hole, press fit, screws and hook & slot added; every type measured; joints placed by hand, rated and edited from History (`joint_spots.rs`, `jointSpots.test.ts`) |
 | 7 | Contextual panels sized to content | fixed width, leftover height caps | done: `panels.spec.ts`. The remaining tool panels still live in `App.tsx` until Stack, Align and Connect are rebuilt |
-| 8 | Edit, replace and remove face textures | parameters editable only | open |
+| 8 | Edit, replace and remove face textures | parameters editable only | done: `textures.rs`, `textures.spec.ts` (acceptance row "Edit / remove a texture") |
 | 9 | No history limit | 100 edits per session | partial: limit removed and growth cut; crash recovery still replays every edit; the 3,000-operation run and the window Undo timing are still to do |
 | 10 | Threads on shelled cylinders | reported broken | done for new thread steps: `thread_shell.rs`, `thread.spec.ts`. The exact message you saw isn't known |
-| 11 | Hole placement | planar faces only | open |
-| 12 | Move and edit existing holes | position and face fixed | open |
-| 13 | Custom keyboard and mouse controls | missing | open |
+| 11 | Hole placement | planar faces only | done: `holes.rs`, `holes.spec.ts` (flat faces and round sides) |
+| 12 | Move and edit existing holes | position and face fixed | done: `holes.spec.ts` (acceptance row "Move a hole; move several") |
+| 13 | Custom keyboard and mouse controls | missing | done: `controls.spec.ts`, `controls.test.ts`; rebinding Cmd+Z, X, C, V and A on a Mac is not checked |
 | 14 | Empty new project | opens with a box | done: `empty.spec.ts` |
 | 15 | Snapping and measurement | partial | partial: snapping done (`snap_points.rs`, `snapping.test.ts`, `snapping.spec.ts`); holes, Stack and Connect will use it as they are built, and the measurement list is item 17 |
-| 16 | Object colour | stored, never shown or edited | open |
+| 16 | Object colour | stored, never shown or edited | done: `appearance.rs`, `appearance.spec.ts` |
 | 17 | X-ray and wireframe, per object and project | missing | done: `display.test.ts`, `display.spec.ts`. The five modes per part or several, and the project's from the toolbar; hiding is as before. View settings, hiding included, are not saved with the project |
 | 18 | Reliable, atomic deletion | reported inconsistent | done: `delete_dependents.rs`, `delete.spec.ts`. On large projects, the question takes up to 8–24 s to appear (below) |
 | 19 | Simpler workflows | | open. Noted for it: History's Edit looks clickable while the app is busy (e.g. while a restarted engine reloads) and silently does nothing |
@@ -1675,3 +1675,33 @@ Results:
   a new X moves the part and Undo puts it back. A project saved, the app restarted: the start screen lists it and
   opens it. `?` shows Undo's keys and the mouse.
 - In the 1024x728 run above (149 of 149).
+
+## 0.9 Phase 5: every tool tried, outcome tests, old projects, 2026-12-06
+
+The request: "ensure all of the features actually work".
+
+- **`rail.spec.ts`**: every rail button and More entry (51) in four states: an empty project, one part, one part
+  chosen, two parts chosen. Each either opens something (a panel, a dialog, the rename field, a new step, the file
+  chooser) and is put away again, or is dimmed and says why in its tooltip or menu text. None does nothing: 4 passed.
+  It found Pattern Along Path in no menu (only command search; now under Create's More), the More menu's reason run
+  into the name, and the inspector's × leaving Print check and Fit & Clearance open; all three fixed in Phase 3.
+- **`outcomes.spec.ts`**, for tools that had no test of what they make; each also checks what one Undo leaves:
+  Circular Pattern (4 copies, 96000 mm³), Intersect from the rail (a quarter of a ⌀10 cylinder, 235.62 mm³), Living
+  and Snap-on hinges along a lid's back edge, Plane through Points from three corners of the box's top, Tangent Plane
+  on a cylinder's side ("tangent to ⌀10.00"), and the theme switch through a restart. 7 passed at 1600x1000 and, with
+  `rail.spec.ts`, 11 of 11 at 1024x728.
+- **Found and fixed**:
+  - Join, Subtract and Intersect opened from the rail with nothing chosen took parts only from clicks in the view; a
+    click in the Bodies list did nothing. The list now picks the same way (the first part is kept).
+  - A new width typed in the Size panel scaled by 1.99999999 for 80 over 40 (OCCT's box carries its tolerance); the
+    size is read to 0.1 µm first (in Phase 4's commit).
+- **Not a fault**: an undone step stays in History, dimmed, until something replaces it (for Redo); the hinge tests
+  check the model and that the step can no longer be edited. Stack's Center places a part without turning it to face
+  the target, as 0.2.0 did.
+- **Command search staying open** after a choice (once, on the Apple silicon CI runner, above): not reproduced; the
+  search closes before the command runs, and `command()` in `helpers.ts` reports what the dialog held if it happens.
+- **Desktop projects**: `oracle.mjs check` with this branch's engine against the 0.6.0 record: 14 of 15 PASS. The
+  15th, `Atlas Box.scad3`, was saved at 20:07 today, after the record, so it was recorded again with the 0.6.0 binary
+  (`build/archive/oracle-0.6.0/scad`) into the scratchpad and checked: PASS. Every original's checksum is unchanged
+  before and after.
+
