@@ -1,7 +1,7 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import {
-  AmbientLight, AxesHelper, Box3, BufferGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, GridHelper, LineBasicMaterial, LineSegments,
-  MOUSE, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, Quaternion, Raycaster, Scene,
+  AmbientLight, AxesHelper, BackSide, Box3, BufferGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, GridHelper, LineBasicMaterial, LineSegments,
+  MOUSE, Material, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, Plane, PlaneGeometry, Quaternion, Raycaster, Scene,
   Vector2, Vector3, WebGLRenderer
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -72,12 +72,16 @@ interface Props {
   parallel?: boolean
   /** The reference grid shows (it does unless this says not). */
   showGrid?: boolean
+  /** Section view: the parts past `at` along the axis (or short of it, flipped) are cut away; nothing there is picked. */
+  section?: { axis: 0 | 1 | 2; at: number; flip: boolean }
   /** What each button does (Settings > Controls); its defaults where not given. */
   mouse?: MouseBindings
   /** The parts the next Fit view frames (all of them, when none). */
   fitBodies?: number[]
   /** The view's own controls while it needs them, in its bottom left corner. */
   corner?: ReactNode
+  /** In the middle of an empty view: the start screen. */
+  welcome?: ReactNode
   canPull: boolean
   frame: number
   readViewFrame: RefObject<(() => ViewFrame) | undefined>
@@ -151,6 +155,7 @@ export function Viewport(props: Props) {
     }
     current.current.onError('')
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio))
+    renderer.localClippingEnabled = true
     const canvas = renderer.domElement
     el.appendChild(canvas)
     canvas.dataset.docFocus = ''
@@ -292,6 +297,16 @@ export function Viewport(props: Props) {
     // See-through parts are read by their lines, often against the background: a mid blue shows on light and dark.
     const wireEdges = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0x6d8fd1 }))
     let modeKey = ''
+    // Section view: the model's materials share one list of planes, empty while it is off (three.js reads it each frame).
+    const sectionPlanes: Plane[] = []
+    const sectionPlane = new Plane()
+    const cut = (material: Material | Material[]) => { for (const each of [material].flat()) each.clippingPlanes = sectionPlanes }
+    // The insides of what is cut, flat slate (amber is the selection's), so a cut reads as solid rather than hollow.
+    // ponytail: no true caps; the back faces show through the cut. Stencil caps if solid-looking cuts are wanted.
+    const insides = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ color: 0x5b6472, side: BackSide }))
+    for (const mesh of [body, solidParts, xrayParts, partEdges, wireEdges, highlight, hover, parts, insides]) cut(mesh.material)
+    const cleared = (point: Vector3) => !sectionPlanes.length || sectionPlane.distanceToPoint(point) >= 0
+    scene.add(insides)
     scene.add(body, solidParts, xrayParts, partEdges, wireEdges, highlight, hover, edges, ghost, toolGhost, prism, chosen, edgeHover, outline, marked, parts, plane)
     // The selection box, drawn over the view while dragged from empty space.
     // Measure's snap indicator, rubber band and length, drawn over the view in window pixels.
@@ -754,13 +769,23 @@ export function Viewport(props: Props) {
         { edges: dragged.some((index) => modeOf(index) !== 'solid'), seeThrough: dragged.length > 0 && dragged.every((index) => seeThrough(modeOf(index))) })
       marked.visible = !!markedKey && !transforming
       parts.visible = !!partsKey && !transforming
-      const cut = current.current.plane
-      plane.visible = !!cut
-      if (cut) {
-        plane.position.fromArray(cut.centre)
-        plane.quaternion.copy(new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), new Vector3(...cut.normal).normalize()))
-        plane.scale.setScalar(cut.size)
+      const split = current.current.plane
+      plane.visible = !!split
+      if (split) {
+        plane.position.fromArray(split.centre)
+        plane.quaternion.copy(new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), new Vector3(...split.normal).normalize()))
+        plane.scale.setScalar(split.size)
       }
+      // Kept: where the signed distance is positive. Unflipped, what lies past `at` along the axis goes.
+      const section = current.current.section
+      sectionPlanes.length = 0
+      insides.visible = !!section
+      if (section) {
+        const normal = new Vector3().setComponent(section.axis, section.flip ? 1 : -1)
+        sectionPlane.set(normal, section.flip ? -section.at : section.at)
+        sectionPlanes.push(sectionPlane)
+      }
+      canvas.dataset.section = section ? JSON.stringify(section) : ''
       const picking = !!current.current.onPickEdge
       // While parts are dragged the drag draws them; the others stay as they are.
       const skip = transforming ? dragged : []
@@ -797,7 +822,7 @@ export function Viewport(props: Props) {
           const see = Number(opacity) < 1
           const mesh = new Mesh(indexedGeometry(body.geometry, indicesOf(next!, ranges)), new MeshStandardMaterial({
             color: colour || DEFAULT_PART_COLOUR, roughness: 0.7, metalness: 0.05, transparent: see, opacity: Number(opacity), depthWrite: !see,
-            polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+            polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, clippingPlanes: sectionPlanes
           }))
           mesh.renderOrder = see ? 1 : 0
           scene.add(mesh)
@@ -805,6 +830,7 @@ export function Viewport(props: Props) {
         }
         canvas.dataset.looks = JSON.stringify([...byLook].map(([key, ranges]) => [key, ranges.map((range) => range.body)]))
         surface(xrayParts, ['xray'])
+        surface(insides, ['solid', 'edges'])
         // While edges are being picked, every part shows its own.
         lines(partEdges, picking ? ['solid', 'edges'] : ['edges'])
         lines(wireEdges, ['xray', 'wireframe'])
@@ -956,7 +982,7 @@ export function Viewport(props: Props) {
       const hits: { face: number; point: Vector3 }[] = []
       const moving: { face: number; point: Vector3 }[] = []
       for (const hit of ray.intersectObject(displayed === shape ? body : committed)) {
-        if (hit.faceIndex == null) continue
+        if (hit.faceIndex == null || !cleared(hit.point)) continue
         const face = faceAtTriangle(shape.faceTriStart, hit.faceIndex)
         if (face === undefined) continue
         ;(placingBodies?.includes(shape.faces[face]?.body) ? moving : hits).push({ face, point: hit.point })
@@ -977,7 +1003,7 @@ export function Viewport(props: Props) {
       // Six pixels, in model units at the orbit target's depth.
       const depth = camera.position.distanceTo(controls.target)
       ray.params.Line.threshold = depth * Math.tan((camera.fov * Math.PI) / 360) * 2 * 6 / Math.max(1, rect.height)
-      const hit = ray.intersectObject(edges)[0]
+      const hit = ray.intersectObject(edges).find((each) => cleared(each.point))
       return hit?.index === undefined ? undefined : { edge: edgeOf(shape, hit.index / 2), point: hit.point.toArray() as Vec3 }
     }
     /** The edge a click here takes, as 0.2.0: an edge has a pick zone wider than its line, and wins over the face it
@@ -1156,7 +1182,7 @@ export function Viewport(props: Props) {
     }
   }, [])
 
-  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, String(props.placingBodies), props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, JSON.stringify(props.looks ?? null), props.look?.key, props.parallel, props.showGrid, String(props.fitBodies)])
+  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, String(props.placingBodies), props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, JSON.stringify(props.looks ?? null), props.look?.key, props.parallel, props.showGrid, String(props.fitBodies), JSON.stringify(props.section ?? null)])
 
   /** The handle rides along the face normal with the drag, carrying the distance beside it. */
   const follow = (distance?: number) => {
@@ -1255,6 +1281,8 @@ export function Viewport(props: Props) {
   return (
     <div ref={frameRef} className="relative min-h-0 flex-1 overflow-hidden bg-workspace">
       <div ref={host} className="absolute inset-0" />
+      {props.welcome && <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center p-4">
+        <div className="pointer-events-auto max-h-full overflow-y-auto">{props.welcome}</div></div>}
       {props.hint && <p data-testid="empty-hint" className="pointer-events-none absolute inset-x-4 bottom-4 text-center text-sm text-text-2">{props.hint}</p>}
       {props.handles?.flatMap((h) => h.at.map((_, index) => (
         // Hidden until the view places it on its next frame: until then it would sit in the view's corner.

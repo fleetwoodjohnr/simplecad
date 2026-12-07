@@ -1,4 +1,4 @@
-import { Camera } from 'lucide-react'
+import { Camera, X } from 'lucide-react'
 import { IconBtn, Menu, MenuCheck, MenuContent, MenuItem, MenuLabel, MenuSep, MenuTrigger, Segmented } from '../ui'
 import type { ViewMode, Views } from '../viewport/display'
 import { commands, type CommandActions, type CommandId } from './commands'
@@ -44,12 +44,35 @@ export function ViewCorner({ views, onChange, xray, joint }: {
   )
 }
 
+export type Section = { axis: 0 | 1 | 2; at: number; flip: boolean }
+
+/** Section view's settings, in the view's corner while it is on: the axis, where along it (between the model's ends), and
+ * which side is kept. Not saved, and it changes no part.
+ * ponytail: set by a slider only; a handle on the plane in the view (as Split's) if dragging it there is wanted. */
+export function SectionBar({ section, span, onChange, onClose }: {
+  section: Section; span: [number, number]; onChange: (section: Section) => void; onClose: () => void
+}) {
+  const step = Math.max(0.01, Math.round((span[1] - span[0]) / 200 * 100) / 100)
+  return (
+    <div role="group" aria-label="Section view" className="flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-border bg-elev/95 p-1 pl-2 text-xs shadow-lg backdrop-blur">
+      <span className="font-semibold">Section</span>
+      <Segmented label="Section axis" value={String(section.axis)} options={['X', 'Y', 'Z'].map((label, axis) => ({ value: String(axis), label }))}
+        onChange={(axis) => onChange({ ...section, axis: Number(axis) as Section['axis'] })} />
+      <input type="range" aria-label="Section position" className="w-32 accent-accent" min={span[0]} max={span[1]} step={step} value={section.at}
+        onChange={(event) => onChange({ ...section, at: Number(event.target.value) })} />
+      <span className="w-16 tabular-nums text-text-2">{section.at.toFixed(1)} mm</span>
+      <label className="flex items-center gap-1"><input type="checkbox" checked={section.flip} onChange={(event) => onChange({ ...section, flip: event.target.checked })} />Flip</label>
+      <IconBtn label="Close section view" size="sm" onClick={onClose}><X className="size-3.5" /></IconBtn>
+    </div>
+  )
+}
+
 const sides = ['viewFront', 'viewBack', 'viewLeft', 'viewRight', 'viewTop', 'viewBottom', 'viewIsometric'] as const satisfies readonly CommandId[]
 
 /** The toolbar's menu of how the view looks: the standard sides, fitting, the parallel view, the grid and snapping. Each
  * is a command of its own as well. None of it changes the model. */
-export function ViewMenu({ actions, parallel, grid, snap, views, onViews }: {
-  actions: CommandActions; parallel: boolean; grid: boolean; snap: boolean
+export function ViewMenu({ actions, parallel, grid, snap, section, views, onViews }: {
+  actions: CommandActions; parallel: boolean; grid: boolean; snap: boolean; section: boolean
   /** How the whole project is drawn: in the menu too, for a toolbar too narrow for its switch. */
   views?: Views; onViews?: (views: Views) => void
 }) {
@@ -71,6 +94,7 @@ export function ViewMenu({ actions, parallel, grid, snap, views, onViews }: {
       <MenuCheck checked={parallel} onCheckedChange={actions.toggleParallel.run}>{commands.toggleParallel.label}</MenuCheck>
       <MenuCheck checked={grid} onCheckedChange={actions.toggleGrid.run}>{commands.toggleGrid.label}</MenuCheck>
       <MenuCheck checked={snap} onCheckedChange={actions.toggleSnap.run}>{commands.toggleSnap.label}</MenuCheck>
+      <MenuCheck checked={section} disabled={!actions.toggleSection.enabled} onCheckedChange={actions.toggleSection.run}>{commands.toggleSection.label}</MenuCheck>
     </MenuContent>
   </Menu>
 }

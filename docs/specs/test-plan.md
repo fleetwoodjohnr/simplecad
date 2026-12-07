@@ -1646,5 +1646,32 @@ Results (isolated Xvfb, `nice`/`ionice`):
 - After those fixes, with Phase 4 built in: arrange, ux, body-operations, delete, measure, snapping, thread, panels,
   connect, stack, align: 101 passed.
 - `SCAD_WINDOW=1024x728`, 21 specs with Phases 3 to 5 built in: 149 passed of 149. That includes ux.spec's Measure
-  test, which failed at this size on 0.8.0 (its second corner was under the floating panel), and Align's view-click
-  test, skipped there in Phase 1.
+  test, which failed at this size on 0.8.0 (the cause was not found; it passes since panels left the view), and Align's
+  view-click test, skipped there in Phase 1.
+
+## 0.9 Phase 4: section view, size and place, a start screen, the shortcut sheet, 2026-12-06
+
+What changed:
+- **Section view** (top bar, Views menu, command search): cuts the parts along X, Y or Z at a point set by a slider in
+  the view's corner, keeping either side (Flip). The cut's insides are drawn slate so it reads as solid; nothing on the
+  cut-away side can be picked. Not saved, and not a step. Not done: a handle on the plane in the view, and true caps
+  (`ponytail:` notes in `ViewBar.tsx` and `Viewport.tsx`).
+- **Size and position** (the inspector, while parts are chosen and no tool is open): the exact width, depth and height
+  (the engine's `extents`, not the drawn mesh) and the low corner. A new size is a Scale step about the low corner, in
+  proportion unless the lock is opened (then one side, and round holes become oval); a new position is a Move step.
+  Several parts: their box, moved together; the size is read-only. History edits either kind of Scale step (its
+  `factor`, or `sx`/`sy`/`sz`, now editable fields): before, a step without `factor` showed a Factor of 2 that did
+  nothing, and History's form for a saved step showed defaults it never had.
+- **Start screen**: in an empty, unsaved project, New shape, Open…, Import… and the last 8 projects opened or saved.
+  The main process keeps that list (`recent-projects.json` in the app's data folder) and opens a project by path only
+  from it; a project that has gone is shown dimmed and can be taken off the list.
+- **Shortcut sheet** (`?`, i.e. Shift and the slash key, the File menu, command search): every command's key as set
+  now, by File, Edit, View and Tools, and what the mouse does in the view; a button opens Settings.
+
+Results:
+- `features.spec.ts` at 1600x1000: 4 passed. Section view: a click on the cut-away top picks nothing, and flipped it
+  does; no step is made. Size: 40 to 80 wide doubles the volume from the same low corner, History edits that step to
+  3 times, Undo goes back; in proportion, half the height is an eighth of the volume and History shows its one factor;
+  a new X moves the part and Undo puts it back. A project saved, the app restarted: the start screen lists it and
+  opens it. `?` shows Undo's keys and the mouse.
+- In the 1024x728 run above (149 of 149).

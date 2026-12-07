@@ -3646,7 +3646,8 @@ fn body_edit_fields(kind: &Value) -> Option<&'static [&'static str]> {
         "mirror" => &["keep"],
         "rectangular_pattern" => &["count_x", "count_y", "spacing_x", "spacing_y"],
         "circular_pattern" => &["count", "total_angle"],
-        "scale" => &["factor"],
+        // A step from the Size panel's unlocked sides has the three factors; one in proportion has `factor` alone.
+        "scale" => &["factor", "sx", "sy", "sz"],
         "boolean" => &["operation", "keep_tool"],
         "split" => &["position"],
         "draft" => &["angle"],

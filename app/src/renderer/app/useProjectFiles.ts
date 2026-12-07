@@ -54,6 +54,14 @@ export function useProjectFiles({ busy, dirty, revision, mutate }: {
       return file ? finishOpen(revision, file) : undefined
     }, true)
   }
+  /** A project from the recent list (the start screen's). */
+  const openRecent = (target: string) => {
+    if (revision === undefined) return
+    mutate(async () => {
+      if (dirty && !await window.simplecad.confirmDiscard()) return
+      return finishOpen(revision, await window.simplecad.openRecentProject(target))
+    }, true)
+  }
   const finishOpen = async (revision: number, file: OfferedProject) => {
     const next = await openProject(revision, file.data, file.name)
     await window.simplecad.acceptProject(file.token)
@@ -129,5 +137,5 @@ export function useProjectFiles({ busy, dirty, revision, mutate }: {
     setRecovery(undefined)
     void window.simplecad.discardRecovery()
   }
-  return { fileName, start, open, save, saveRef, exportProject, importSolid, recovery, recover, discardRecovery }
+  return { fileName, start, open, openRecent, save, saveRef, exportProject, importSolid, recovery, recover, discardRecovery }
 }

@@ -3,7 +3,7 @@ import { promisify } from 'node:util'
 import { app, dialog, type BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { link, mkdtemp, open, realpath, rename, rm } from 'node:fs/promises'
+import { access, link, mkdtemp, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isExportFormat, MAX_PROJECT_BYTES, MAX_SAVED_PROJECT_BYTES, type ImportFormat, type ModelImport } from '../shared/engine-protocol'
 
@@ -33,6 +33,36 @@ export function acceptProjectFile(token: unknown) {
   if (!offered || offered.token !== token) throw new Error('The project open request has expired.')
   current = offered.target
   offered = undefined
+  void remember(current)
+}
+
+// The last projects opened or saved (0.9), kept by the main process: the page opens one only from this list.
+const MOST_RECENT = 8
+const recentFile = () => path.join(app.getPath('userData'), 'recent-projects.json')
+async function readRecent(): Promise<string[]> {
+  try {
+    const list: unknown = JSON.parse(await readFile(recentFile(), 'utf8'))
+    return Array.isArray(list) ? list.filter((each): each is string => typeof each === 'string' && path.isAbsolute(each)).slice(0, MOST_RECENT) : []
+  } catch {
+    return []
+  }
+}
+const writeRecent = (list: string[]) => writeFile(recentFile(), JSON.stringify(list.slice(0, MOST_RECENT))).catch(() => {})
+async function remember(target: string) {
+  await writeRecent([target, ...(await readRecent()).filter((each) => each !== target)])
+}
+/** The recent projects, newest first; one whose file is gone is marked missing. */
+export async function recentProjects() {
+  return Promise.all((await readRecent()).map(async (file) => ({
+    file, name: path.basename(file), folder: path.dirname(file), missing: !await access(file).then(() => true, () => false)
+  })))
+}
+export async function openRecentProject(file: unknown) {
+  if (typeof file !== 'string' || !(await readRecent()).includes(file)) throw new Error('That project is not in the recent list.')
+  return offerProjectFile(file)
+}
+export async function forgetRecentProject(file: unknown) {
+  await writeRecent((await readRecent()).filter((each) => each !== file))
 }
 
 export async function openModelFile(window: BrowserWindow): Promise<ModelImport | undefined> {
@@ -200,6 +230,7 @@ export async function saveProjectFile(window: BrowserWindow, data: unknown, save
     await writeAtomic(target, data, true)
   }
   current = target
+  void remember(target)
   return path.basename(target)
 }
 

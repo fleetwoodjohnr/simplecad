@@ -8,7 +8,7 @@ import { EngineHost } from './engine-host'
 import { cancelRestart, checkForUpdates } from './update-dialog'
 import { readLegacyPreferences } from './preferences'
 import { openControlsFile, saveControlsFile } from './controls-files'
-import { acceptProjectFile, forgetProjectFile, offerProjectFile, openProjectFile, openModelFile, projectName, saveExportFile, saveProjectFile, timing } from './project-files'
+import { acceptProjectFile, forgetProjectFile, forgetRecentProject, offerProjectFile, openProjectFile, openRecentProject, recentProjects, openModelFile, projectName, saveExportFile, saveProjectFile, timing } from './project-files'
 import { sendToSlicer } from './slicer'
 import { calibrationPath, readCalibration, saveCalibration } from './calibration'
 import { readParts, writeParts } from './clipboard'
@@ -136,6 +136,9 @@ function registerIpc() {
     if (target) return offerProjectFile(target)
   })
   handle('project:accept', (_event, token: unknown) => acceptProjectFile(token))
+  handle('project:recent', () => recentProjects())
+  handle('project:open-recent', (_event, file: unknown) => openRecentProject(file))
+  handle('project:forget-recent', (_event, file: unknown) => forgetRecentProject(file))
   handle('model:import', () => mainWindow ? openModelFile(mainWindow) : undefined)
   handle('project:save', async (_event, data: unknown, saveAs: unknown) => {
     let name: string | undefined

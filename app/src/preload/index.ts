@@ -10,6 +10,9 @@ const api: SimpleCadApi = {
   openProject: () => ipcRenderer.invoke('project:open'),
   pendingProject: () => ipcRenderer.invoke('project:pending'),
   acceptProject: (token) => ipcRenderer.invoke('project:accept', token),
+  recentProjects: () => ipcRenderer.invoke('project:recent'),
+  openRecentProject: (file) => ipcRenderer.invoke('project:open-recent', file),
+  forgetRecentProject: (file) => ipcRenderer.invoke('project:forget-recent', file),
   onProjectRequested: (run) => {
     const listener = () => run()
     ipcRenderer.on('project:requested', listener)

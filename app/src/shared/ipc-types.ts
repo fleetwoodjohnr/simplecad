@@ -2,6 +2,7 @@ import type { Preferences } from './preferences'
 import type { ExportFormat, ModelImport } from './engine-protocol'
 
 export interface OfferedProject { name: string; data: Uint8Array; token: string }
+export interface RecentProject { file: string; name: string; folder: string; missing: boolean }
 /** A printer's fit clearances (fits.json keys) and Normal thread clearance, mm; calibrated once measured. */
 export interface Calibration { calibrated: boolean; fits: Record<string, number>; thread: number }
 
@@ -11,6 +12,10 @@ export interface SimpleCadApi {
   openProject(): Promise<OfferedProject | undefined>
   pendingProject(): Promise<OfferedProject | undefined>
   acceptProject(token: string): Promise<void>
+  /** The last projects opened or saved, newest first; only these open by path. */
+  recentProjects(): Promise<RecentProject[]>
+  openRecentProject(file: string): Promise<OfferedProject>
+  forgetRecentProject(file: string): Promise<void>
   onProjectRequested(run: () => void): () => void
   openModel(): Promise<ModelImport | undefined>
   /** Writes to the session's file, or asks where; resolves to the file's name, or nothing if cancelled. */

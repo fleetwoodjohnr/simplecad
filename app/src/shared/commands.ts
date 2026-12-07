@@ -21,6 +21,7 @@ export const commands = {
   toggleParallel: { label: 'Parallel view' },
   toggleGrid: { label: 'Grid' },
   toggleSnap: { label: 'Snap to steps' },
+  toggleSection: { label: 'Section view' },
   clear: { label: 'Clear selection' },
   selectAll: { label: 'Select all', shortcut: 'Mod-A' },
   delete: { label: 'Delete', shortcut: 'Delete' },
@@ -79,6 +80,8 @@ export const commands = {
   slicer: { label: 'Send to slicer', global: true },
   updates: { label: 'Check for updates', global: true },
   search: { label: 'Command search', shortcut: 'Mod-K', global: true },
+  // `?`: Shift and the slash key, as the key itself counts with Shift held (`controls.ts`).
+  shortcuts: { label: 'Keyboard shortcuts', shortcut: 'Shift-/' },
   toggleXray: { label: 'X-ray' },
   toggleWireframe: { label: 'Wireframe' },
   toggleVisibility: { label: 'Hide or show parts' },

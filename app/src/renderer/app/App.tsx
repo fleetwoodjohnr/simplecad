@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Search, Trash2, Ungroup, X } from 'lucide-react'
+import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Search, SquareSplitHorizontal, Trash2, Ungroup, X } from 'lucide-react'
 import type { HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { cleanColour, displayLength, MOST_RECENT_COLOURS } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
-import { deletePlan, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
+import { deletePlan, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, readExtents, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
 import { ToolRail } from './ToolRail'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
 import { DeleteDialog } from './DeleteDialog'
-import { ProjectView, ViewCorner, ViewMenu } from './ViewBar'
+import { ProjectView, SectionBar, ViewCorner, ViewMenu, type Section } from './ViewBar'
 import type { SnapPoint } from '../viewport/snapping'
 import { defaultMode, effectiveModes, initialViews, viewLabels, viewMenuLabels, withParts } from '../viewport/display'
 import { SelectionMenu, isMenuKey, type MenuEntry } from './SelectionMenu'
@@ -42,6 +42,9 @@ import { defaultHoleSettings, defaultThreadSettings, type RoundPlace } from './H
 import { MeasurePanel } from './MeasurePanel'
 import { MatchingPartPanel } from './MatchingPartPanel'
 import { PreferencesDialog } from './PreferencesDialog'
+import { ShortcutSheet } from './ShortcutSheet'
+import { SizePanel } from './SizePanel'
+import { StartScreen } from './StartScreen'
 import { usePreferences, useTheme } from './preferences'
 import { blocksPull, blocksStack, keptOnRestart, keptOnSelect, leavesIdle, toolOf, type ActiveTool, type ProfileTool, type ToolOf, type ToolType } from './activeTool'
 import { faceLabel, format, pickKey, pointReadings, sketchPlane, facesMeet } from './describe'
@@ -68,6 +71,9 @@ export function App() {
   const unit = preferences.displayUnit
   const dark = useTheme(preferences.theme)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [sheetOpen, setSheetOpen] = useState(false)
+  /** Section view: not saved, and it changes no part. */
+  const [sectionView, setSectionView] = useState<Section>()
   /** A delete waiting for the user to choose what happens to the steps that use what goes. */
   const [deleteAsk, setDeleteAsk] = useState<{ what: string; target: DeleteTarget; plan: DeletePlan; revision: number }>()
   const toggle = () => applyPreferences({ ...preferences, theme: dark ? 'light' : 'dark' })
@@ -645,7 +651,7 @@ export function App() {
     const list = historyList.current
     if (list) list.scrollTop = list.scrollHeight
   }, [stepCount])
-  const { fileName, start, open, save, saveRef, exportProject, importSolid, recovery, recover, discardRecovery } =
+  const { fileName, start, open, openRecent, save, saveRef, exportProject, importSolid, recovery, recover, discardRecovery } =
     useProjectFiles({ busy, dirty, revision, mutate })
   const toggleBody = (body: number, visible: boolean) => {
     if (revision !== undefined) mutate(() => showBody(revision, body, visible))
@@ -1253,6 +1259,8 @@ export function App() {
     toggleParallel: { enabled: true, run: () => applyPreferences({ ...preferences, parallel: !preferences.parallel }) },
     toggleGrid: { enabled: true, run: () => applyPreferences({ ...preferences, grid: !preferences.grid }) },
     toggleSnap: { enabled: true, run: () => applyPreferences({ ...preferences, snap: !preferences.snap }) },
+    toggleSection: { enabled: !!model?.shape.indices.length, hint: 'Add a part first',
+      run: () => setSectionView((on) => on ? undefined : { axis: 2, at: (spanOf(2)[0] + spanOf(2)[1]) / 2, flip: false }) },
     clear: { enabled: !busy && (selected !== undefined || selectedEdge !== undefined || chosenBodies.length > 0), run: () => select() },
     // Every part that shows, groups whole, as 0.4.4's Ctrl+A.
     selectAll: { enabled: ready && idle && !!model?.bodies.some((body) => body.visible && !body.empty),
@@ -1391,7 +1399,8 @@ export function App() {
       run: () => setHidden([...chosenBodies], chosenBodies.some((b) => model?.bodies[b]?.visible)) },
     toggleXray: { enabled: !!model?.bodies.length, run: () => setViews((now) => ({ ...now, all: now.all === 'xray' ? undefined : 'xray' })) },
     toggleWireframe: { enabled: !!model?.bodies.length, run: () => setViews((now) => ({ ...now, all: now.all === 'wireframe' ? undefined : 'wireframe' })) },
-    search: { enabled: true, run: () => setSearchOpen((shown) => !shown) }
+    search: { enabled: true, run: () => setSearchOpen((shown) => !shown) },
+    shortcuts: { enabled: true, run: () => setSheetOpen(true) }
   }
   if (blocked) {
     for (const id of changesBody) {
@@ -1449,6 +1458,26 @@ export function App() {
     } }
   }
 
+  const spanOf = (axis: number): [number, number] => {
+    const positions = model?.shape.positions ?? new Float32Array()
+    let [low, high] = [Infinity, -Infinity]
+    for (let at = axis; at < positions.length; at += 3) { low = Math.min(low, positions[at]); high = Math.max(high, positions[at]) }
+    return low <= high ? [Math.floor(low * 10) / 10, Math.ceil(high * 10) / 10] : [0, 0]
+  }
+  const [chosenBox, setChosenBox] = useState<number[]>()
+  const [sizeLocked, setSizeLocked] = useState(true)
+  const sizing = idle && !!model && revision !== undefined && chosenBodies.length > 0
+  useEffect(() => {
+    // The last box stays up while the next is read, so the panel (and its lock) is not remade by every edit.
+    if (!sizing) return setChosenBox(undefined)
+    let live = true
+    readExtents(revision, chosenBodies).then((boxes) => {
+      const found = boxes.filter((box): box is number[] => !!box)
+      if (live && found.length) setChosenBox([0, 1, 2].map((axis) => Math.min(...found.map((box) => box[axis])))
+        .concat([3, 4, 5].map((axis) => Math.max(...found.map((box) => box[axis])))))
+    }, () => {})
+    return () => { live = false }
+  }, [sizing, revision, chosenBodies.join()])
   /** Which tool is open, for the rail's lit button and the inspector's header. */
   const activeTools: Partial<Record<CommandId, boolean>> = {
     shape: shapePanel, lineUp, connect: tool?.type === 'connect',
@@ -1713,7 +1742,7 @@ export function App() {
     setMenu({ body: index, ...menuAt(event) })
   }
 
-  const nudgeBlocked = toolEngaged || !!sketchEditor || searchOpen || settingsOpen || !!asking
+  const nudgeBlocked = toolEngaged || !!sketchEditor || searchOpen || settingsOpen || sheetOpen || !!asking
   useNudge({ nudgeBlocked, busy, busyRef, revision, model, selected, chosenBodies, distance, setDistance, setPreview, setNotice,
     readViewFrame, pull, mutate })
   const escapeTool = () => {
@@ -1741,7 +1770,7 @@ export function App() {
     setRepairing(undefined)
     setError('')
   }
-  useShortcuts({ busy, sketchEditorOpen: !!sketchEditor, searchOpen, dialogOpen: settingsOpen || !!asking, shortcuts,
+  useShortcuts({ busy, sketchEditorOpen: !!sketchEditor, searchOpen, dialogOpen: settingsOpen || sheetOpen || !!asking, shortcuts,
     escape: tool || missingInput ? escapeTool : undefined, actions: toolActions })
 
 
@@ -2148,7 +2177,7 @@ export function App() {
           file={<Menu>
             <MenuTrigger asChild><Btn variant="primary" size="sm">File</Btn></MenuTrigger>
             <MenuContent>
-              {(['newBox', 'open', 'save', 'saveAs', 'slicer', 'settings', 'updates'] as CommandId[]).map((id) => {
+              {(['newBox', 'open', 'save', 'saveAs', 'slicer', 'settings', 'shortcuts', 'updates'] as CommandId[]).map((id) => {
                 const command = commands[id]
                 return <MenuItem key={id} disabled={!actions[id].enabled} onSelect={actions[id].run}
                   shortcut={shortcuts[id]}>{command.label}</MenuItem>
@@ -2164,7 +2193,9 @@ export function App() {
           view={<>
             {/* Too wide for a narrow window: there, the Views menu holds it. */}
             {model && model.bodies.length > 0 && <div className="@max-[1100px]:hidden"><ProjectView views={views} onChange={setViews} /></div>}
-            <ViewMenu actions={actions} parallel={preferences.parallel} grid={preferences.grid} snap={preferences.snap}
+            <IconBtn label={commands.toggleSection.label} active={!!sectionView} disabled={!actions.toggleSection.enabled}
+              onClick={actions.toggleSection.run}><SquareSplitHorizontal className="size-4" /></IconBtn>
+            <ViewMenu actions={actions} parallel={preferences.parallel} grid={preferences.grid} snap={preferences.snap} section={!!sectionView}
               views={model?.bodies.length ? views : undefined} onViews={setViews} />
             <IconBtn label={commands.fit.label} shortcut={shortcuts.fit} disabled={!actions.fit.enabled} onClick={actions.fit.run}><Focus className="size-4" /></IconBtn>
             <IconBtn label="Command search" shortcut={shortcuts.search} onClick={() => setSearchOpen(true)}><Search className="size-4" /></IconBtn>
@@ -2180,11 +2211,19 @@ export function App() {
           <ToolRail actions={toolActions} shortcuts={shortcuts} active={activeTools} onClose={escapeTool} />
           <Viewport
             hint={model && !model.bodies.length && !preview ? 'Add a shape, draw a sketch or import a model to begin.' : undefined}
+            welcome={model && !model.bodies.length && !preview && fileName === 'Untitled' && idle && !toolOpen && !sketchEditor
+              ? <StartScreen ready={ready} onShape={actions.shape.run} onOpen={open} onImport={importSolid} onRecent={openRecent} /> : undefined}
             shape={model?.shape} shown={preview} selected={stackTool ? preview?.contact ?? stackTool.contact : selected} frame={frame}
             modes={modes} looks={looks} look={look} parallel={preferences.parallel} showGrid={preferences.grid} mouse={effectiveMouse(preferences.mouse)}
             fitBodies={fitting && fitting.frame === frame ? fitting.bodies : undefined} xrayOpacity={views.opacity}
-            corner={modes.includes('xray') || jointView ? <ViewCorner views={views} onChange={setViews} xray={modes.includes('xray')}
-              joint={jointView && joint ? { mode: jointView.mode, onChange: (view) => updateTool(joint.type, () => ({ view })) } : undefined} /> : undefined}
+            corner={modes.includes('xray') || jointView || sectionView ? <div className="flex flex-wrap gap-2">
+              {sectionView && <SectionBar section={sectionView} span={spanOf(sectionView.axis)} onClose={() => setSectionView(undefined)}
+                onChange={(next) => setSectionView(next.axis === sectionView.axis ? next
+                  : { ...next, at: (spanOf(next.axis)[0] + spanOf(next.axis)[1]) / 2 })} />}
+              {(modes.includes('xray') || jointView) && <ViewCorner views={views} onChange={setViews} xray={modes.includes('xray')}
+                joint={jointView && joint ? { mode: jointView.mode, onChange: (view) => updateTool(joint.type, () => ({ view })) } : undefined} />}
+            </div> : undefined}
+            section={sectionView}
             readViewFrame={readViewFrame}
             placingBodies={stackTool?.bodies ?? (lineUp ? preview?.moved : undefined)}
             transform={transformKind && transformBody !== undefined && revision !== undefined ? {
@@ -2333,6 +2372,14 @@ export function App() {
               </header>
               {toolError}{toolPanels}{alignPanel}
             </section>}
+            {sizing && chosenBox && <div className="shrink-0 rounded-xl border border-border bg-panel-2 p-3">
+              <SizePanel box={chosenBox} single={chosenBodies.length === 1} unit={unit} busy={busy} locked={sizeLocked} onLocked={setSizeLocked}
+                onMove={(offset) => mutate(() => moveBodies(revision, chosenBodies, offset), false, chosenBodies)}
+                onScale={(factors, pivot) => mutate(() => applyBodyOperation(revision, { bodyOperation: 'scale', body: chosenBodies[0],
+                  // In proportion, one factor, as the Scale tool makes it; History edits either kind.
+                  inputs: factors.every((factor) => factor === factors[0]) ? { factor: String(factors[0]), pivot }
+                    : { sx: String(factors[0]), sy: String(factors[1]), sz: String(factors[2]), pivot } }), false, chosenBodies)} />
+            </div>}
             <div className="flex items-center justify-between border-b border-border pb-2 text-xs font-semibold">Bodies</div>
             <ul aria-label="Bodies" className="grid max-h-[40%] min-h-16 shrink-0 auto-rows-min gap-1 overflow-auto">
               {bodyTree.map((entry) => entry.group === undefined ? bodyRow(entry.body) : (
@@ -2429,6 +2476,8 @@ export function App() {
           onApply={(recipe) => mutate(() => applySketchDraft(revision, { sketchDraft: {
             id: sketchEditor.id, creating: sketchEditor.creating, recipe: JSON.stringify(recipe)
           } }))} />}
+        {sheetOpen && <ShortcutSheet shortcuts={shortcuts} mouse={effectiveMouse(preferences.mouse)} onClose={() => setSheetOpen(false)}
+          onSettings={() => { setSheetOpen(false); setSettingsOpen(true) }} />}
         {settingsOpen && <PreferencesDialog current={preferences} onClose={() => setSettingsOpen(false)}
           onApply={(next) => { applyPreferences(next); setSettingsOpen(false) }} />}
         {searchOpen && <CommandSearch actions={toolActions} shortcuts={shortcuts} close={() => setSearchOpen(false)} />}

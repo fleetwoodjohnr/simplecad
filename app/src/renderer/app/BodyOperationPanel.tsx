@@ -24,7 +24,8 @@ const defaults: Record<BodyOperation, Record<string, string>> = {
 const flags = new Set(['keep', 'keep_tool', 'operation'])
 const fieldLabels: Record<string, string> = {
   count_x: 'Count along X', count_y: 'Count along Y', spacing_x: 'Spacing X', spacing_y: 'Spacing Y',
-  count: 'Count', total_angle: 'Total angle (°)', factor: 'Factor', position: 'Offset from the centre'
+  count: 'Count', total_angle: 'Total angle (°)', factor: 'Factor', position: 'Offset from the centre',
+  sx: 'Factor along X', sy: 'Factor along Y', sz: 'Factor along Z'
 }
 const axes = ['x', 'y', 'z'] as const
 type Axis = typeof axes[number]
@@ -69,7 +70,8 @@ function combineSentence(operation: string, body: number | undefined, tools: num
 }
 
 export function BodyOperationPanel({ kind, bodies, body, centre, busy, preset, tools: chosen, onTools, operation, onOperation, split, onBody, onChange, onPreview, onApply, onEdit, onCancel }: Props) {
-  const [own, setValues] = useState<Record<string, string>>({ ...defaults[kind], ...(operation ? { operation } : {}), ...preset })
+  // A saved step shows its own settings only: a default it never had would be saved over what it does.
+  const [own, setValues] = useState<Record<string, string>>({ ...(preset ? {} : defaults[kind]), ...(operation ? { operation } : {}), ...preset })
   const [ownAxis, setAxis] = useState<Axis>(kind === 'mirror' ? 'x' : 'z')
   const held = kind === 'split' && !preset ? split : undefined
   const values = held ? { ...own, position: held.position } : own
