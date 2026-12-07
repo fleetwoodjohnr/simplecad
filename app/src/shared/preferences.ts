@@ -28,6 +28,22 @@ export interface Preferences {
   shortcuts: Record<string, string>
   /** What the mouse does in the view, by action: the bindings people have set; actions not named have their own. */
   mouse: Partial<Record<MouseActionId, string[]>>
+  /** Shape settings saved under a name (Shape › Profile): the text of each field, as typed. */
+  shapeProfiles: ShapeProfile[]
+}
+
+export interface ShapeProfile { kind: string; name: string; values: Record<string, string> }
+/** The most profiles kept, and the longest name. */
+export const MOST_SHAPE_PROFILES = 100
+export const PROFILE_NAME_LENGTH = 40
+
+function cleanProfile(data: unknown): ShapeProfile | undefined {
+  const { kind, name, values } = (data ?? {}) as Partial<ShapeProfile>
+  if (typeof kind !== 'string' || !/^[a-z_]{1,32}$/.test(kind) || typeof name !== 'string') return undefined
+  const trimmed = name.trim()
+  if (!trimmed || trimmed.length > PROFILE_NAME_LENGTH || !values || typeof values !== 'object' || Array.isArray(values)) return undefined
+  const fields = Object.entries(values).filter(([key, value]) => /^[a-z_]{1,32}$/.test(key) && typeof value === 'string' && value.length <= 64)
+  return fields.length && fields.length <= 40 ? { kind, name: trimmed, values: Object.fromEntries(fields) } : undefined
 }
 
 /** The most recent colours kept. */
@@ -42,7 +58,8 @@ export function cleanColour(value: unknown): string | undefined {
 }
 
 export const defaults: Preferences = {
-  theme: 'system', displayUnit: 'mm', snap: false, moveStep: 1, rotationSnap: 15, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: [], grid: true, parallel: false, shortcuts: {}, mouse: {}
+  theme: 'system', displayUnit: 'mm', snap: false, moveStep: 1, rotationSnap: 15, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: [], grid: true, parallel: false, shortcuts: {}, mouse: {},
+  shapeProfiles: []
 }
 
 export function sanitisePreferences(data: Partial<Preferences>): Preferences {
@@ -62,7 +79,11 @@ export function sanitisePreferences(data: Partial<Preferences>): Preferences {
     grid: typeof data.grid === 'boolean' ? data.grid : defaults.grid,
     parallel: typeof data.parallel === 'boolean' ? data.parallel : defaults.parallel,
     shortcuts: sanitiseShortcuts(data.shortcuts, COMMAND_IDS, DEFAULT_SHORTCUTS).overrides,
-    mouse: sanitiseMouse(data.mouse).overrides
+    mouse: sanitiseMouse(data.mouse).overrides,
+    // One per kind and name, the last saved kept.
+    shapeProfiles: Array.isArray(data.shapeProfiles)
+      ? [...new Map(data.shapeProfiles.flatMap((profile) => cleanProfile(profile) ?? [])
+        .map((profile) => [`${profile.kind}\n${profile.name}`, profile])).values()].slice(-MOST_SHAPE_PROFILES) : []
   }
 }
 

@@ -24,7 +24,9 @@ test('render every shape', async () => {
   const kinds = await page.getByRole('radiogroup', { name: 'Shape type' }).locator('[data-kind]')
     .evaluateAll((tiles) => tiles.map((tile) => tile.getAttribute('data-kind')!))
   await page.keyboard.press('Escape')
-  for (const kind of kinds) {
+  // SHAPES=kind,kind renders only those (new shapes), leaving the other pictures as they are.
+  const only = process.env.SHAPES?.split(',')
+  for (const kind of kinds.filter((each) => !only || only.includes(each))) {
     await toolbar.getByRole('button', { name: 'Shape', exact: true }).click()
     const form = page.getByRole('form', { name: 'Create shape' })
     await pickShape(form, kind)

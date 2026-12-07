@@ -1578,3 +1578,34 @@ Results (isolated Xvfb, `nice`/`ionice`):
   Stack and Align with nothing chosen and the click prompt; none has a blocked part. Addi_Keychain has a step that "Needs
   attention" (an input deleted in that file).
 - vitest 164 passed; cargo test `scad` lib 44 passed; fmt and clippy clean.
+
+## 0.9 Phase 2: accessory rail, switch knob cap and guard, saved shape profiles, 2026-12-06
+
+The request: a 3D-printable cover for the sliding toggle switch on the UPS Atlas board, and a firearm accessory rail with
+inputs for size and spacing, saved as custom profiles.
+
+Sources and measurements (see `file-format.md` for the step inputs):
+- The switch, measured from a scratchpad copy of `UPS Atlas.step` (board x 0..100, lower edge y −0.5, component face
+  z −12.2): body 12.95 wide and 6.6 tall; slot 6.10 × 4.10; lever 3.90 × 3.90, 4.57 mm past the board edge (4.78 to its
+  grip ridges). Travel about 1.8 mm, judged from the gap the model's lever leaves in the slot: to confirm with calipers.
+  Neighbouring parts sit 13 mm either side, so the guard's tabs default to 6 mm.
+- The rail: MIL-STD-1913 Figure 1 (Wikimedia Commons `File:M1913A_Rail_CrossSection.svg`): 21.21 wide, 15.67 top and
+  neck, 45° bevels, 9.32 high; slots 5.23 wide, 10.01 apart, 3.00 deep (Wikipedia "Picatinny rail"). Weaver: 4.57 mm
+  slots, no standard spacing (Shooting Times, 2010), so its preset sets only the slot width. Screw holes default to M3
+  clearance (3.4 mm): a 4.5 mm hole does not fit the 4.78 mm flat between Picatinny slots.
+
+What changed:
+- Shape types `accessory_rail` ("Rail"), `switch_knob` ("Knob cap"), `switch_guard` ("Switch guard"), in a Functional
+  group of the Shape gallery with the vent plate; History edits each.
+- Every shape has a Profile list: the rail's two presets, then the user's saved settings (Save as…, Delete). Kept in
+  preferences (at most 100; names of 40 characters or fewer; kinds and keys checked). A step stores the numbers only.
+- A 0.8 build opening a file with these steps uses the saved results, or reports the step it cannot rebuild.
+
+Results:
+- cargo: 243 passed (5 new in `tests/accessories.rs`: bounds, exact volumes with 9, 10 and 8 slots, screw holes, the
+  errors for impossible inputs, a History edit of the spacing); fmt and clippy clean.
+- vitest 165 passed (a new preferences test for profiles).
+- `accessories.spec.ts` at 1600x1000: a rail from the panel, both presets, a profile saved, kept across a restart and
+  deleted; exact extents of all three shapes; the rail edited from History.
+- 15 specs that use the Shape panel at `SCAD_WINDOW=1024x728`: 143 passed, 1 failed (the Measure test above, failing on
+  0.8.0 too).

@@ -2076,6 +2076,11 @@ export function App() {
               onApply={(edit) => mutate(() => applyBodyOperation(revision, edit))}
               onEdit={(changes) => mutate(() => editSavedStep(revision, { editStepId: bodyTool.editing!, changes }))} />}
             {shapePanel && revision !== undefined && <ShapePanel key={editingShape ?? 'new'} busy={busy} saved={savedShape}
+              profiles={preferences.shapeProfiles}
+              onSaveProfile={(saving) => applyPreferences({ ...preferences, shapeProfiles: [
+                ...preferences.shapeProfiles.filter((each) => each.kind !== saving.kind || each.name !== saving.name), saving] })}
+              onDeleteProfile={(gone) => applyPreferences({ ...preferences,
+                shapeProfiles: preferences.shapeProfiles.filter((each) => each.kind !== gone.kind || each.name !== gone.name) })}
               onApply={(edit) => shapeStep
                 ? mutate(() => editSavedStep(revision, { editStepId: shapeStep.id, changes: edit.values }))
                 : mutate(() => createShape(revision, edit), true)}

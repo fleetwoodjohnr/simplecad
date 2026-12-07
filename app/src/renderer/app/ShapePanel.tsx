@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { ShapeEdit } from '@/shared/engine-protocol'
+import { PROFILE_NAME_LENGTH, type ShapeProfile } from '@/shared/preferences'
 import { Btn, cx, inputCls, useLivePreview, firstField } from '../ui'
 
 /** Each shape's picture, rendered from the real shape by `tests/probes/shape-renders.spec.ts`. */
@@ -33,10 +34,40 @@ const shapes: Record<string, { label: string; fields: Field[] }> = {
   hexagon: { label: 'Hexagon', fields: [['across_flats', 'Across flats', 17], height(8)] },
   octagon: { label: 'Octagon', fields: [['across_flats', 'Across flats', 20], height(10)] },
   polygon_prism: { label: 'Polygon', fields: [['sides', 'Sides', 6], ['across_flats', 'Across flats', 17], height(8)] },
+  // MIL-STD-1913 by default (engine/scad/src/accessories.rs gives the sources).
+  accessory_rail: { label: 'Accessory rail', fields: [['length', 'Length', 100], ['slot_spacing', 'Slot spacing', 10.01],
+    ['slot_width', 'Slot width', 5.23], ['slot_depth', 'Slot depth', 3], ['width', 'Width', 21.21], ['top_width', 'Top width', 15.67],
+    ['edge_depth', 'Edge depth', 4.17], height(9.32), ['end_margin', 'End margin', 3], ['screw_holes', 'Screw holes', 0],
+    ['screw_diameter', 'Screw hole size', 3.4]] },
+  // The UPS Atlas board's slide switch, measured from its model.
+  switch_knob: { label: 'Switch knob', fields: [['lever_width', 'Lever width', 3.9], ['lever_thickness', 'Lever thickness', 3.9],
+    ['socket_depth', 'Socket depth', 3.5], ['clearance', 'Fit clearance', 0.15], ['width', 'Cap width', 9], ['depth', 'Cap depth', 7],
+    ['height', 'Cap height', 6], ['ridges', 'Grip ridges', 3]] },
+  switch_guard: { label: 'Switch guard', fields: [['opening_width', 'Opening width', 8], ['opening_depth', 'Opening depth', 6],
+    height(5.5), ['wall', 'Wall', 1.6], ['tab_length', 'Tab length', 6], ['tab_thickness', 'Tab thickness', 2],
+    ['hole_diameter', 'Screw hole size', 2.7]] },
 }
+
+/** The gallery's sections, all in the one Shape type group. */
+const groups: [string, string[]][] = [
+  ['Basic', ['box', 'cylinder', 'sphere', 'cone', 'torus', 'tube', 'wedge', 'oval', 'pill']],
+  ['Polygons', ['triangle', 'pentagon', 'hexagon', 'octagon', 'polygon_prism']],
+  ['Decorative', ['star', 'heart', 'cross', 'crescent', 'lightning']],
+  ['Functional', ['vent_plate', 'accessory_rail', 'switch_knob', 'switch_guard']],
+]
+
+/** Settings that come with the app: Weaver slots are 0.180 in, with no standard spacing (Shooting Times, "Rail Crazy"). */
+const presets: ShapeProfile[] = [
+  { kind: 'accessory_rail', name: 'Picatinny (MIL-STD-1913)', values: {} },
+  { kind: 'accessory_rail', name: 'Weaver (slot spacing varies: measure yours)', values: { slot_width: '4.57' } },
+]
 
 interface Props {
   busy: boolean
+  /** Saved settings for each shape, by name (Preferences). */
+  profiles: ShapeProfile[]
+  onSaveProfile: (profile: ShapeProfile) => void
+  onDeleteProfile: (profile: ShapeProfile) => void
   saved?: { kind: string; name: string; values: Record<string, string> }
   onApply: (edit: ShapeEdit) => void
   onPreview: (edit: ShapeEdit) => void
@@ -44,13 +75,32 @@ interface Props {
   onCancel: () => void
 }
 
-export function ShapePanel({ busy, saved, onApply, onPreview, onChange, onCancel }: Props) {
+export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfile, onApply, onPreview, onChange, onCancel }: Props) {
   const [kind, setKind] = useState(saved?.kind ?? 'box')
   const [edits, setEdits] = useState<Record<string, string>>({})
+  const [profile, setProfile] = useState('')
+  const [naming, setNaming] = useState<string>()
   const fields: Field[] = kind === 'polygon_prism' && saved?.values.across_corners !== undefined && saved.values.across_flats === undefined
     ? [['sides', 'Sides', 6], ['across_corners', 'Corner circle', 30], height(8)]
     : shapes[kind].fields
   const initialText = (key: string, initial: number) => saved?.values[key] ?? String(initial)
+  const own = profiles.filter((each) => each.kind === kind)
+  const offered = [...presets.filter((each) => each.kind === kind), ...own]
+  const chosen = own.find((each) => each.name === profile)
+  const applyProfile = (name: string) => {
+    setProfile(name)
+    const found = offered.find((each) => each.name === name)
+    if (!found) return
+    setEdits(Object.fromEntries(fields.map(([key, , initial]) => [key, found.values[key] ?? String(initial)])))
+    onChange()
+  }
+  const saveProfile = () => {
+    const name = naming?.trim()
+    if (!name) return
+    onSaveProfile({ kind, name, values: Object.fromEntries(fields.map(([key, , initial]) => [key, edits[key] ?? initialText(key, initial)])) })
+    setProfile(name)
+    setNaming(undefined)
+  }
   const hasChanges = !saved || fields.some(([key, , initial]) =>
     edits[key] !== undefined && edits[key] !== initialText(key, initial))
   const submit = (commit: boolean) => {
@@ -70,18 +120,43 @@ export function ShapePanel({ busy, saved, onApply, onPreview, onChange, onCancel
   return <form aria-label={saved ? `Edit ${saved.name}` : 'Create shape'} className="grid shrink-0 gap-2 text-xs"
     onSubmit={(event) => { event.preventDefault(); submit(true) }}>
     {!saved && <div role="radiogroup" aria-label="Shape type" className="grid grid-cols-4 gap-1">
-      {Object.entries(shapes).map(([key, shape]) => {
+      {groups.flatMap(([group, kinds]) => [
+        <p key={group} className="col-span-4 pt-1 text-[11px] font-medium text-text-3">{group}</p>,
+        ...kinds.map((key) => [key, shapes[key]] as const)
+      .map(([key, shape]) => {
         const on = key === kind
         return <button key={key} type="button" role="radio" aria-checked={on} data-kind={key} title={shape.label} disabled={busy}
-          onClick={() => { if (!on) { setKind(key); setEdits({}) } }}
+          onClick={() => { if (!on) { setKind(key); setEdits({}); setProfile(''); setNaming(undefined) } }}
           className={cx('flex min-w-0 flex-col items-center gap-0.5 rounded-lg border p-1 text-[10.5px] leading-tight disabled:opacity-40',
             on ? 'border-accent bg-accent-soft font-semibold text-accent-ink' : 'border-transparent text-text-2 hover:border-border-strong hover:bg-hover hover:text-text')}>
           {pictures[key] ? <img src={pictures[key]} alt="" draggable={false} className="size-11 object-contain" />
             : <span aria-hidden className="size-11 rounded-md bg-hover" />}
           <span className="w-full truncate text-center">{shape.label}</span>
         </button>
-      })}
+      })])}
     </div>}
+    <div className="grid gap-1">
+      <span className="text-text-2">Profile</span>
+      <div className="flex gap-1">
+        <select aria-label="Profile" className={cx(inputCls, 'min-w-0 flex-1')} value={profile} disabled={busy}
+          onChange={(event) => applyProfile(event.target.value)}>
+          <option value="">{offered.length ? 'Choose saved settings…' : 'None saved yet'}</option>
+          {offered.map((each) => <option key={each.name} value={each.name}>{each.name}</option>)}
+        </select>
+        <Btn type="button" size="sm" disabled={busy} onClick={() => setNaming(naming === undefined ? chosen?.name ?? '' : undefined)}>Save as…</Btn>
+        {chosen && <Btn type="button" size="sm" disabled={busy} aria-label={`Delete profile ${chosen.name}`}
+          onClick={() => { onDeleteProfile(chosen); setProfile('') }}>Delete</Btn>}
+      </div>
+      {naming !== undefined && <div className="flex gap-1">
+        <input autoFocus aria-label="Profile name" className={cx(inputCls, 'min-w-0 flex-1')} maxLength={PROFILE_NAME_LENGTH}
+          placeholder="Name these settings" value={naming} onChange={(event) => setNaming(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') { event.preventDefault(); saveProfile() }
+            if (event.key === 'Escape') { event.stopPropagation(); setNaming(undefined) }
+          }} />
+        <Btn type="button" size="sm" variant="primary" disabled={!naming.trim()} onClick={saveProfile}>Save</Btn>
+      </div>}
+    </div>
     {fields.map(([key, label, initial], index) => <label key={key} className="grid gap-1">{label}
       <input className={inputCls} maxLength={255} value={edits[key] ?? initialText(key, initial)} required disabled={busy}
         {...(index === 0 && saved ? firstField : {})}

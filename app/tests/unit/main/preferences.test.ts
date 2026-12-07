@@ -16,7 +16,7 @@ it('keeps valid legacy fields and leaves damaged or unsupported data untouched',
     const original = '{"theme":"dark","display_unit":"in","modelling":{"move_step": 200},"extra":true}'
     await writeFile(file, original)
     expect(await readLegacyPreferences(env)).toEqual({
-      theme: 'dark', displayUnit: 'in', snap: true, moveStep: 1, rotationSnap: 90, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: [], grid: true, parallel: false, shortcuts: {}, mouse: {}
+      theme: 'dark', displayUnit: 'in', snap: true, moveStep: 1, rotationSnap: 90, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: [], grid: true, parallel: false, shortcuts: {}, mouse: {}, shapeProfiles: []
     })
     expect(await readFile(file, 'utf8')).toBe(original)
     expect(displayLength(25.4 ** 3, 'in', 3)).toBe(1)
@@ -27,7 +27,7 @@ it('keeps valid legacy fields and leaves damaged or unsupported data untouched',
 
 it('loads settings saved before snapping had its own, and keeps only snap settings that make sense', () => {
   const old = { theme: 'light', displayUnit: 'mm', snap: true, moveStep: 2, rotationSnap: 45, updateCheck: false } as const
-  expect(sanitisePreferences(old)).toEqual({ ...old, snapOff: [], snapRadius: 22, recentColors: [], grid: true, parallel: false, shortcuts: {}, mouse: {} })
+  expect(sanitisePreferences(old)).toEqual({ ...old, snapOff: [], snapRadius: 22, recentColors: [], grid: true, parallel: false, shortcuts: {}, mouse: {}, shapeProfiles: [] })
   expect(sanitisePreferences({ ...old, snapOff: ['vertex', 'nonsense', 'grid'] as never, snapRadius: 500 }))
     .toMatchObject({ snapOff: ['vertex', 'grid'], snapRadius: 22 })
   expect(sanitisePreferences({ snapRadius: 12 }).snapRadius).toBe(12)
@@ -54,4 +54,26 @@ it('keeps the shortcuts and mouse bindings that make sense, so a hand-edited or 
   expect(kept.shortcuts).toEqual({ hole: 'Mod-Shift-H', fit: '' })
   expect(kept.mouse).toEqual({ orbit: ['Right'], boxSelect: [] })
   expect(sanitisePreferences({ shortcuts: 'nope', mouse: [1] } as never)).toMatchObject({ shortcuts: {}, mouse: {} })
+})
+
+it('keeps saved shape profiles that make sense, one per kind and name, and loads files from before them', () => {
+  // A 0.8 preferences file has no profiles at all.
+  expect(sanitisePreferences({ theme: 'dark' }).shapeProfiles).toEqual([])
+  const rail = { kind: 'accessory_rail', name: ' My rail ', values: { slot_spacing: '12 mm', length: '80' } }
+  const kept = sanitisePreferences({ shapeProfiles: [
+    rail,
+    { kind: 'accessory_rail', name: 'My rail', values: { slot_spacing: '15 mm' } },
+    { kind: 'Box!', name: 'x', values: { width: '1' } },
+    { kind: 'box', name: '', values: { width: '1' } },
+    { kind: 'box', name: 'n'.repeat(41), values: { width: '1' } },
+    { kind: 'box', name: 'empty', values: {} },
+    { kind: 'box', name: 'odd', values: { width: 5, 'Bad Key': '1', depth: 'x'.repeat(65) } },
+    'nonsense'
+  ] as never })
+  expect(kept.shapeProfiles).toEqual([{ kind: 'accessory_rail', name: 'My rail', values: { slot_spacing: '15 mm' } }])
+  const many = Array.from({ length: 120 }, (_, i) => ({ kind: 'box', name: `B${i}`, values: { width: String(i) } }))
+  const capped = sanitisePreferences({ shapeProfiles: many }).shapeProfiles
+  expect(capped).toHaveLength(100)
+  expect(capped[0].name).toBe('B20')
+  expect(sanitisePreferences({ shapeProfiles: 'no' } as never).shapeProfiles).toEqual([])
 })
