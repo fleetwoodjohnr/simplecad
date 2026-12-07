@@ -19,12 +19,11 @@ test('migrates existing settings and persists changes without writing the rollba
     const { app, page } = await launch(options)
     await expect(page.getByTestId('engine-status')).toContainText('24 cm³')
     await expect(page.locator('html')).toHaveClass(/dark/)
-    const toolbar = page.getByRole('toolbar', { name: 'Modeling tools' })
     await command(page, 'Move')
     await expect(page.getByLabel('Drag snapping')).toHaveValue('2.5')
     await page.getByRole('button', { name: 'Cancel', exact: true }).click()
 
-    const file = toolbar.getByRole('button', { name: 'File', exact: true })
+    const file = page.getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'File', exact: true })
     await file.click()
     await page.getByRole('menuitem', { name: 'Settings', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Settings' })
@@ -57,7 +56,7 @@ test('Settings has automatic update checks, on by default, with the version and 
   const { page } = await launch()
   await expect(page.getByTestId('engine-status')).toContainText('24000 mm³')
   const open = async () => {
-    await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'File', exact: true }).click()
+    await page.getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'File', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Settings', exact: true }).click()
     return page.getByRole('dialog', { name: 'Settings' })
   }

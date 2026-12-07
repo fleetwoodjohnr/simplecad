@@ -49,7 +49,7 @@ test('draws and dimensions a sketch, then edits its extrusion through history an
     await expect(status).toContainText('1130.97 mm³')
 
     await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ filePath, canceled: false }) }, filePath)
-    await toolbar.getByRole('button', { name: 'File', exact: true }).click()
+    await page.getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'File', exact: true }).click()
     await page.getByRole('menuitem', { name: /^Save As/ }).click()
     await expect(page.getByText('Dimensioned Sketch.scad3', { exact: true })).toBeVisible()
     const reopened = await launch({ args: [filePath] })
@@ -151,7 +151,7 @@ test('sketches and extrudes on a construction plane saved by v0.4.4', async () =
     await app.evaluate(({ dialog }, filePath) => {
       dialog.showSaveDialog = async () => ({ filePath, canceled: false })
     }, target)
-    await toolbar.getByRole('button', { name: 'File', exact: true }).click()
+    await page.getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'File', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Export STL' }).click()
     await expect.poll(async () => (await readFile(target).catch(() => Buffer.alloc(0))).length).toBeGreaterThan(84)
     const bytes = await readFile(target)

@@ -131,12 +131,12 @@ test('with both parts chosen, the first goes onto the last', { tag: '@viewport' 
   await expect(errors(page)).toHaveCount(0)
 })
 
-test('from the ribbon with nothing chosen: click the part, then where it goes, and it sits centred on top', { tag: '@viewport' }, async () => {
+test('from the tool rail with nothing chosen: click the part, then where it goes, and it sits centred on top', { tag: '@viewport' }, async () => {
   const { page } = await twoParts()
   const beside = await partAt(page, 1)
   const onTop = await partAt(page, 0)
-  const ribbon = page.getByRole('toolbar', { name: 'Modeling tools' })
-  const button = ribbon.getByRole('button', { name: 'Stack & Place', exact: true })
+  const rail = page.getByRole('toolbar', { name: 'Modeling tools' })
+  const button = rail.getByRole('button', { name: 'Stack & Place', exact: true })
   await expect(button).toBeEnabled()
   await button.click()
   await expect(moves(page)).toHaveText('Click the part to move (Ctrl-click for more), then where it goes.')

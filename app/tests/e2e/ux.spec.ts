@@ -38,13 +38,13 @@ async function handle(page: Page, axis: 'x' | 'y' | 'z'): Promise<Point> {
   return JSON.parse((await canvas.getAttribute('data-handles'))!)[axis]
 }
 
-// The ribbon groups the common tools by what they do; the selection bar offers what fits what is chosen.
-test('the ribbon groups the common tools, and the selection bar offers what fits the face', async () => {
+// The tool rail groups the common tools by what they do; the selection bar offers what fits what is chosen.
+test('the tool rail groups the common tools, and the selection bar offers what fits the face', async () => {
   const { page } = await launch()
   await expect(page.getByTestId('engine-status')).toHaveText(/24000 mm³/)
   const toolbar = page.getByRole('toolbar', { name: 'Modeling tools' })
-  const groups = { Create: ['Shape', 'Sketch', 'Import'], Modify: ['Move', 'Rotate', 'Scale', 'Hole', 'Fillet', 'Chamfer', 'Shell', 'Split'],
-    Arrange: ['Stack & Place', 'Align', 'Arrange'], Combine: ['Join', 'Subtract', 'Intersect', 'Group'], Inspect: ['Measure', 'Print check'] }
+  const groups = { Create: ['Shape', 'Sketch', 'Import'], Modify: ['Move', 'Rotate', 'Scale', 'Hole', 'Fillet', 'Shell'],
+    Arrange: ['Stack & Place', 'Align', 'Arrange'], Combine: ['Join', 'Subtract', 'Intersect'], Inspect: ['Measure', 'Print check'] }
   for (const [group, names] of Object.entries(groups)) {
     const box = toolbar.getByRole('group', { name: group, exact: true })
     await expect(box).toBeVisible()
@@ -54,6 +54,11 @@ test('the ribbon groups the common tools, and the selection bar offers what fits
   await expect(toolbar.getByRole('button', { name: 'Align', exact: true })).toBeDisabled()
   await expect(toolbar.getByRole('button', { name: 'Join', exact: true })).toBeDisabled()
   await expect(toolbar.getByRole('button', { name: 'Move', exact: true })).toBeEnabled()
+  // The rest of each kind is under its group's More; a dimmed one says why.
+  await toolbar.getByRole('button', { name: 'More Modify tools' }).click()
+  for (const name of ['Chamfer', 'Split', 'Mirror', 'Draft']) await expect(page.getByRole('menuitem', { name: new RegExp(`^${name}`) })).toBeEnabled()
+  await expect(page.getByRole('menuitem', { name: /^Section Replace · Show two bodies first/ })).toBeDisabled()
+  await page.keyboard.press('Escape')
   await expect(page.getByRole('toolbar', { name: 'Selection tools' })).toHaveCount(0)
 
   await page.getByLabel('Planar face').selectOption({ label: 'Top · 1200 mm²' })
@@ -724,7 +729,8 @@ test('in a small window the selection bar stays off the arrows, the rings and th
   const steps = page.getByRole('list', { name: 'Model history' }).locator('li')
   const canvas = page.locator('canvas')
   await expect(steps).toHaveText(['Box'])
-  expect((await canvas.boundingBox())!.height).toBeLessThan(620)
+  // A small window: since 0.9 one slim bar sits over the view, not two.
+  expect((await canvas.boundingBox())!.height).toBeLessThan(650)
   await page.mouse.click(...await partAt(page, 0))
   const bar = page.getByRole('toolbar', { name: 'Selection tools' })
   await expect(bar).toBeVisible()

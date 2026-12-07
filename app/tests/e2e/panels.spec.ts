@@ -33,9 +33,11 @@ const faults = (page: Page) => page.evaluate(() => {
       found.push(`clipped sideways: ${element.tagName.toLowerCase()} ${element.getAttribute('aria-label') ?? ''} ${element.scrollWidth}>${element.clientWidth}`)
     }
   }
+  // In the inspector (0.9), which scrolls: the panel only has to fit its width.
   const frame = panel.getBoundingClientRect()
-  const view = document.querySelector('canvas')!.getBoundingClientRect()
-  if (frame.bottom > view.bottom + 1 || frame.right > view.right + 1 || frame.top < view.top - 1) found.push('panel outside the view')
+  const inspector = panel.closest('aside')?.getBoundingClientRect()
+  if (!inspector) found.push('panel not in the inspector')
+  else if (frame.left < inspector.left - 1 || frame.right > inspector.right + 1) found.push('panel wider than the inspector')
   const buttons = [...panel.querySelectorAll<HTMLButtonElement>('button')].filter((button) =>
     /^(Apply|Create|Place|Cancel|Close|Done|Cut thread|Save measurements)$/.test(button.textContent?.trim() ?? ''))
   for (const button of buttons) {

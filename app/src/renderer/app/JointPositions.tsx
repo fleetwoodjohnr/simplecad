@@ -150,9 +150,8 @@ export function JointPositions({ note, spots, byHand, busy, onChange, noun = 'jo
             {button(say.reset, () => undefined, !byHand)}
           </>}
         </div>
-        {noun === 'hole' && <p className="mt-1 text-text-2">
-          Tick holes to work on some of them: Space evenly, Centre and Line up then act on those, and dragging a ticked dot
-          moves them all together. Ctrl or Cmd with a click on a dot ticks it. {some.length ? `${some.length} selected.` : 'None selected: they act on all.'}
+        {noun === 'hole' && <p className="mt-1 text-text-2" title="Space evenly, Centre and Line up act on the ticked holes, and dragging a ticked dot moves them all. Ctrl or Cmd with a click on a dot ticks it.">
+          Tick holes to work on some. {some.length ? `${some.length} selected.` : 'None selected: they act on all.'}
         </p>}
         <p className="mt-1 text-text-2">{from} {say.from}</p>
       </details>

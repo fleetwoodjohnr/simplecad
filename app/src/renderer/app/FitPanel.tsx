@@ -47,8 +47,8 @@ export function FitPanel({ busy, onSave, onTestPrint, onThreadGauges, onClose }:
       {Object.entries(fits.fits).map(([key, fit]) => field(key, `${fit.label} (mm)`, fit.hint))}
       {field('thread', 'Normal thread clearance (mm, diametral)', fits.thread_clearance.normal.hint)}
       <div className="font-semibold">Calibration</div>
-      <p className="text-text-2">Adds a pin strip and a matching plate with holes at {SWEEP[0].toFixed(2)}–{SWEEP.at(-1)!.toFixed(2)} mm
-        clearance, each labelled. Print both, find the first pair that fits the way you want, and enter that number above.</p>
+      <p className="text-text-2" title="Print both, find the first pair that fits the way you want, and enter that number above.">
+        Pins and holes at {SWEEP[0].toFixed(2)}–{SWEEP.at(-1)!.toFixed(2)} mm clearance, to print and try.</p>
       <div className="flex flex-wrap gap-1">
         <Btn type="button" size="sm" disabled={busy} onClick={onTestPrint}>Add calibration model</Btn>
         <Btn type="button" size="sm" disabled={busy} title="A P30 plug and gauges at 0.40, 0.60, 0.80 and 1.00 mm" onClick={onThreadGauges}>Add P30 thread gauges</Btn>

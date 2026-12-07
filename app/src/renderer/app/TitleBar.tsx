@@ -1,8 +1,7 @@
-// The suite's title bar (Simple Viz's TitleBar), trimmed to what Phase 1 has: the mark, the name, the theme toggle
-// and drawn window controls where the system does not draw its own. Save, undo/redo and command search return with
-// the features behind them.
+// The window's one slim bar (0.9): the mark, the File menu and the project's name on the left; how the model is shown,
+// command search and the theme on the right; and drawn window controls where the system does not draw its own.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Minus, Moon, Square, Sun, X } from 'lucide-react'
 import { IconBtn } from '../ui'
 import logo from '../../../resources/icon.svg'
@@ -20,18 +19,25 @@ function useOverlayInset(): number {
   return inset
 }
 
-export function TitleBar({ dark, onToggleTheme, project, dirty }: { dark: boolean; onToggleTheme: () => void; project: string; dirty: boolean }) {
+export function TitleBar({ dark, onToggleTheme, project, dirty, file, view }: {
+  dark: boolean; onToggleTheme: () => void; project: string; dirty: boolean; file: ReactNode; view: ReactNode
+}) {
   const isMac = window.simplecad.platform === 'darwin'
   const inset = useOverlayInset()
   const customControls = !isMac && inset === 0
 
   return (
-    <header className="drag flex h-11 shrink-0 items-center gap-1 border-b border-border bg-bg pr-2" style={{ paddingLeft: isMac ? 80 : 10, paddingRight: inset ? inset + 8 : undefined }}>
-      <img src={logo} alt="" width={22} height={22} className="mr-1" />
-      <span className="text-[13px] font-semibold">SimpleCAD</span>
-      <span className="ml-2 rounded-md border border-border bg-panel px-2 py-1 text-xs text-text-2">{dirty ? `${project} •` : project}</span>
-      <div className="h-full flex-1" />
-      <div className="no-drag ml-1 flex items-center gap-0.5">
+    <header className="drag @container flex h-11 shrink-0 items-center gap-1 border-b border-border bg-panel pr-2" style={{ paddingLeft: isMac ? 80 : 10, paddingRight: inset ? inset + 8 : undefined }}>
+      <img src={logo} alt="" width={20} height={20} className="mr-1" />
+      <div role="toolbar" aria-label="Project" className="flex min-w-0 flex-1 items-center gap-1">
+        <div className="no-drag flex items-center">{file}</div>
+        <span className="ml-1 min-w-0 truncate rounded-md px-2 py-1 text-xs text-text-2" title={project}>
+          {dirty ? `${project} •` : project}
+        </span>
+        <div className="h-full flex-1" />
+        <div className="no-drag flex items-center gap-0.5">{view}</div>
+      </div>
+      <div className="no-drag ml-1 flex items-center gap-0.5 border-l border-border pl-1">
         <IconBtn label={dark ? 'Light mode' : 'Dark mode'} onClick={onToggleTheme} data-testid="theme-toggle">
           {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
         </IconBtn>

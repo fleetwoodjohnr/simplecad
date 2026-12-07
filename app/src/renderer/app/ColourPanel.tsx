@@ -83,7 +83,7 @@ export function ColourPanel({ title, current, recent, busy, onPreview, onApply, 
           className="size-6 rounded-md border border-border" style={{ background: value }} onClick={() => give(value)} />)}
       </div>
     </div>}
-    <p className="text-text-2">A colour belongs to the whole part. A texture is geometry on a face, and X-ray and wireframe draw the part as they do whatever its colour.</p>
+    <p className="text-text-2" title="A texture is geometry on a face; X-ray and wireframe draw the part as they do whatever its colour.">A colour is for the whole part.</p>
     <div className="panel-actions flex flex-wrap gap-2">
       <Btn type="submit" size="sm" variant="primary" disabled={busy || !changed}>Apply</Btn>
       <Btn type="button" size="sm" disabled={busy} onClick={() => setDraft({ color: null, opacity: null })}>Reset to default</Btn>

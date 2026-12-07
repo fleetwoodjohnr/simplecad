@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Redo2, Search, Trash2, Undo2, Ungroup } from 'lucide-react'
+import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, Search, Trash2, Ungroup, X } from 'lucide-react'
 import type { HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { cleanColour, displayLength, MOST_RECENT_COLOURS } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
 import { deletePlan, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
-import { Ribbon } from './Ribbon'
+import { ToolRail } from './ToolRail'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
 import { DeleteDialog } from './DeleteDialog'
 import { ProjectView, ViewCorner, ViewMenu } from './ViewBar'
@@ -1449,6 +1449,20 @@ export function App() {
     } }
   }
 
+  /** Which tool is open, for the rail's lit button and the inspector's header. */
+  const activeTools: Partial<Record<CommandId, boolean>> = {
+    shape: shapePanel, lineUp, connect: tool?.type === 'connect',
+    join: combining && bodyTool.operation === 'join', subtract: combining && bodyTool.operation === 'cut', intersect: combining && bodyTool.operation === 'intersect', move: transformKind === 'move', rotate: transformKind === 'rotate', stack, arrange: !!arrange, sectionReplace: !!section, measure: !!measureKind, printCheck,
+    hole: faceTool === 'hole', thread: faceTool === 'thread', text: faceTool === 'text', faceTexture: faceTool === 'face_texture', vent: faceTool === 'vent_cut',
+    offsetPlane: faceTool === 'offset_plane', shell: faceTool === 'shell', matchingPart, mirror: bodyTool?.kind === 'mirror',
+    rectangularPattern: bodyTool?.kind === 'rectangular_pattern', circularPattern: bodyTool?.kind === 'circular_pattern',
+    scale: bodyTool?.kind === 'scale', combine: bodyTool?.kind === 'boolean', split: bodyTool?.kind === 'split', draft: bodyTool?.kind === 'draft',
+    fillet: edgeTool?.kind === 'fillet', chamfer: edgeTool?.kind === 'chamfer', hinge, clipJoint: clip, threadedConnection: threadPair,
+    colour: !!colourTool, fitClearance: fitPanel
+  }
+  const openTool = (Object.keys(activeTools) as CommandId[]).find((id) => activeTools[id])
+  const openToolName = missingInput ? 'Repair step' : openTool ? commands[openTool].label : editingShape !== undefined ? 'Edit shape' : 'Tool'
+
   /** What the ribbon and command search run: the bar's, which carry clicked edges and faces into Fillet, Chamfer and Clip,
    * except Arrange, which only the bar opens as a Grid on the chosen parts (from the ribbon, with nothing chosen, every
    * face clicked was one being arranged). */
@@ -1865,7 +1879,7 @@ export function App() {
       .then(add, (failure: Error) => setError(failure.message))
   }
 
-  // Align opens under its ribbon button, so the parts it lines up stay in sight.
+  // Align, in the inspector beside the view, so the parts it lines up stay in sight.
   const alignPanel = lineUp && model ? <LineUpPanel items={lineUpItems} names={lineUpNames} moved={preview?.moved} orderKnown={orderKnown} busy={busy}
     onPreview={(edit) => { if (edit && revision !== undefined) livePreview(() => previewLineUp(revision, edit)); else clearPreview() }}
     onApply={(edit) => {
@@ -2130,10 +2144,9 @@ export function App() {
     <TooltipProvider>
       {menu && menuItems.length > 0 && <SelectionMenu at={menu} label={menuLabel} items={menuItems} onClose={() => setMenu(undefined)} />}
       <main className="flex h-screen flex-col bg-bg text-text">
-        <TitleBar dark={dark} onToggleTheme={toggle} project={fileName} dirty={dirty} />
-        <div role="toolbar" aria-label="Modeling tools" className="@container flex shrink-0 items-stretch gap-1 overflow-x-auto border-b border-border bg-panel px-2 py-1">
-          <Menu>
-            <MenuTrigger asChild><Btn variant="primary" size="sm" className="self-center">File</Btn></MenuTrigger>
+        <TitleBar dark={dark} onToggleTheme={toggle} project={fileName} dirty={dirty}
+          file={<Menu>
+            <MenuTrigger asChild><Btn variant="primary" size="sm">File</Btn></MenuTrigger>
             <MenuContent>
               {(['newBox', 'open', 'save', 'saveAs', 'slicer', 'settings', 'updates'] as CommandId[]).map((id) => {
                 const command = commands[id]
@@ -2147,27 +2160,15 @@ export function App() {
                   : !model?.shape.indices.length)}
                   onSelect={() => exportProject(format)}>Export {format.toUpperCase()}</MenuItem>)}
             </MenuContent>
-          </Menu>
-          <Ribbon actions={toolActions} shortcuts={shortcuts} active={{
-            shape: shapePanel, lineUp, connect: tool?.type === 'connect',
-            join: combining && bodyTool.operation === 'join', subtract: combining && bodyTool.operation === 'cut', intersect: combining && bodyTool.operation === 'intersect', move: transformKind === 'move', rotate: transformKind === 'rotate', stack, arrange: !!arrange, sectionReplace: !!section, measure: !!measureKind, printCheck,
-            hole: faceTool === 'hole', thread: faceTool === 'thread', text: faceTool === 'text', faceTexture: faceTool === 'face_texture',
-            offsetPlane: faceTool === 'offset_plane', shell: faceTool === 'shell', matchingPart, mirror: bodyTool?.kind === 'mirror',
-            rectangularPattern: bodyTool?.kind === 'rectangular_pattern', circularPattern: bodyTool?.kind === 'circular_pattern',
-            scale: bodyTool?.kind === 'scale', combine: bodyTool?.kind === 'boolean', split: bodyTool?.kind === 'split',
-            fillet: edgeTool?.kind === 'fillet', chamfer: edgeTool?.kind === 'chamfer', hinge, clipJoint: clip, threadedConnection: threadPair
-          }} popover={alignPanel && { id: 'lineUp', content: <>{toolError}{alignPanel}</>, onClose: closeLineUp }} onClose={escapeTool} />
-          <IconBtn label={commands.undo.label} shortcut={shortcuts.undo} disabled={!actions.undo.enabled} onClick={actions.undo.run}><Undo2 className="size-4" /></IconBtn>
-          <IconBtn label={commands.redo.label} shortcut={shortcuts.redo} disabled={!actions.redo.enabled} onClick={actions.redo.run}><Redo2 className="size-4" /></IconBtn>
-          <div className="ml-auto flex items-center gap-1">
-            {/* Too wide for a narrow toolbar: there, the Views menu holds it. */}
-            {model && model.bodies.length > 0 && <div className="@max-[1360px]:hidden"><ProjectView views={views} onChange={setViews} /></div>}
+          </Menu>}
+          view={<>
+            {/* Too wide for a narrow window: there, the Views menu holds it. */}
+            {model && model.bodies.length > 0 && <div className="@max-[1100px]:hidden"><ProjectView views={views} onChange={setViews} /></div>}
             <ViewMenu actions={actions} parallel={preferences.parallel} grid={preferences.grid} snap={preferences.snap}
               views={model?.bodies.length ? views : undefined} onViews={setViews} />
             <IconBtn label={commands.fit.label} shortcut={shortcuts.fit} disabled={!actions.fit.enabled} onClick={actions.fit.run}><Focus className="size-4" /></IconBtn>
             <IconBtn label="Command search" shortcut={shortcuts.search} onClick={() => setSearchOpen(true)}><Search className="size-4" /></IconBtn>
-          </div>
-        </div>
+          </>} />
         {recovery && (
           <section aria-label="Unsaved work from last time" className="flex shrink-0 items-center gap-2 border-b border-border bg-panel px-3 py-1.5 text-xs">
             <span className="min-w-0 flex-1">SimpleCAD closed unexpectedly. There is unsaved work from {recovery}.</span>
@@ -2176,6 +2177,7 @@ export function App() {
           </section>
         )}
         <div className="flex min-h-0 flex-1">
+          <ToolRail actions={toolActions} shortcuts={shortcuts} active={activeTools} onClose={escapeTool} />
           <Viewport
             hint={model && !model.bodies.length && !preview ? 'Add a shape, draw a sketch or import a model to begin.' : undefined}
             shape={model?.shape} shown={preview} selected={stackTool ? preview?.contact ?? stackTool.contact : selected} frame={frame}
@@ -2212,9 +2214,7 @@ export function App() {
               : (measureKind === 'edge' || measureKind === 'vertex') && ready ? pickMeasureEdge
               : (constructionPhase === 'edges' || constructionPhase === 'points') && ready ? pickConstructionEdge : undefined}
             pickedEdges={arrange ? arrange.edges : edgeTool ? edgePicks : hinge ? hingeEdges : measureKind ? measuredEdges : selectedEdge ? selectedEdge.edges : measuredEdges}
-            toolOverlay={toolOpen && (arrange || transformKind || stack || tool?.type === 'connect') ? 'dock' : toolOpen}
-            overlay={toolOpen ? <section aria-label="Tool" data-tool-panel="" className="grid w-[min(18rem,calc(100vw-16px))] gap-2 overflow-y-auto rounded-xl border border-border bg-elev/95 p-3 text-xs shadow-lg backdrop-blur">{toolError}{toolPanels}</section>
-              : idle && model && (selectedFace || selectedEdge || chosenBodies.length || blocked) ? <div className="grid justify-items-start gap-1.5">
+            overlay={idle && model && (selectedFace || selectedEdge || chosenBodies.length || blocked) ? <div className="grid justify-items-start gap-1.5">
               {blocked && <section aria-label="Part can't change" className="max-w-sm rounded-xl border border-border bg-elev/95 p-2 text-xs shadow-lg backdrop-blur">
                 <p><strong>{blocked.body.name}</strong> can't change until <strong>{blocked.step.name}</strong> is kept as it is or repaired.
                   {blocked.step.message ? ` ${blocked.step.message}` : ''}</p>
@@ -2241,7 +2241,6 @@ export function App() {
               setSelectedEdge(edges.length ? { edges, point } : undefined)
             } : undefined}
             handles={modelHandles.length ? modelHandles : undefined}
-            keepClear={spotting && (joints || roundHole) ? spotting.key : undefined}
             plane={splitPlane && { centre: splitPlane.centre, normal: splitPlane.normal, size: splitPlane.size }}
             onOpenBody={idle && ready ? openPart : undefined}
             chosen={combining && transformBody !== undefined ? [transformBody] : connected ? [connected[0]] : chosenBodies}
@@ -2325,7 +2324,15 @@ export function App() {
             onDragCancel={() => setDistance('')}
             onError={setViewportError}
           />
-          <aside aria-label="Model inspector" className="flex min-h-0 w-56 shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-panel p-3">
+          <aside aria-label="Model inspector" className="flex min-h-0 w-72 shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-panel p-3">
+            {(toolOpen || alignPanel) && <section aria-label="Tool" data-tool-panel="" className="grid shrink-0 gap-2 rounded-xl border border-border bg-panel-2 p-3 text-xs">
+              <header className="-mt-1 flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{openToolName}</span>
+                {/* Everything the section shows: Print check and Fit & Clearance stay open beside a tool, and close here too. */}
+                <IconBtn label="Close tool" size="sm" onClick={() => { escapeTool(); setPrintCheck(false); setFitPanel(false) }}><X className="size-3.5" /></IconBtn>
+              </header>
+              {toolError}{toolPanels}{alignPanel}
+            </section>}
             <div className="flex items-center justify-between border-b border-border pb-2 text-xs font-semibold">Bodies</div>
             <ul aria-label="Bodies" className="grid max-h-[40%] min-h-16 shrink-0 auto-rows-min gap-1 overflow-auto">
               {bodyTree.map((entry) => entry.group === undefined ? bodyRow(entry.body) : (

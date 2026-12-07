@@ -116,6 +116,11 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
         ? 'Click the part to move (Ctrl-click for more), then where it goes.'
         : <>Moving <b>{listed(moving.map((body) => names[body]))}</b>
           {onto ? <> onto <b>{named(onto)}</b></> : '. Click the face to stack onto, or a part in the list.'}</>}</p>
+      <div className="grid gap-1">Placement
+        <Segmented label="Placement" value={settings.operation} onChange={(operation) => onSettings({ ...settings, operation })}
+          options={placements.map(({ value, label, icon: Icon, title }) => ({ value, title,
+            label: <span className="flex items-center gap-1"><Icon className="size-3.5" aria-hidden />{label}</span> }))} />
+      </div>
       {onto && settings.operation !== 'concentric' && <div className="flex flex-wrap items-start gap-3">
         <div className="grid gap-1">Side
           {/* The target part's cube laid out flat, so all six sides show: a click on one stacks onto it. */}
@@ -126,7 +131,7 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
                 title={face === undefined ? `${names[onto.body]} has no flat face on that side` : side}
                 style={{ gridRow: row, gridColumn: column }}
                 onClick={() => { if (!on && face !== undefined) onTarget(face) }}
-                className={`rounded-[3px] border text-[10px] font-semibold leading-none disabled:opacity-30 ${on ? 'border-accent bg-accent text-white' : 'border-border-strong bg-panel text-text-2 hover:border-accent hover:bg-accent-soft hover:text-accent-ink'}`}>{side}</button>
+                className={`rounded-[3px] border text-[10px] font-semibold leading-none disabled:opacity-30 ${on ? 'border-accent bg-accent text-accent-fg' : 'border-border-strong bg-panel text-text-2 hover:border-accent hover:bg-accent-soft hover:text-accent-ink'}`}>{side}</button>
             })}
           </div>
         </div>
@@ -135,20 +140,14 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
             onChange={(anchor) => onSettings({ ...settings, ...sidesOf(anchor), horizontalGap: 0, verticalGap: 0 })} />
         </div>
       </div>}
+      {onto && settings.operation !== 'concentric' && <div className="grid grid-cols-2 gap-2">
+        {number(settings, onSettings, 'horizontalGap', 'Horizontal gap')}
+        {number(settings, onSettings, 'verticalGap', 'Vertical gap')}
+      </div>}
       {down && <p className="text-text-2">Setting down {named(down)}{chosen ? '' : ' (chosen for you)'}.
         {chosen && <> <button type="button" className="underline" disabled={busy} onClick={onAutomatic}>Choose for me</button></>}
         {!chosen && ' Click another face of a moving part to use it instead.'}</p>}
-      {/* Kept short, so the panel leaves the parts clear on a small window; a drag on the face sets the gaps too. */}
       <More>
-        <div className="grid gap-1">Placement
-          <Segmented label="Placement" value={settings.operation} onChange={(operation) => onSettings({ ...settings, operation })}
-            options={placements.map(({ value, label, icon: Icon, title }) => ({ value, title,
-              label: <span className="flex items-center gap-1"><Icon className="size-3.5" aria-hidden />{label}</span> }))} />
-        </div>
-        {settings.operation !== 'concentric' && <div className="grid grid-cols-2 gap-2">
-          {number(settings, onSettings, 'horizontalGap', 'Horizontal gap')}
-          {number(settings, onSettings, 'verticalGap', 'Vertical gap')}
-        </div>}
         <div className="grid grid-cols-2 gap-2">{number(settings, onSettings, 'offset', 'Offset (mm)')}{number(settings, onSettings, 'rotation', 'Rotation (°)')}</div>
         <label className="flex items-center gap-2"><input type="checkbox" checked={settings.flip}
           onChange={(e) => onSettings({ ...settings, flip: e.target.checked })} />Flip</label>

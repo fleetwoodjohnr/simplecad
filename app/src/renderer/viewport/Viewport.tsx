@@ -107,10 +107,6 @@ interface Props {
   onContextMenu?: (face: number | undefined, x: number, y: number) => void
   /** Tools for the selection, shown beside the selected face (docked at the bottom when it is off screen). */
   overlay?: ReactNode
-  /** The overlay is an open tool's panel: placed beside the face once, as it opens, and kept there while the tool
-   * picks; with no face, it docks in the top right corner. 'dock' docks it there from the start: a tool whose handles
-   * are on the model (Arrange's pattern, Move and Rotate), which a panel beside the face could cover. */
-  toolOverlay?: boolean | 'dock'
   /** While set, a click picks the model edge under it (display edge index) instead of a face. */
   onPickEdge?: (edge: number, point: Vec3) => void
   pickedEdges?: number[]
@@ -120,9 +116,6 @@ interface Props {
   marked?: number[]
   /** Handles dragged on the model: an edge's round, a split plane's. */
   handles?: ModelHandle[]
-  /** While set (a name for what's being placed), the handles are kept out from under the tool's panel: the view moves
-   * when they appear there, or the panel grows over them. */
-  keepClear?: string
   /** A plane drawn through the model (Split's): its centre, normal and half-size. */
   plane?: { centre: Vec3; normal: Vec3; size: number }
   /** A click within a few pixels of an edge, while nothing is open: that edge, and whether to add. */
@@ -360,25 +353,14 @@ export function Viewport(props: Props) {
         button.style.top = `${at.y}px`
       }
     }
-    /** Beside the face, clear of the drag handle and inside the view; docked at the bottom without a point (a tool's
-     * panel in the top right corner, and kept where it opened). */
-    let pinned: Vector2 | 'dock' | undefined
+    /** Beside the face, clear of the drag handle and inside the view; docked at the bottom without a point. */
     let held: { chosen: string; reach: ReturnType<typeof transform.reach> } | undefined
     const placeBar = (at?: Vector2) => {
       const panel = bar.current
       if (!panel) return
-      if (current.current.toolOverlay) {
-        pinned = current.current.toolOverlay === 'dock' ? 'dock' : pinned ?? at?.clone() ?? 'dock'
-        at = pinned === 'dock' ? undefined : pinned
-      } else pinned = undefined
-      const tool = current.current.toolOverlay
       // ponytail: the view's corner controls are one row, so a fixed 44 px keeps panels above them; measure them if
       // they ever wrap.
       const floor = height - (current.current.corner ? 44 : 0)
-      // A tall panel scrolls inside the view rather than running off its bottom.
-      const content = panel.firstElementChild as HTMLElement | null
-      const tallest = tool ? `${Math.max(120, floor - 24)}px` : ''
-      if (content && content.style.maxHeight !== tallest) content.style.maxHeight = tallest
       // Its size as last observed (read once for a panel not yet observed).
       if (panelSize?.panel !== panel) panelSize = { panel, w: panel.offsetWidth, h: panel.offsetHeight }
       const { w, h } = panelSize
@@ -390,7 +372,7 @@ export function Viewport(props: Props) {
       const chosen = String(current.current.chosen ?? [])
       const reach = transform.reach()
       if (reach || held?.chosen !== chosen) held = { chosen, reach }
-      const gizmo = tool ? undefined : held.reach
+      const gizmo = held.reach
       let x: number, y: number
       if (gizmo && gizmo.x >= 0 && gizmo.x <= width && gizmo.y >= 0 && gizmo.y <= height) {
         x = clamp(gizmo.x - w / 2, width - w)
@@ -398,64 +380,24 @@ export function Viewport(props: Props) {
           !(at && at.x > x - 20 && at.x < x + w + 20 && at.y > top - 20 && at.y < top + h + 20)
         y = [gizmo.y - gizmo.r - 8 - h, gizmo.y + gizmo.r + 8].find(clear) ?? floor - h - 12
       } else {
-        x = at ? clamp(at.x + 24, width - w) : tool ? Math.max(8, width - w - 12) : Math.max(8, (width - w) / 2)
-        y = at ? clamp(at.y + 24, height - h) : tool ? 12 : floor - h - 12
+        x = at ? clamp(at.x + 24, width - w) : Math.max(8, (width - w) / 2)
+        y = at ? clamp(at.y + 24, height - h) : floor - h - 12
         // Kept into the view, it can land on the point it sits beside (a handle): then above it, else to its left.
         const covers = () => !!at && at.x > x - 20 && at.x < x + w + 20 && at.y > y - 20 && at.y < y + h + 20
-        if (at && !tool && covers()) y = clamp(at.y - 24 - h, height - h)
-        if (at && !tool && covers()) x = clamp(at.x - 24 - w, width - w)
+        if (covers()) y = clamp(at!.y - 24 - h, height - h)
+        if (covers()) x = clamp(at!.x - 24 - w, width - w)
       }
       const [left, top] = [`${x}px`, `${y}px`]
       if (panel.style.left !== left) panel.style.left = left
       if (panel.style.top !== top) panel.style.top = top
     }
     let panelSize: { panel: HTMLElement; w: number; h: number } | undefined
-    // The panel's own size changes (More… opened, a preview's note): keep it inside the view.
-    let grown = false
+    // The bar's own size changes: keep it inside the view.
     const sized = new ResizeObserver((entries) => {
       const box = entries.at(-1)?.borderBoxSize?.[0]
       if (box && bar.current) panelSize = { panel: bar.current, w: box.inlineSize, h: box.blockSize }
-      grown = true
       draw()
     })
-    /** Handles under the tool's panel are brought beside it by moving the view: as they appear (or when they appear
-     * outside the view altogether), after Fit view, and whenever the panel changes size while it covers one, also after
-     * the user has turned the view. Never during a handle's drag, and not merely because the user turns the view. */
-    let cleared = ''
-    const clearHandles = () => {
-      const key = current.current.keepClear ?? ''
-      const panel = bar.current?.firstElementChild
-      const dots = current.current.handles?.flatMap((h) => h.at) ?? []
-      if (!key) cleared = ''
-      if (!key || !panel || !dots.length || handleDrag.current || (key === cleared && !grown)) return
-      const appearing = key !== cleared
-      cleared = key
-      grown = false
-      const [view_, box] = [canvas.getBoundingClientRect(), panel.getBoundingClientRect()]
-      // With a margin the size of a dot.
-      const [left, right, top, bottom] = [box.left - view_.left - 16, box.right - view_.left + 16, box.top - view_.top - 16, box.bottom - view_.top + 16]
-      const points = dots.map((dot) => toScreen(new Vector3(...dot)))
-      const covered = (at: Vector2) => at.x > left && at.x < right && at.y > top && at.y < bottom
-      const outside = (at: Vector2) => at.x < 0 || at.x > width || at.y < 0 || at.y > height
-      if (!points.some((at) => covered(at) || (appearing && outside(at)))) return
-      const room = left > width - right ? [0, left] : [right, width]
-      if (room[1] - room[0] < 60) return
-      // The view slides so the dots' middle lands in the middle of the room. Their depth is measured along the view:
-      // the straight-line distance to a point far off it is much longer, and the view overshot to the other side.
-      const middle = dots.reduce((sum, dot) => sum.add(new Vector3(...dot)), new Vector3()).divideScalar(dots.length)
-      const forward = camera.getWorldDirection(new Vector3())
-      const ahead = middle.clone().sub(camera.position).dot(forward)
-      // Dots behind the camera come to the distance the view turns about.
-      const depth = ahead > 0 ? ahead : camera.position.distanceTo(controls.target)
-      const perPixel = 2 * depth * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, height)
-      const wanted = camera.position.clone().addScaledVector(forward, depth)
-        .addScaledVector(new Vector3().setFromMatrixColumn(camera.matrixWorld, 0), ((room[0] + room[1]) / 2 - width / 2) * perPixel)
-      const by = middle.sub(wanted)
-      camera.position.add(by)
-      controls.target.add(by)
-      controls.update()
-      draw()
-    }
     let watched: Element | null = null
     /** While edges can be picked or clicked, a window point on each of the first edges, for scripted picks. */
     // The guide labels, as spans over the view.
@@ -669,14 +611,11 @@ export function Viewport(props: Props) {
         const busy = String(!displayed)
         if (canvas.getAttribute('aria-busy') !== busy) canvas.setAttribute('aria-busy', busy)
         placeHandles()
-        // Once the panel is placed, at the end of this frame.
-        queueMicrotask(clearHandles)
         if (bar.current !== watched) {
           if (watched) sized.unobserve(watched)
           watched = bar.current
           if (watched) sized.observe(watched)
         }
-        if (!current.current.overlay) pinned = undefined
         const button = handle.current
         const { selected, shape, canPull } = current.current
         if (!button) return
@@ -684,7 +623,7 @@ export function Viewport(props: Props) {
         button.hidden = !face || !canPull
         if (!face) {
           // A clicked edge: beside its round handle, which a bar docked at the bottom covered in a small window.
-          const first = current.current.toolOverlay ? undefined : current.current.handles?.[0]?.at[0]
+          const first = current.current.handles?.[0]?.at[0]
           const point = first && toScreen(new Vector3(...first))
           return placeBar(point && point.x >= 0 && point.x <= width && point.y >= 0 && point.y <= height ? point : undefined)
         }
@@ -923,8 +862,6 @@ export function Viewport(props: Props) {
         camera.position.copy(controls.target).addScaledVector(new Vector3(1, -1, 1).normalize(),
           radius / Math.sin((camera.fov * Math.PI) / 360) * 1.15)
         controls.update()
-        // Fit view centres the model, maybe under a tool's panel: a joint's or hole's dots are brought out again.
-        grown = true
       }
       // How the view looks: parallel or in perspective, from a standard side, with the grid or without it.
       const parallel = !!current.current.parallel
@@ -940,7 +877,6 @@ export function Viewport(props: Props) {
         controls.enableZoom = !parallel
         camera.updateProjectionMatrix()
         controls.update()
-        grown = true
       }
       const look = current.current.look
       if (look && look.key !== sideKey) {
@@ -948,7 +884,6 @@ export function Viewport(props: Props) {
         const distance = camera.position.distanceTo(controls.target)
         camera.position.copy(controls.target).addScaledVector(new Vector3(...look.from).normalize(), distance)
         controls.update()
-        grown = true
       }
       grid.visible = current.current.showGrid !== false
       axes.visible = grid.visible
@@ -1221,7 +1156,7 @@ export function Viewport(props: Props) {
     }
   }, [])
 
-  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, String(props.placingBodies), props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, props.toolOverlay, props.keepClear, JSON.stringify(props.looks ?? null), props.look?.key, props.parallel, props.showGrid, String(props.fitBodies)])
+  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, String(props.placingBodies), props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, JSON.stringify(props.looks ?? null), props.look?.key, props.parallel, props.showGrid, String(props.fitBodies)])
 
   /** The handle rides along the face normal with the drag, carrying the distance beside it. */
   const follow = (distance?: number) => {

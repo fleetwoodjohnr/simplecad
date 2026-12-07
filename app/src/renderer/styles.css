@@ -140,47 +140,6 @@ body {
 }
 
 
-/* ================= charts =================
-   Chart colors: read by src/renderer/app/chartTheme.ts. Categorical palette checked for 3:1 contrast against the
-   panel in both themes; series are also told apart by shape and dash where it matters (non-color encodings). */
-:root {
-  /* Field pills on the shelves: dimensions blue, measures green (≥5:1 with their text). */
-  --pill-dim: #2f6fde;
-  --pill-measure: #127a5a;
-  --pill-text: #ffffff;
-  --chart-1: #2f6fde;
-  --chart-2: #e8662a;
-  --chart-3: #1b9e77;
-  --chart-4: #c23f8c;
-  --chart-5: #7a46c9;
-  --chart-6: #b8860b;
-  --chart-7: #2697a6;
-  --chart-8: #d1414b;
-  --chart-grid: #ececf0;
-  --chart-axis: #d6d6dc;
-  --chart-text: #55555f;
-  --chart-seq-lo: #fde7d8;
-  --chart-seq-hi: #9a3412;
-}
-.dark {
-  --pill-dim: #6b9bf0;
-  --pill-measure: #3cc49b;
-  --pill-text: #0d0d0f;
-  --chart-1: #6b9bf0;
-  --chart-2: #f58a47;
-  --chart-3: #3cc49b;
-  --chart-4: #e06aae;
-  --chart-5: #a07ce6;
-  --chart-6: #e0b43a;
-  --chart-7: #4cc0cf;
-  --chart-8: #f0707a;
-  --chart-grid: #2a2a2f;
-  --chart-axis: #3a3a40;
-  --chart-text: #a7a7b1;
-  --chart-seq-lo: #3a2216;
-  --chart-seq-hi: #ffb27d;
-}
-
 .select-text {
   user-select: text;
 }
@@ -199,22 +158,11 @@ body {
   z-index: 1;
   margin: 0 -0.75rem -0.5rem;
   padding: 0.5rem 0.75rem;
-  background: var(--elev);
+  background: var(--panel-2);
 }
 
 .tabular {
   font-variant-numeric: tabular-nums;
-}
-
-/* ================= printing ================= */
-@media print {
-  body > #root { display: none !important; }
-  body { overflow: visible !important; background: white !important; }
-  html.dark .print-host { background: var(--bg); }
-}
-.print-host { display: none; }
-@media print {
-  .print-host { display: block; }
 }
 
 /* ================= motion ================= */

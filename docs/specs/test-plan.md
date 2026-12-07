@@ -1609,3 +1609,42 @@ Results:
   deleted; exact extents of all three shapes; the rail edited from History.
 - 15 specs that use the Shape panel at `SCAD_WINDOW=1024x728`: 143 passed, 1 failed (the Measure test above, failing on
   0.8.0 too).
+
+## 0.9 Phase 3: one slim top bar, a tool rail, and the inspector, 2026-12-06
+
+The request: "simple modern and sleek… a clean look and use". The window had two bars over the view and tool panels
+floating over the model, with code to move the view when a panel covered a handle.
+
+What changed:
+- **Top bar** (`toolbar "Project"`): the mark, File, the project's name; how the parts are drawn, Views, Fit view and
+  command search; the theme switch and window controls. One bar where there were two.
+- **Tool rail** (`ToolRail.tsx`, replacing `Ribbon.tsx`): Undo and Redo, then Create, Modify, Arrange, Combine and
+  Inspect, 32 px buttons (28 on a short window) so it fits a 1024 × 728 window. Each group ends in a More menu with the
+  rest of its kind, 34 commands that were only in command search. A dimmed tool says why in its tooltip and in More; an
+  open tool's button is lit and closes it.
+  - Deviation from the plan: Undo and Redo stay at the top of the rail, not in the top bar. About 60 test steps find
+    them in `toolbar "Modeling tools"`, and they stay one click away.
+  - Chamfer, Split and Group moved from the rail into their group's More menu (and stay on the selection bar).
+- **Inspector**: 288 px. The open tool's panel is its first section, with its name and a × that closes it (Print check
+  and Fit & Clearance too, which stay open beside other tools); then Bodies and History, always there.
+- Panels left the view, so the code that kept them out of the way went: the pinned and docked panel placement, the
+  view moving handles out from under a panel (`keepClear`, `clearHandles`), and the ribbon popover.
+- Stack's Placement and gaps are back in view (5bd0cef hid them under More so the floating panel stayed short).
+- Dark text on the amber of Stack's side cube (white failed contrast); Simple Viz's chart, pill and print styles removed;
+  the three longest panel explanations cut to a line, the rest in a tooltip.
+
+Not done from the plan: collapsing the inspector, a shared `ToolPanel` wrapper, the hard-coded tooltip colour.
+
+Tests rewritten on purpose (they asserted the old layout): the rail's groups and its More menu (`ux.spec`), Align in
+the inspector (`align.spec`), panels fit the inspector rather than the view (`panels.spec`), the small window's view
+height, Arrange's and Stack's panels beside the view rather than docked in its corner, File in the top bar.
+
+Results (isolated Xvfb, `nice`/`ionice`):
+- 1600x1000, the 13 specs whose layout changed, on the Phase 3 build: 99 passed, 2 failed. Arrange's test asserted its
+  panel docked in the view's corner (rewritten: beside the view). The rail test found the More menu's reason run into
+  the name ("Section Replace· Show two bodies first"): a missing space, fixed.
+- After those fixes, with Phase 4 built in: arrange, ux, body-operations, delete, measure, snapping, thread, panels,
+  connect, stack, align: 101 passed.
+- `SCAD_WINDOW=1024x728`, 21 specs with Phases 3 to 5 built in: 149 passed of 149. That includes ux.spec's Measure
+  test, which failed at this size on 0.8.0 (its second corner was under the floating panel), and Align's view-click
+  test, skipped there in Phase 1.

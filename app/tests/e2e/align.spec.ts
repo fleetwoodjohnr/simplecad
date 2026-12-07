@@ -177,20 +177,20 @@ test('a group lines up as one, and replays after the engine restarts', { tag: '@
   await expect(errors(page)).toHaveCount(0)
 })
 
-test('the ribbon Align opens with nothing chosen, under its button, and plain clicks add parts or take them away', { tag: '@viewport' }, async () => {
+test('Align from the tool rail opens with nothing chosen, in the inspector, and plain clicks add parts or take them away', { tag: '@viewport' }, async () => {
   const { page } = await threeParts({ SIMPLECAD_WINDOW: '1024x728' })
-  const ribbon = page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('group', { name: 'Arrange', exact: true })
-  const align = ribbon.getByRole('button', { name: 'Align', exact: true })
+  const rail = page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('group', { name: 'Arrange', exact: true })
+  const align = rail.getByRole('button', { name: 'Align', exact: true })
   await clearSelection(page)
   await expect(align).toBeEnabled()
   await align.click()
   await expect(panel(page)).toBeVisible()
   await expect(moves(page)).toHaveText('Click two or more parts to line up.')
   await expect(button(page, 'Left')).toBeDisabled()
-  const [under, over] = [(await panel(page).boundingBox())!, (await align.boundingBox())!]
-  expect(under.y).toBeGreaterThan(over.y + over.height - 1)
-  // Its right edge at the button's, so it opens over the view and leaves the Bodies list clear.
-  expect(Math.abs(under.x + under.width - over.x - over.width)).toBeLessThan(40)
+  // In the inspector, beside the view rather than over it.
+  await expect(page.getByRole('complementary', { name: 'Model inspector' }).getByRole('region', { name: 'Align' })).toBeVisible()
+  const [shown, view] = [(await panel(page).boundingBox())!, (await page.locator('canvas').boundingBox())!]
+  expect(shown.x).toBeGreaterThanOrEqual(view.x + view.width - 1)
   // Every alignment has a picture.
   for (const name of ['Left', 'Centre in X', 'Right', 'Front', 'Back', 'Bottom', 'Top', 'Space along X']) {
     await expect(button(page, name).locator('svg')).toHaveCount(1)
@@ -212,16 +212,12 @@ test('the ribbon Align opens with nothing chosen, under its button, and plain cl
   await expect(errors(page)).toHaveCount(0)
 })
 
-// ponytail: skipped in a shrunk window while Align is a popover over the view (at 1024x728 it covers the parts); the
-// inspector the 0.9 shell puts it in leaves the view clear, and this runs at every size again.
-test('with Align open, parts clicked in the view are added, and the lined-up part sits where it should', async () => {
-  test.skip(!!process.env.SCAD_WINDOW, 'Align\'s popover covers the parts in a small window')
+test('with Align open, parts clicked in the view are added, and the lined-up part sits where it should', { tag: '@viewport' }, async () => {
   const { page } = await threeParts()
   await page.getByRole('button', { name: 'Fit view' }).click()
   await clearSelection(page)
   await command(page, 'Align')
   await expect(panel(page)).toBeVisible()
-  // Box2 and Box3, which the panel leaves clear (it opens over Box from the default view).
   for (const index of [1, 2]) await page.mouse.click(...await partAt(page, index))
   await expect(moves(page)).toHaveText('Lining up Box2 and Box3.')
   await button(page, 'Left').click()
