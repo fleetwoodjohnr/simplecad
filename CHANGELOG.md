@@ -3,7 +3,7 @@
 Each version's section is the GitHub release's notes, and what the in-app
 updater shows (`scripts/release_notes.py`).
 
-## 0.9.0 (2026-12-06)
+## 0.9.0 (2026-12-07)
 
 A cleaner window, Stack and Align that work from the start, and new things to
 make and check. Projects from 0.8.0 open and edit in 0.9.0 unchanged. A project
