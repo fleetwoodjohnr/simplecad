@@ -3,6 +3,41 @@
 Each version's section is the GitHub release's notes, and what the in-app
 updater shows (`scripts/release_notes.py`).
 
+## 0.10.0 (unreleased)
+
+A new look, magnets that land where they should, and parts that fit what you
+imported. Projects from 0.9.0 open and edit in 0.10.0 unchanged, and 0.9.0
+opens a 0.10.0 project as it was saved. One thing differs: if 0.9.0 rebuilds a
+Stack step that uses the moving part's own point, it places the part by the
+face's own side.
+
+- **A new look.** Blue and cool greys in place of amber, in light and dark. The
+  view sits on a soft gradient, and the tool rail and inspector float beside it
+  as rounded cards. A chosen part is marked in blue; a part you coloured blue is
+  marked in amber.
+- **Shape icons.** Every shape in the Shape gallery has a drawn icon in place
+  of its picture: one family, sharp at any size, in light and dark, and blue on
+  the shape you chose. Shown larger, in three columns, with the whole name.
+- **Magnets land flush.** A part dragged against another stops exactly on its
+  face, at any zoom, round sides included. Before, it often stopped a little
+  short or a little past.
+- **Type a move's distance.** After you let go of a move, its distance stays
+  beside the part: type another and press Enter to move it that far instead.
+  Digits typed during a drag use your units, not always mm.
+- **Stack & Place.** Choose Beside or On top, and which point of the moving
+  part goes on the place you chose: either edge or its middle. Click a face of
+  another part to line up with it.
+- **Drag text.** While Text is open, drag the handle on the text to move it
+  across its face, or click where it should go.
+- **Face Texture shows.** A texture's pattern now shows in the Solid view too,
+  where it used to all but vanish. Face Texture is dimmed on faces it can't
+  texture (a ball, a cone, a freeform face), and says why.
+- **Fit a knob cap or guard to a switch.** In Shape, Knob cap or Switch guard,
+  Fit to a switch: click the end of the lever on an imported switch. The sizes
+  fill themselves in and the part stands on the lever. Saved as steps 0.9.0
+  knows. A cap made this way does not follow the switch if you move the switch
+  later: fit it again.
+
 ## 0.9.0 (2026-12-07)
 
 A cleaner window, Stack and Align that work from the start, and new things to

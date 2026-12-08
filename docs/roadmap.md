@@ -1,14 +1,16 @@
-# Roadmap: SimpleCAD 0.9.0
+# Roadmap: SimpleCAD 0.10.0
 
-A cleaner window (one slim top bar, a tool rail, an inspector), Stack and Align that open before anything is chosen, a
-section view, a size readout, a start screen, a shortcut sheet, and three printable shapes (an accessory rail and a
-slide switch's knob cap and guard). Requirements and results are in [specs/test-plan.md](specs/test-plan.md).
+A Shapr3D-like finish (blue and cool greys, a gradient view, floating rail and inspector, new shape pictures), magnets
+that land flush and a distance to retype, Stack beside or on top with the moving part's own point, text dragged across
+its face, textures that show, and a knob cap and guard that fit themselves to an imported switch. Requirements and
+results are in [specs/test-plan.md](specs/test-plan.md). 0.9.0's phases are in its history (`0f5262a`).
 
 ## Standing decisions
 
-- Work is on branch `ui-overhaul`, one commit per phase. Merging, pushing, release tags and publishing each need a new
+- Work is on branch `v0.10`, one commit per phase. Merging, pushing, release tags and publishing each need a new
   request; a green `release.yml` dry run comes before any tag.
-- **Old projects open and edit in 0.9.0.** Files with the new shape steps need not open in 0.8.0.
+- **Old projects open and edit in 0.10.0**, checked against a 0.9.0 record of every Desktop project. New work is saved
+  as step kinds 0.9.0 knows where it can be (Fit to a switch is a Knob cap or Switch guard and a Rotate).
 - **A fix that changes what an existing step rebuilds to applies only to new steps**, chosen by a field the new
   step carries. Unmarked saved steps rebuild exactly as before.
 - User projects are only ever read; every save in a test goes to a scratch folder.
@@ -19,13 +21,14 @@ slide switch's knob cap and guard). Requirements and results are in [specs/test-
 
 | # | Phase | State |
 |---|---|---|
-| 1 | Stack, Align and the other tools open before anything is chosen | done (`1270759`) |
-| 2 | Accessory rail, knob cap and guard, saved shape profiles | done (`253a12c`) |
-| 3 | Top bar, tool rail, inspector; panels leave the view | done (`fc9eada`) |
-| 4 | Section view, size readout and resize, start screen with recent projects, shortcut sheet | done (`1510f16`) |
-| 5 | Every rail tool and More entry checked in four states; outcome tests; Desktop projects old vs new; docs | done (`fac5306`) |
-| 6 | Version, changelog, full gate, packages | done (`140456b`) |
-| 7 | Extrude after a sketch, hiding the inspector, the section handle, Undo and Redo in the top bar, Align's chips, icons on every More entry, the window at 800x600, projects against 0.8.0 | done |
+| 1 | Magnets land flush (exact boxes, a 10 px catch); a move's distance stays to retype | done (`a639175`) |
+| 2 | Stack: Beside or On top, the moving part's point, line up with a click | done (`e36ef89`) |
+| 3 | Text dragged across its face | done (`26a3842`) |
+| 4 | Textures show in the Solid view; Face Texture only where it works | done (`954116b`) |
+| 5 | Knob cap and guard fit themselves to a switch's lever | done (`aff9a4e`) |
+| 6 | Atlas Box: a switch cap and guard for the UPS board, added with 0.9.0's engine (the user's file; no commit) | done |
+| 7 | Shapr3D look: tokens, gradient view, floating rail and inspector, drawn shape icons (not pictures), README shots | done |
+| 8 | Test plan, changelog, gate, old projects against 0.9.0 | in progress |
 
 ## Not carried over from the Python app
 

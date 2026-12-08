@@ -9,9 +9,9 @@ and every dimension accepts an expression as readily as a number.
 
 | Area | |
 |---|---|
-| **Make** | Boxes, cylinders and the other basic shapes without sketching; sketches with constraints for extrude, revolve, sweep and loft; 3D text; construction planes, axes and points; an accessory rail (Picatinny or Weaver) and slide-switch knob caps and guards, with saved profiles for any shape |
-| **Change** | Click and drag to move or turn; push and pull faces; fillet, chamfer, shell, draft; split, combine, mirror, pattern, scale; face textures and vents; colour and opacity for each part; rename parts; replace a section |
-| **Place** | Stack & Place on a face; Arrange in rows, grids, circles and other patterns |
+| **Make** | Boxes, cylinders and the other basic shapes without sketching; sketches with constraints for extrude, revolve, sweep and loft; 3D text; construction planes, axes and points; an accessory rail (Picatinny or Weaver) and slide-switch knob caps and guards that fit themselves to an imported switch's lever, with saved profiles for any shape |
+| **Change** | Click and drag to move or turn, with magnets that land flush and the distance there to retype; drag text across its face; push and pull faces; fillet, chamfer, shell, draft; split, combine, mirror, pattern, scale; face textures and vents; colour and opacity for each part; rename parts; replace a section |
+| **Place** | Stack & Place beside or on top, with either edge or the middle of the moving part on the place chosen, or lined up with a click; Arrange in rows, grids, circles and other patterns |
 | **Join** | Simple, counterbored, countersunk and threaded holes, dragged or typed into place on flat faces and round sides; printable threads and matching parts; clip joints and sliding rails; hinges |
 | **Check** | A section view through the parts; each part's exact size and position, typed to change them; measure points, edges, faces and bodies (axis-to-axis hole distance, the distance between parallel faces, angles, radius); print checks; fit and clearance calibration; thread test gauges |
 | **Files** | `.scad3` projects with full editable history. Imports STEP, B-Rep, IGES, STL, OBJ, 3MF, glTF and OpenSCAD (needs OpenSCAD installed). Exports STEP, STL, OBJ and 3MF; sends to your slicer |
@@ -89,10 +89,10 @@ dimmed tool's tooltip says what it needs. Press ? for every keyboard shortcut.
 ![Three parts chosen: the bar leads with Arrange, and the inspector gives their size together](docs/shots/context_bar.png)
 ![An edge rounded by dragging its handle, the radius beside it](docs/shots/fillet_drag.png)
 ![Subtract: the cutter see-through red, the panel naming both parts](docs/shots/combine_roles.png)
-![Stack & Place in the inspector: the target's six sides laid out flat, and where on the face as a 3 × 3 picture](docs/shots/stack_guides.png)
+![Stack & Place in the inspector: Beside or On top, the target's six sides laid out flat, and where on the face and which point of the moving part, each as a 3 × 3 picture](docs/shots/stack_guides.png)
 ![Align in the inspector: picture buttons for each side and spacing](docs/shots/align.png)
 ![Section view: a switch guard cut through, moved with the slider in the view's corner or the handle on the cut](docs/shots/section.png)
-![Shape: a shaded picture of every shape, in groups, and saved settings for each](docs/shots/shapes.png)
+![Shape: an icon for every shape, in groups, and saved settings for each](docs/shots/shapes.png)
 ![The start screen: new, open, import and the projects opened last](docs/shots/start.png)
 ![Connect: one gallery of joints, each with a picture and a sentence](docs/shots/connect.png)
 ![Settings > Controls: every shortcut and mouse button, recorded by pressing it, with clashes named](docs/shots/controls.png)

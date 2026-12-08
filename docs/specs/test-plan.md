@@ -1230,9 +1230,9 @@ is copied, pasted or duplicated (`clipboard.rs`). A split's two halves start wit
 can be changed after. Imported `.scad3` parts come in by the same path as a paste.
 
 **Seen.** Solid parts with a look are drawn apart, one mesh for each look; those below full opacity are drawn after the
-rest, see-through. A chosen part and a chosen face are marked in amber, unless the part is nearly that colour: then blue,
-and a third colour for amber and blue together, always standing at least 120 steps of red, green and blue apart where
-one can (`display.test.ts`; the window test colours two parts amber, chooses one and finds the mark blue).
+rest, see-through. A chosen part and a chosen face are marked in blue (amber up to 0.9), unless the part is nearly that
+colour: then amber, and a third colour for blue and amber together, always standing at least 120 steps of red, green and
+blue apart where one can (`display.test.ts`; the window test colours two parts blue, chooses one and finds the mark amber).
 
 **Export.** A 3MF carries each part's colour and opacity (a `basematerials` table, a part pointing at its entry; parts
 with neither have none): checked in the file by `export.rs` and by `appearance.spec.ts` on the real export. STL, OBJ and
@@ -1802,3 +1802,93 @@ Each item and the test that checks it:
   `npm run engine`, `npm run build`, `npm run dist`.
 - **Full suite on the final build**: 251 of 251 at 1600x1000, 251 of 251 at 1024x700, 251 of 251 at 800x600. Against
   the package (`SCAD_PACKAGED`): empty, features, accessories and rail, 16 of 16.
+
+## 0.10 Phase 1: magnets land flush, and a distance to retype, 2026-12-07
+
+- **Flush.** Magnets measure the parts' exact boxes (the engine's `extents`, fetched once per model), not the display
+  mesh. The mesh stopped up to 0.025 mm short of a round side. The catch is 10 px at any zoom: 0.2.0's 1 mm ceiling was
+  two or three pixels on a large project seen whole, so a drag at hand speed passed the magnet. `snapping.spec.ts`,
+  "a part dragged onto its neighbour lands flush", box to box and cylinder to box, gap within 1e-3 mm.
+- **Retype the distance.** After a move is let go of, its distance stays beside the part as a field; Enter does that
+  move again, as one step. Digits typed during a drag are read in the display unit. `snapping.spec.ts`, "after a drag,
+  typing a distance beside the part moves it that far instead".
+
+## 0.10 Phase 2: Stack beside or on top, the moving part's point, line up with a click, 2026-12-07
+
+- Beside (the target's wall facing the moving part) or On top; a face clicked in the view still picks any other.
+- "Moving part's point": which of its edges, or its middle, goes on the place chosen (`moving_horizontal`,
+  `moving_vertical`). Unset, it is the face's own side, so saved placements rebuild exactly
+  (`the_moving_parts_own_side_can_differ_from_the_faces`). 0.9.0 ignores the two inputs if it rebuilds such a step.
+- Line up with a click sets the gaps from the next face clicked on another part.
+- `stack.spec.ts`: "Beside or On top, and which point of the moving part lines up" and "line up with a click".
+
+## 0.10 Phase 3: text dragged across its face, 2026-12-07
+
+A handle on the text's middle while Text is open; dragged, the X and Y offsets follow (0.25 mm steps, Shift free), and a
+click on the face puts the text there. The engine owns the frame (`text_axes`, used by the step and by `textFrame`).
+`features.spec.ts`, "text is dragged across its face by its handle, and keeps where it was put". The 15 Desktop
+projects still matched the 0.9.0 record.
+
+## 0.10 Phase 4: textures show, 2026-12-07
+
+"No visible pattern" was the light: the view's only light sat at the eye, so from the standard corner a texture's tops
+and walls shaded alike. Now a sky and ground light and a key light above and left of the eye. A grid texture's
+contrast in the Solid view went from 3.9 to about 15 (`textures.spec.ts`, "a texture shows in the Solid view, without
+edges", which fails on the old lights). Face Texture is dimmed on a ball, cone or freeform face, with its reason
+(`ux.spec.ts`).
+
+## 0.10 Phase 5: a knob cap or guard fits itself to a switch, 2026-12-08
+
+Fit to a switch: click the end of an imported switch's lever. The engine (`switch_fit`) takes the facets of the end
+facing much the same way together, follows the lever from them to its sides, and measures its size, how far it stands
+out and which way it points. It is built from step kinds 0.9.0 has (the shape at the lever, then a Rotate, one Undo).
+- `accessories.rs`: a cap on a switch turned 30° touches nothing and holds the lever's top centred in its socket, for a
+  flat end and a V-ridged end clicked on a slope.
+- `accessories.spec.ts`: a cap and a turned guard fitted in the window, the guard undone in one step. Its click on the
+  lever's end uses the published point itself: partAt's 20 px aside ran off a 4 mm box at 800x600 (found in Phase 7).
+- On the UPS board's XKB switch every facet of the lever's end gives 3.90 × 3.90 mm, 6.32 mm out, sliding along X.
+
+## 0.10 Phase 6: a switch cap and guard for the Atlas Box, 2026-12-08
+
+The user's own file, `Atlas Box.scad3`, with a backup beside it (`Atlas Box (before switch cover).scad3`); no change to
+the app. Added with the installed 0.9.0 engine, so 0.9.0 opens and edits it:
+- **Measured:** the board sits on hex standoffs over the floor holes, at (−52.4, −199, −69) from where it was drawn.
+  The front wall already has a 13 × 7.25 mm switch window with ON and OFF beside it, so no cut was needed. The
+  lever: 3.9 × 3.9 mm at x 0.91, z 24.94, its end 2.0 mm inside the wall's outer face, sliding 2.0 mm along −X.
+- **Switch cap:** a Knob cap, 9 × 6.2 × 8 mm, socket 3.5 mm deep with 0.15 mm clearance, three ridges, turned to face
+  out of the wall. 6.2 mm, not the 7 a generic fit gives, because 7 would bind in the 7.25 mm window. Clear of the
+  window by 0.40 to 1.10 mm, and 2.5 mm proud of the wall (3.1 with its ridges), 0.5 mm past the guard.
+- **Switch guard:** a 2 mm frame, opening 11.6 × 6.8 mm (0.3 mm round the cap at both ends of its travel), no tabs:
+  glued. Sideways tabs would cover the labels; upright ones need two holes drilled.
+- **Checked:** no common volume between either part and the Box, the board, the other bodies or each other, at both
+  ends of the travel. Every existing body's volume, box, faces and fingerprints are the same as the backup's; Hexagon
+  stays hidden. 0.9.0's rebuild from the recipe gives the same 111 diagnostics as the record and the same old bodies.
+
+## 0.10 Phase 7: the new look, 2026-12-08
+
+- **Tokens:** blue accent and cool greys in both themes; white on the accent 5.2:1 (light) and 4.65:1 (dark); the
+  faintest text at least 4.5:1 on every surface, the view's gradient included. The rail and inspector are rounded
+  cards beside the view (not over it, so framing, anchors and clicks are as before), over a gradient backdrop.
+- **Selection** is blue, and a tint over a chosen face; amber marks a part that is itself blue (`display.test.ts`,
+  `appearance.spec.ts`, swapped round). Every amber in the view comes from `SELECTION_COLOUR`.
+- **Shape icons, not pictures** (the user's change, 2026-12-08): every gallery tile draws an SVG icon made from the
+  shape's geometry (`shapeIcons.ts`: profiles stood up or turned, seen from the front right, back faces left out, far
+  faces first, lines only at outlines and bends sharper than 25°). Fills come from the tile's colour (`--icon-lit`,
+  `--icon-shadow`), so the chosen tile's icon is blue and a lit face is the lighter one in both themes. The rendered
+  PNGs and their probe are gone. `shapeIcons.test.ts`: every icon has faces and lines and a finite box, and a box's
+  top is its lightest face; the gallery's kinds are typed to the icons', so a shape without one does not compile.
+  Looked at in both themes at 56 px. First done as 192 px renders (`d9be333`), which this replaces.
+- **Windows:** the rail fits exactly at 1024x700 (546 of 546 px) and 800x600 (504 of 504) with a thinner margin there
+  (`rail.spec.ts`). Layout, colour and view specs: 102 of 103 at 1600x1000 (my Phase 5 test read the tile's removed
+  `title`; now its text), 49 of 49 at 1024x700, 48 of 49 at 800x600 (the click above); both fixed and rerun.
+- **README pictures** retaken (`readme-shots.spec.ts`, 11 of 11, looked at).
+
+## 0.10 Phase 8: docs, the gate, old projects, 2026-12-08
+
+- **Gate** on the Phase 7 tree: `cargo fmt --check`, clippy `-D warnings`, `cargo test`, `npm run engine`,
+  `npm run build`; after the icons, typecheck and vitest (167 of 167).
+- **Old projects against 0.9.0** (`scripts/oracle.mjs`, this branch's `scad` against a record made with 0.9.0): the 15
+  Desktop projects, with `Atlas Box.scad3` recorded again with 0.9.0 after Phase 6 changed it, and its backup: 16 of
+  16 pass (open, rebuild, undo, save).
+- **Window tests** run for each phase are in the sections above. Not run yet: the full suite at the three sizes and
+  the `release.yml` dry run; each waits for the user's go-ahead.
