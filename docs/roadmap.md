@@ -28,7 +28,7 @@ results are in [specs/test-plan.md](specs/test-plan.md). 0.9.0's phases are in i
 | 5 | Knob cap and guard fit themselves to a switch's lever | done (`aff9a4e`) |
 | 6 | Atlas Box: a switch cap and guard for the UPS board, added with 0.9.0's engine (the user's file; no commit) | done |
 | 7 | Shapr3D look: tokens, gradient view, floating rail and inspector, drawn shape icons (not pictures), README shots | done |
-| 8 | Test plan, changelog, gate, old projects against 0.9.0 | in progress |
+| 8 | Test plan, changelog, gate, old projects against 0.9.0; version 0.10.0, full suite, dry run | done |
 
 ## Not carried over from the Python app
 

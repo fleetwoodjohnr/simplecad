@@ -1890,5 +1890,12 @@ the app. Added with the installed 0.9.0 engine, so 0.9.0 opens and edits it:
 - **Old projects against 0.9.0** (`scripts/oracle.mjs`, this branch's `scad` against a record made with 0.9.0): the 15
   Desktop projects, with `Atlas Box.scad3` recorded again with 0.9.0 after Phase 6 changed it, and its backup: 16 of
   16 pass (open, rebuild, undo, save).
-- **Window tests** run for each phase are in the sections above. Not run yet: the full suite at the three sizes and
-  the `release.yml` dry run; each waits for the user's go-ahead.
+- **Version 0.10.0** (`bc026cd`): `app/package.json` and its lock, the three engine crates, the changelog and the
+  AppStream release list, dated 2026-12-08.
+- **Full window suite** on `bc026cd`: 262 of 262 at 1600 x 1000 and at 1024 x 700; 261 of 262 at 800 x 600. The one
+  failure was the test, not the magnets: far out in an 800 x 600 window the part is a few pixels across, and the
+  click meant to choose it landed on an edge, so no move arrows showed. `be43927` chooses the part before zooming;
+  `snapping.spec.ts` then passed 9 of 9 at all three sizes.
+- **`release.yml` dry run**: 48098478236 on `bc026cd` was cancelled after its Windows upgrade drill sat for 44 minutes
+  (the whole Windows job took 30 minutes for 0.9.0; nothing in packaging changed, and GitHub kept no log).
+  48114206888 on `be43927` passed: every job green, the Windows drill included. No tag or release was made.
