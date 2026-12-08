@@ -2,10 +2,20 @@ import { useEffect, useState } from 'react'
 import type { ShapeEdit, SwitchFit, Vec3 } from '@/shared/engine-protocol'
 import { PROFILE_NAME_LENGTH, type ShapeProfile } from '@/shared/preferences'
 import { Btn, cx, inputCls, useLivePreview, firstField, Segmented } from '../ui'
+import { shapeIcons, type ShapeKind } from './shapeIcons'
 
-/** Each shape's picture, rendered from the real shape by `tests/probes/shape-renders.spec.ts`. */
-const pictures = Object.fromEntries(Object.entries(import.meta.glob<string>('../assets/shapes/*.png', { eager: true, import: 'default' }))
-  .map(([file, url]) => [file.slice(file.lastIndexOf('/') + 1, -'.png'.length), url]))
+/** A face's colour, from lit (0) to in shadow (1), in the tile's own colour: `--icon-lit` and `--icon-shadow`. */
+const tone = (shade: number) => `color-mix(in oklab, var(--icon-shadow) ${Math.round(shade * 100)}%, var(--icon-lit))`
+/** A shape's icon, drawn from its geometry (`shapeIcons.ts`) in the tile's colour. */
+function ShapeIcon({ kind }: { kind: ShapeKind }) {
+  const { viewBox, paths } = shapeIcons[kind]
+  return <svg viewBox={viewBox} aria-hidden className="size-14" fillRule="evenodd" strokeLinejoin="round" strokeLinecap="round">
+    {paths.map(({ d, shade }, i) => shade === undefined
+      ? <path key={i} d={d} fill="none" stroke="currentColor" strokeWidth={1.1} vectorEffect="non-scaling-stroke" />
+      // Each face is outlined in its own fill, so no seam shows between two of one curved side.
+      : <path key={i} d={d} fill={tone(shade)} stroke={tone(shade)} strokeWidth={0.6} vectorEffect="non-scaling-stroke" />)}
+  </svg>
+}
 
 type Field = [name: string, label: string, initial: number]
 const height = (initial: number): Field => ['height', 'Height', initial]
@@ -62,7 +72,7 @@ const axisName = (v: Vec3) => 'XYZ'[v.map(Math.abs).indexOf(Math.max(...v.map(Ma
 const crossed = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 
 /** The gallery's sections, all in the one Shape type group. */
-const groups: [string, string[]][] = [
+const groups: [string, ShapeKind[]][] = [
   ['Basic', ['box', 'cylinder', 'sphere', 'cone', 'torus', 'tube', 'wedge', 'oval', 'pill']],
   ['Polygons', ['triangle', 'pentagon', 'hexagon', 'octagon', 'polygon_prism']],
   ['Decorative', ['star', 'heart', 'cross', 'crescent', 'lightning']],
@@ -165,8 +175,7 @@ export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfi
           onClick={() => { if (!on) { setKind(key); setEdits({}); setProfile(''); setNaming(undefined) } }}
           className={cx('flex min-w-0 flex-col items-center gap-1 rounded-lg border px-1 pb-1.5 pt-1 text-[11px] leading-tight disabled:opacity-40',
             on ? 'border-accent bg-accent-soft font-semibold text-accent-ink' : 'border-transparent text-text-2 hover:border-border-strong hover:bg-hover hover:text-text')}>
-          {pictures[key] ? <img src={pictures[key]} alt="" draggable={false} className="size-14 object-contain" />
-            : <span aria-hidden className="size-14 rounded-md bg-hover" />}
+          <ShapeIcon kind={key} />
           <span className="line-clamp-2 w-full text-center [overflow-wrap:anywhere]">{shape.label}</span>
         </button>
       })])}
