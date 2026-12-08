@@ -101,7 +101,9 @@ interface Props {
   measurePoints?: { points: Vec3[]; format: (mm: number) => string; onPick: (snap: SnapPoint) => void }
   /** What the pointer snaps to (`snapping.ts`): a part's points, fetched once, reference points, the kinds switched
    * off and how near in pixels. */
-  snaps?: { load: (body: number) => Promise<SnapCandidate[]>; off: SnapKind[]; radius: number; references: Vec3[] }
+  snaps?: { load: (body: number) => Promise<SnapCandidate[]>; off: SnapKind[]; radius: number; references: Vec3[]
+    /** Each listed part's exact box, [x0, y0, z0, x1, y1, z1], for a drag's magnets. */
+    boxes?: (bodies: number[]) => Promise<(number[] | null)[]> }
   /** Words at model points, kept in place as the view turns: Stack & Place's guide lengths ("Left 3 mm"). */
   labels?: { at: Vec3; text: string }[]
   onDrag: (distance: number, commit: boolean) => void
@@ -331,6 +333,24 @@ export function Viewport(props: Props) {
         hoverSoon()
       }, () => wanted.parts.delete(index))
       return undefined
+    }
+    /** The shown parts' exact boxes, asked for all at once the first time a drag wants one. */
+    let exactBoxes: { shape: DisplayShape; boxes?: Map<number, { low: Vec3; high: Vec3 }> } | undefined
+    const boxOf = (shape: DisplayShape, index: number) => {
+      if (exactBoxes?.shape !== shape) {
+        const wanted: NonNullable<typeof exactBoxes> = exactBoxes = { shape }
+        const bodies = shape.ranges.map((range) => range.body)
+        void current.current.snaps?.boxes?.(bodies).then((all) => {
+          if (exactBoxes !== wanted) return
+          wanted.boxes = new Map(bodies.flatMap((body, i) => {
+            const box = all[i]
+            // To a nanometre: the engine's box carries the shape's 1e-7 mm tolerance, which a snapped move kept.
+            const exact = box?.map((v) => Math.round(v * 1e6) / 1e6)
+            return exact ? [[body, { low: exact.slice(0, 3) as Vec3, high: exact.slice(3, 6) as Vec3 }]] : []
+          }))
+        }, () => undefined)
+      }
+      return exactBoxes.boxes?.get(index)
     }
     const area = document.createElement('div')
     area.className = 'pointer-events-none absolute z-10 hidden border border-accent bg-accent/10'
@@ -688,7 +708,7 @@ export function Viewport(props: Props) {
     const transform = viewportTransform(canvas, camera, scene, body.material, edges.material, draw,
       (enabled) => { controls.enabled = enabled }, () => bounds,
       // A drag's magnets: a part's points but for kinds switched off, once they are fetched.
-      (shape, index) => snapsOf(shape, index)?.points.filter((snap) => !current.current.snaps?.off.includes(snap.kind)) ?? [])
+      (shape, index) => snapsOf(shape, index)?.points.filter((snap) => !current.current.snaps?.off.includes(snap.kind)) ?? [], boxOf)
 
     /** Light up face `face` of the displayed shape under the pointer; undefined clears it. */
     const showHover = (face?: number) => {

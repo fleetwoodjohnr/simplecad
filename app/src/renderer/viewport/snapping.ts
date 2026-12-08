@@ -157,8 +157,9 @@ export function snapAxis(raw: number, from: [number, number, number], targets: A
   return best && { value: best.lock.value, lock: best.lock, label: best.label }
 }
 
-/** How far 10 screen pixels reach, as 0.2.0's capture: never under 0.05 mm or over 1 mm. */
-export const moveCapture = (mmPerPixel: number) => Math.min(1, Math.max(0.05, mmPerPixel * 10))
+/** How far 10 screen pixels reach, never under 0.05 mm. 0.2.0 also held it under 1 mm, which on a large project seen
+ * whole was two or three pixels: the part passed the magnet and landed on the step beside it. */
+export const moveCapture = (mmPerPixel: number) => Math.max(0.05, mmPerPixel * 10)
 
 /** 0.2.0's ring detents: within min(5°, step / 5) of a step the turn holds there (and stays until it is 1.6 times that
  * away); between them it turns freely. 0° is not a detent. Shift turns freely; Ctrl takes whole degrees. */

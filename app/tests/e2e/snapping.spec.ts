@@ -1,6 +1,6 @@
 // Magnetic snapping: points taken from the exact geometry, on parts of any size.
 import type { Page } from '@playwright/test'
-import { command, errors, expect, launch, partAt, test, pickShape } from './helpers'
+import { addBox, command, errors, expect, extents, launch, partAt, test, pickShape } from './helpers'
 
 const canvas = (page: Page) => page.locator('canvas')
 
@@ -136,5 +136,84 @@ test('circle centres are exact, and a point picked on a curved face lands on the
   const across = await Promise.all(['ΔX', 'ΔY'].map(async (label) => Number((await reading(page, label).textContent())!.replace(' mm', ''))))
   // From the axis, exactly the radius: the on-screen mesh would be short of it.
   expect(Math.hypot(...across)).toBeCloseTo(7, 2)
+  await expect(errors(page)).toHaveCount(0)
+})
+
+// Move magnets land flush: dragged at a user's pace (several pixels a move), zoomed in or out, and with a round part,
+// the part let go while it shows "snapped" ends exactly against its neighbour.
+for (const [name, zoom, stride, shape] of [
+  ['as framed', 0, 6, 'box'], ['zoomed out', 6, 6, 'box'], ['zoomed far out', 14, 8, 'box'], ['zoomed in', -4, 4, 'box'],
+  ['a cylinder', 0, 6, 'cylinder']
+] as const) {
+  test(`a part dragged onto its neighbour lands flush: ${name}`, { tag: '@viewport' }, async () => {
+    const { page } = await launch()
+    const view = canvas(page)
+    await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Shape', exact: true }).click()
+    const form = page.getByRole('form', { name: 'Create shape' })
+    await pickShape(form, shape)
+    if (shape === 'box') for (const [label, value] of [['Width', '20'], ['Depth', '20'], ['Height', '10']]) await form.getByLabel(label).fill(value)
+    await form.getByRole('button', { name: 'Create', exact: true }).click()
+    await expect(form).toBeHidden()
+    await command(page, 'Move')
+    const move = page.getByRole('form', { name: 'Move', exact: true })
+    await move.getByLabel('Body').selectOption({ index: (await move.getByLabel('Body').locator('option').count()) - 1 })
+    // Its near side 7.37 mm past Box's far side (x 40): a cylinder's radius is 12 about its middle.
+    await move.getByLabel('X (mm)').fill(shape === 'box' ? '47.37' : '59.37')
+    await move.getByRole('button', { name: 'Apply' }).click()
+    await expect(move).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Fit view' }).click()
+    const box = (await view.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    for (let i = 0; i < Math.abs(zoom); i++) await page.mouse.wheel(0, zoom > 0 ? 100 : -100)
+    await page.waitForTimeout(300)
+    const [px, py] = await partAt(page, 1)
+    await page.mouse.click(px, py)
+    await expect(view).toHaveAttribute('data-handles', /"x"/)
+    await page.waitForTimeout(200)
+    const [hx, hy] = JSON.parse((await view.getAttribute('data-handles'))!).x as [number, number]
+    const [ux, uy] = [hx - (px - 20), hy - py].map((v, _, all) => v / Math.hypot(...all))
+    await page.mouse.move(hx, hy)
+    await page.mouse.down()
+    let caught = ''
+    for (let step = 1; step < 400 && !caught.includes('near edge to far edge'); step++) {
+      await page.mouse.move(hx - ux * step * stride, hy - uy * step * stride)
+      caught = (await view.getAttribute('data-snap')) ?? ''
+    }
+    expect(caught).toContain('near edge to far edge')
+    await page.mouse.up()
+    await expect(page.getByRole('list', { name: 'Model history' }).locator('li').last()).toHaveText(/Move/)
+    await page.waitForTimeout(500)
+    const [first, second] = await extents(page, [0, 1])
+    expect(second![0] - first![3], `gap after the drag (snapped to ${caught})`).toBeCloseTo(0, 3)
+    await expect(errors(page)).toHaveCount(0)
+  })
+}
+
+// The distance just dragged stays beside the part as a field: a typed one does that move again, as one step.
+test('after a drag, typing a distance beside the part moves it that far instead', { tag: '@viewport' }, async () => {
+  const { page } = await launch()
+  const view = canvas(page)
+  const steps = page.getByRole('list', { name: 'Model history' }).locator('li')
+  await addBox(page, '45')
+  await page.getByRole('button', { name: 'Fit view' }).click()
+  const [px, py] = await partAt(page, 1)
+  await page.mouse.click(px, py)
+  await expect(view).toHaveAttribute('data-handles', /"x"/)
+  await page.waitForTimeout(200)
+  const [hx, hy] = JSON.parse((await view.getAttribute('data-handles'))!).x as [number, number]
+  await page.mouse.move(hx, hy)
+  await page.mouse.down()
+  for (let step = 1; step <= 8; step++) await page.mouse.move(hx + step * 5, hy)
+  await page.mouse.up()
+  await expect(steps).toHaveText(['Box', 'Box2', 'Move', 'Move2'])
+  const field = page.getByRole('form', { name: 'Move distance' })
+  await expect(field).toBeVisible()
+  await expect(field).toContainText('ΔX')
+  await field.getByLabel('Distance').fill('12.5')
+  await field.getByLabel('Distance').press('Enter')
+  await expect(field).toBeHidden()
+  await expect(steps).toHaveText(['Box', 'Box2', 'Move', 'Move2'])
+  await expect.poll(async () => (await extents(page, [1]))[0]![0]).toBeCloseTo(57.5, 6)
   await expect(errors(page)).toHaveCount(0)
 })

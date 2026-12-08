@@ -28,7 +28,11 @@ export interface TransformView {
   magnets?: string[]
   /** A world axis (0 X, 1 Y, 2 Z) whose arrow is left off: the tool takes no move along it. */
   hideAxis?: number
+  /** A typed length in the display unit, as millimetres (typed lengths are mm without it). */
+  toMm?: (value: number) => number
   onCommit: (transform: Transform) => void
+  /** A move just let go of, done again by a distance typed after it: offered in a field beside the part. */
+  onRetype?: (transform: Transform) => void
 }
 
 const AXES = 'XYZ'
@@ -38,7 +42,10 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
   /** The view's place in the window, as measured when it last resized (not read while drawing). */
   measure: () => DOMRect = () => canvas.getBoundingClientRect(),
   /** Part `body`'s snap points; none until fetched, which asking starts. */
-  pointsOf: (shape: DisplayShape, body: number) => SnapPoint[] = () => []) {
+  pointsOf: (shape: DisplayShape, body: number) => SnapPoint[] = () => [],
+  /** Part `body`'s exact box; undefined until fetched (asking starts it), when its mesh's box stands in. A mesh stops
+   * up to its deflection short of a round side, which left magnets 0.02 mm off flush. */
+  boxOf: (shape: DisplayShape, body: number) => { low: Vec3; high: Vec3 } | undefined = () => undefined) {
   // Arrows and rings at once: the rings sit outside the arrows, and an arrow under the pointer wins.
   const arrows = new TransformControls(camera, canvas)
   const rings = new TransformControls(camera, canvas)
@@ -82,11 +89,32 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
   scene.add(hub, moving, ghost, handle)
   // The live reading beside the handle; digits typed during a drag set it exactly.
   const label = document.createElement('div')
-  label.className = 'pointer-events-none absolute left-0 top-0 z-20 hidden -translate-x-1/2 rounded-md bg-[#1c1c22]/90 px-2 py-1 text-[11.5px] font-medium tabular-nums text-white shadow-lg'
+  label.className = 'pointer-events-none absolute left-0 top-0 z-20 hidden -translate-x-1/2 rounded-md bg-tip/90 px-2 py-1 text-[11.5px] font-medium tabular-nums text-tip-fg shadow-lg'
   label.setAttribute('role', 'status')
   label.setAttribute('aria-label', 'Transform reading')
   canvas.parentElement?.append(label)
   let typed = ''
+  // After a move is let go of, its distance stays beside the part as a field: type another and Enter does the move
+  // again by that much (as Shapr3D's distance box does).
+  const entry = document.createElement('form')
+  entry.className = 'absolute left-0 top-0 z-20 hidden -translate-x-1/2 items-center gap-1.5 rounded-md bg-tip/90 py-0.5 pl-2 pr-1 text-[11.5px] font-medium tabular-nums text-tip-fg shadow-lg'
+  entry.setAttribute('aria-label', 'Move distance')
+  const entryName = document.createElement('span')
+  const entryInput = document.createElement('input')
+  entryInput.className = 'w-16 rounded bg-white/15 px-1.5 py-0.5 text-right text-tip-fg outline-none focus:bg-white/25'
+  entryInput.inputMode = 'decimal'
+  entryInput.setAttribute('aria-label', 'Distance')
+  const entryUnit = document.createElement('span')
+  entry.append(entryName, entryInput, entryUnit)
+  canvas.parentElement?.append(entry)
+  /** The move the field offers to do again: its axis (-1 along its own direction), its offset, where it shows, and
+   * whether its own result has come back yet (a newer model after that one closes the field). */
+  let retype: { axis: number; offset: Vector3; at: Vector3; shape?: DisplayShape; settled: boolean; parts: string } | undefined
+  const closeEntry = () => {
+    retype = undefined
+    entry.classList.add('hidden')
+    entry.classList.remove('flex')
+  }
   for (const each of [arrows, rings]) {
     each.detach()
     each.enabled = false
@@ -99,6 +127,8 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
   let live = false
   const pivot = new Vector3()
   const delta = new Vector3()
+  /** Where the pointer has dragged the hub: a snap puts the hub (and its arrows) back on the part, so this is kept. */
+  const raw = new Vector3()
   const rotation = new Quaternion()
   const rotatedPivot = new Vector3()
   const axisVector = new Vector3()
@@ -156,8 +186,9 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
   }
   /** A typed amount replaces the drag's: along the handle's axis (or the drag's direction), or about its axis. */
   const applyTyped = () => {
-    const amount = Number(typed)
-    if (!typed || !Number.isFinite(amount) || !config) return false
+    const shown = Number(typed)
+    if (!typed || !Number.isFinite(shown) || !config) return false
+    const amount = kind === 'move' && config.toMm ? config.toMm(shown) : shown
     if (kind === 'move') {
       const axis = gizmoAxis()
       if (axis >= 0) delta.set(0, 0, 0).setComponent(axis, amount)
@@ -176,7 +207,7 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
   const preview = () => {
     if (!active || !config) return
     if (typed && applyTyped()) return place()
-    delta.subVectors(hub.position, pivot)
+    delta.copy(raw)
     rotation.copy(hub.quaternion)
     if (lock && kind === 'move') {
       for (let i = 0; i < 3; i++) {
@@ -197,11 +228,14 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
           ? snapAxis(raw, magnets.from[i], magnets.targets[i], moveCapture(mmPerPixel()), locks[i]) : undefined
         locks[i] = hit?.lock
         if (hit) {
-          delta.setComponent(i, hit.value)
+          // To a nanometre, so the step reads 7.37 rather than 7.369999999999997.
+          delta.setComponent(i, Math.round(hit.value * 1e6) / 1e6)
           snapText = hit.label
           snappedTo = hit.lock.body
         } else if (step) delta.setComponent(i, Math.round(raw / step) * step)
       }
+      // The arrows stay on the part: they followed the pointer while the part had snapped ahead of it or behind.
+      hub.position.copy(pivot).add(delta)
       showMet(snappedTo)
     } else if (base) {
       // 0.2.0's ring detents: held near each step, free between; Ctrl takes whole degrees.
@@ -231,16 +265,26 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
   /** The magnets for a drag of the parts on `picked`: their box against every other part's, and the named snaps of
    * the eight nearest (0.2.0's limit). */
   function makeMagnets(shape: DisplayShape, picked: number[], names: string[]) {
-    const box = mesh.geometry.boundingBox
+    const box = movingBox(shape, picked)
     if (!box) return
-    const from = [0, 1, 2].map((i) => [box.min.getComponent(i), (box.min.getComponent(i) + box.max.getComponent(i)) / 2, box.max.getComponent(i)]) as [number, number, number][]
+    const from = [0, 1, 2].map((i) => [box.low[i], (box.low[i] + box.high[i]) / 2, box.high[i]]) as [number, number, number][]
     magnets = { from, targets: axisTargets(neighbours(shape, picked, names)) }
+  }
+  /** The exact box around the parts on `picked`, or their mesh's until every one of them is fetched. */
+  function movingBox(shape: DisplayShape, picked: number[]) {
+    const boxes = picked.map((body) => boxOf(shape, body))
+    if (boxes.every((box) => box)) {
+      return (boxes as { low: Vec3; high: Vec3 }[]).reduce((all, box) => ({ low: all.low.map((v, i) => Math.min(v, box.low[i])) as Vec3,
+        high: all.high.map((v, i) => Math.max(v, box.high[i])) as Vec3 }))
+    }
+    const box = mesh.geometry.boundingBox
+    return box ? { low: box.min.toArray() as Vec3, high: box.max.toArray() as Vec3 } : undefined
   }
   /** Every part but those `picked`, with its box; the eight nearest of them also with their snap points. */
   function neighbours(shape: DisplayShape, picked: number[], names: string[]) {
     const box = mesh.geometry.boundingBox!
     const others = shape.ranges.filter(({ body }) => !picked.includes(body)).flatMap(({ body }) => {
-      const other = bodyBox(shape, body)
+      const other = boxOf(shape, body) ?? bodyBox(shape, body)
       return other ? [{ body, name: names[body] ?? `Part ${body + 1}`, box: other, points: [] as SnapPoint[] }] : []
     })
     const gap = (other: { box: { low: Vec3; high: Vec3 } }) => [0, 1, 2].reduce((sum, i) =>
@@ -395,7 +439,9 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
     const names = config?.magnets
     if (which === 'move' && names && drawn) makeMagnets(drawn, config?.bodies ?? [config!.body], names)
     canvas.dataset.drag = 'dragging'
+    closeEntry()
     lock = undefined
+    raw.set(0, 0, 0)
     delta.set(0, 0, 0)
     rotation.identity()
     orbit(false)
@@ -415,6 +461,11 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
     const { onCommit } = config
     if (kind === 'move' && delta.lengthSq() > 1e-10) {
       onCommit({ kind, values: [String(delta.x), String(delta.y), String(delta.z)] })
+      const moved = [0, 1, 2].filter((i) => Math.abs(delta.getComponent(i)) > 1e-9)
+      if (config.onRetype) {
+        retype = { axis: moved.length === 1 ? moved[0] : -1, offset: delta.clone(), at: pivot.clone().add(delta), shape: drawn,
+          settled: false, parts: String(config.bodies ?? [config.body]) }
+      }
     } else if (kind === 'rotate') {
       const axis = new Vector3(rotation.x, rotation.y, rotation.z)
       if (axis.lengthSq() > 1e-10) {
@@ -426,10 +477,29 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
   }
   for (const [each, which] of [[arrows, 'move'], [rings, 'rotate']] as const) {
     each.addEventListener('change', draw)
-    each.addEventListener('objectChange', preview)
+    each.addEventListener('objectChange', () => {
+      raw.subVectors(hub.position, pivot)
+      preview()
+    })
     each.addEventListener('mouseDown', () => start(which))
     each.addEventListener('mouseUp', finish)
   }
+  entry.addEventListener('submit', (event) => {
+    event.preventDefault()
+    const shown = Number(entryInput.value)
+    if (!retype || !config?.onRetype || !entryInput.value.trim() || !Number.isFinite(shown)) return
+    const amount = config.toMm ? config.toMm(shown) : shown
+    const offset = retype.axis >= 0 ? new Vector3().setComponent(retype.axis, amount) : retype.offset.clone().setLength(amount)
+    const { onRetype } = config
+    closeEntry()
+    if (offset.lengthSq() > 1e-12) onRetype({ kind: 'move', values: [String(offset.x), String(offset.y), String(offset.z)] })
+  })
+  entry.addEventListener('keydown', (event) => {
+    event.stopPropagation()
+    if (event.key === 'Escape') closeEntry()
+  })
+  const pressAway = () => { if (retype) closeEntry() }
+  canvas.addEventListener('pointerdown', pressAway)
   canvas.addEventListener('pointermove', hover)
   canvas.addEventListener('pointerdown', press, true)
   canvas.addEventListener('pointercancel', cancel)
@@ -451,6 +521,24 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
       return true
     }
     later = undefined
+    // The move's own result opens its field; a model after that closes it. It shows while the same parts carry the
+    // handles (they drop while the move is applied).
+    if (retype?.settled && shape !== retype.shape) closeEntry()
+    else if (retype && shape !== retype.shape) {
+      retype.settled = true
+      retype.shape = shape
+      const along = retype.axis >= 0 ? retype.offset.getComponent(retype.axis) : retype.offset.length()
+      const shown = next?.formatLength?.(along) ?? config?.formatLength?.(along) ?? `${+along.toFixed(3)} mm`
+      const [number, ...unit] = shown.split(' ')
+      entryName.textContent = retype.axis >= 0 ? `Δ${AXES[retype.axis]}` : 'Δ'
+      entryInput.value = number.replace(/[^0-9.,-]/g, '').replace(',', '.')
+      entryUnit.textContent = unit.join(' ')
+    }
+    if (retype?.settled) {
+      const shows = !!next?.onRetype && String(next.bodies ?? [next.body]) === retype.parts
+      entry.classList.toggle('hidden', !shows)
+      entry.classList.toggle('flex', shows)
+    }
     // Kept with the shape it belongs to: a result waiting for the drag to end doesn't replace it.
     modelGeometry = model
     if (drawn !== shape || config?.body !== next?.body || String(config?.bodies) !== String(next?.bodies) ||
@@ -469,8 +557,11 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
         if (next.pivot) pivot.fromArray(next.pivot)
         else selected.boundingBox!.getCenter(pivot)
         restorePose()
-        // Fetched now, the neighbours' points are there when a drag starts.
-        if (next.magnets && next.kind !== 'rotate') neighbours(shape, picked, next.magnets)
+        // Fetched now, the parts' exact boxes and the neighbours' points are there when a drag starts.
+        if (next.magnets && next.kind !== 'rotate') {
+          movingBox(shape, picked)
+          neighbours(shape, picked, next.magnets)
+        }
         if (next.kind !== 'rotate') arrows.attach(hub)
         if (next.kind !== 'move') rings.attach(hub)
         kind = next.kind ?? 'move'
@@ -502,6 +593,11 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
   const at = new Vector3()
   /** A screen point on each axis handle, for scripted drags (the e2e specs and the frame-time check). */
   const publish = () => {
+    if (retype?.settled) {
+      const at = retype.at.clone().project(camera)
+      const { width, height } = measure()
+      entry.style.transform = `translate(${(at.x + 1) / 2 * width}px, ${(1 - at.y) / 2 * height + 28}px)`
+    }
     if (!live || !config) {
       delete canvas.dataset.handles
       delete canvas.dataset.rings
@@ -550,6 +646,7 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
     cancel()
     arrows.dispose()
     rings.dispose()
+    canvas.removeEventListener('pointerdown', pressAway)
     canvas.removeEventListener('pointermove', hover)
     canvas.removeEventListener('pointerdown', press, true)
     canvas.removeEventListener('pointercancel', cancel)
@@ -564,6 +661,7 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
     chosen.dispose()
     ghost.material.dispose()
     label.remove()
+    entry.remove()
     scene.remove(hub, handle, moving, ghost)
   }
   return { set, publish, reach, claimed: () => claimed, dispose }

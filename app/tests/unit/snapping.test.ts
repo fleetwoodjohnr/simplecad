@@ -88,10 +88,10 @@ describe('move magnets', () => {
     expect(snapAxis(15.75, from, targets[0], 0.5, lock)?.value).toBe(15)
     expect(snapAxis(15.85, from, targets[0], 0.5, lock)?.value).not.toBe(15)
   })
-  it('keeps the capture between 0.05 and 1 mm', () => {
+  it('catches within 10 pixels, never under 0.05 mm', () => {
     expect(moveCapture(0.001)).toBe(0.05)
     expect(moveCapture(0.03)).toBeCloseTo(0.3)
-    expect(moveCapture(1)).toBe(1)
+    expect(moveCapture(1)).toBe(10)
   })
 })
 

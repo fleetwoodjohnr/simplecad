@@ -853,6 +853,10 @@ export function App() {
     const step = body && model?.steps.find((entry) => entry.id === body.blockedBy && !entry.undone)
     return body && step ? { body, step } : undefined
   })()
+  /** The chosen parts moved (or the one chosen turned) as a drag let go of says. */
+  const movePartsBy = (at: number, transform: Transform) => chosenBodies.length > 1 && transform.kind === 'move'
+    ? moveBodies(at, chosenBodies, transform.values.map(Number) as Vec3)
+    : applyTransform(at, { body: chosenBodies[0], transform })
   // The chosen parts carry the arrows and rings while nothing else is open: letting go is one step. Several parts
   // move together (no rings: a turn is one part's).
   const partsDrag: TransformView | undefined = idle && ready && revision !== undefined && !preview && !blocked &&
@@ -862,9 +866,10 @@ export function App() {
       // As 0.2.0, a drag in place snaps unless Shift is held: 0.25 mm and 15° unless Settings chooses steps.
       snap: preferences.snap ? preferences.moveStep : 0.25, angleSnap: preferences.snap ? preferences.rotationSnap : 15,
       formatLength: (mm) => `${format.format(displayLength(mm, unit))} ${unit}`, magnets: model.bodies.map((body) => body.name),
-      onCommit: (transform) => mutate(() => chosenBodies.length > 1 && transform.kind === 'move'
-        ? moveBodies(revision, chosenBodies, transform.values.map(Number) as Vec3)
-        : applyTransform(revision, { body: chosenBodies[0], transform }), false, chosenBodies)
+      toMm: (value) => value / displayLength(1, unit),
+      onCommit: (transform) => mutate(() => movePartsBy(revision, transform), false, chosenBodies),
+      // The move just made, done again by the distance typed beside the part: one step, not two.
+      onRetype: (transform) => mutate(async () => movePartsBy((await stepHistory(revision, 'undo')).revision, transform), false, chosenBodies)
     } : undefined
   const placeNote = stack ? preview?.placement : undefined
   const stackGuides = placeNote && stackGuidesOf(placeNote, stackSettings, unit)
@@ -2280,6 +2285,7 @@ export function App() {
             transform={transformKind && transformBody !== undefined && revision !== undefined ? {
               kind: transformKind, body: transformBody, enabled: ready, snap: transformSnap, pivot: transformPivot,
               formatLength: (mm) => `${format.format(displayLength(mm, unit))} ${unit}`, magnets: model?.bodies.map((body) => body.name),
+              toMm: (value) => value / displayLength(1, unit),
               onCommit: (transform) => mutate(() => applyTransform(revision, { body: transformBody, transform }))
             } : arrangeDrag ?? stackDrag ?? partsDrag}
             outline={arrange ? preview?.arrangement?.boundary : stackGuides?.lines}
@@ -2335,7 +2341,7 @@ export function App() {
             chosen={combining && transformBody !== undefined ? [transformBody] : connected ? [connected[0]] : chosenBodies}
             measurePoints={measureKind === 'point' && ready ? { points: measurePoints, format: (mm) => `${format.format(displayLength(mm, unit))} ${unit}`,
               onPick: pickSnap } : undefined}
-            snaps={revision === undefined ? undefined : { load: (body) => readSnapPoints(revision, body),
+            snaps={revision === undefined ? undefined : { load: (body) => readSnapPoints(revision, body), boxes: (bodies) => readExtents(revision, bodies),
               off: preferences.snapOff, radius: preferences.snapRadius,
               references: model?.steps.flatMap((step) => !step.undone && step.referencePoint ? [step.referencePoint] : []) ?? [] }}
             roles={combining ? { kept: transformBody, tools: (bodyTool.tools ?? []).filter((tool) => tool !== transformBody), operation: bodyTool.operation ?? 'join' }
