@@ -3752,6 +3752,8 @@ fn face_edit_fields(kind: &Value) -> Option<&'static [&'static str]> {
             "flip",
             "horizontal",
             "vertical",
+            "moving_horizontal",
+            "moving_vertical",
             "horizontal_gap",
             "vertical_gap",
             "u",

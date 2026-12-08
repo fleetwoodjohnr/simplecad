@@ -309,6 +309,9 @@ export interface StackSettings {
   vertical: 'bottom' | 'center' | 'top'
   horizontalGap: number
   verticalGap: number
+  /** The moving parts' own side that goes to `horizontal` / `vertical`; unset, the same side. */
+  movingHorizontal?: 'left' | 'center' | 'right'
+  movingVertical?: 'bottom' | 'center' | 'top'
   view?: ViewFrame
 }
 export type LineUpReference = 'all' | 'first' | 'last'
@@ -914,6 +917,8 @@ function isStackSettings(value: unknown): value is StackSettings {
   const s = value as Partial<StackSettings>
   return ['stack', 'center', 'concentric'].includes(s.operation ?? '') && typeof s.flip === 'boolean' &&
     ['left', 'center', 'right'].includes(s.horizontal ?? '') && ['bottom', 'center', 'top'].includes(s.vertical ?? '') &&
+    (s.movingHorizontal === undefined || ['left', 'center', 'right'].includes(s.movingHorizontal)) &&
+    (s.movingVertical === undefined || ['bottom', 'center', 'top'].includes(s.movingVertical)) &&
     [s.offset, s.rotation, s.horizontalGap, s.verticalGap].every((n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1e9) &&
     (s.view === undefined || isViewFrame(s.view))
 }

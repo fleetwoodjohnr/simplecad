@@ -5,7 +5,7 @@ import type { Spots } from './jointSpots'
 const labels: Record<string, string> = {
   dx: 'Move X', dy: 'Move Y', dz: 'Move Z', rx: 'Turn about X (°)', ry: 'Turn about Y (°)', rz: 'Turn about Z (°)', angle: 'Turn (°)',
   distance: 'Distance', offset: 'Offset', rotation: 'Rotation (°)', flip: 'Flip', horizontal: 'Horizontal', vertical: 'Vertical',
-  horizontal_gap: 'Horizontal gap', vertical_gap: 'Vertical gap', u: 'Offset U', v: 'Offset V',
+  horizontal_gap: 'Horizontal gap', vertical_gap: 'Vertical gap', moving_horizontal: 'Moving part, across', moving_vertical: 'Moving part, up and down', u: 'Offset U', v: 'Offset V',
   clearance: 'Clearance', knuckles: 'Knuckles', knuckle_od: 'Knuckle diameter', pin: 'Pin diameter', length: 'Length (0 = whole edge)',
   axial_clearance: 'Gap between knuckles', open_max: 'Opens to (°)', stop: 'Stop at the limit', flex: 'Strip thickness',
   flex_length: 'Bending length', size: 'Size', retention: 'Retention', material: 'Material', depth_clearance: 'Depth clearance',
@@ -24,6 +24,7 @@ const choicesFor: Record<string, Record<string, string[]>> = { threaded_connecti
 const toggles = ['flip', 'stop', 'left_hand', 'resize', 'counterbore']
 /** Settings that are a choice rather than an expression. */
 const choices: Record<string, string[]> = { horizontal: ['left', 'center', 'right'], vertical: ['bottom', 'center', 'top'],
+  moving_horizontal: ['left', 'center', 'right'], moving_vertical: ['bottom', 'center', 'top'],
   clearance: ['snug', 'sliding', 'loose', 'press'], size: ['small', 'medium', 'large'], retention: ['easy', 'standard', 'firm'],
   screw: ['M2', 'M2.5', 'M3', 'M4'], turn: ['0', '90', '180', '270'],
   material: ['pla', 'petg'] }

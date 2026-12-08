@@ -609,6 +609,9 @@ pub struct StackRequest {
     pub vertical: String,
     pub horizontal_gap: f64,
     pub vertical_gap: f64,
+    /// The moving parts' own side that goes to `horizontal` / `vertical`; unset, the same side.
+    pub moving_horizontal: Option<String>,
+    pub moving_vertical: Option<String>,
     pub view_direction: Option<Vec<f64>>,
     pub view_up: Option<Vec<f64>>,
 }
@@ -650,6 +653,13 @@ fn stack_inputs(edit: &StackRequest) -> serde_json::Value {
         inputs["vertical"] = serde_json::json!(edit.vertical);
         inputs["horizontal_gap"] = serde_json::json!(expression(edit.horizontal_gap));
         inputs["vertical_gap"] = serde_json::json!(expression(edit.vertical_gap));
+        // Only when chosen, so a placement made the old way saves as before.
+        if let Some(side) = &edit.moving_horizontal {
+            inputs["moving_horizontal"] = serde_json::json!(side);
+        }
+        if let Some(side) = &edit.moving_vertical {
+            inputs["moving_vertical"] = serde_json::json!(side);
+        }
         if let (Some(direction), Some(up)) = (&edit.view_direction, &edit.view_up) {
             inputs["view_direction"] = serde_json::json!(direction);
             inputs["view_up"] = serde_json::json!(up);

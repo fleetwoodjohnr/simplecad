@@ -33,7 +33,7 @@ type HingeType = typeof HINGE_TYPES[number]
 
 export type ActiveTool =
   /** The parts being moved, and the face to set down if the user picked one; without it, it is chosen. */
-  | { type: 'stack'; bodies: number[]; contact?: number }
+  | { type: 'stack'; bodies: number[]; contact?: number; lining?: boolean }
   /** Align works on whatever parts are chosen. */
   | { type: 'lineUp' }
   /** Create shape, or the saved shape History is editing. */

@@ -204,3 +204,69 @@ test('a group whose first member is hidden stacks whole: the hidden part goes al
   expect(after[2][2]).toBeCloseTo(after[0][5], 4)
   await expect(errors(page)).toHaveCount(0)
 })
+
+const close = (a: number, b: number) => Math.abs(a - b) < 1e-4
+
+test('Beside or On top, and which point of the moving part lines up: its far side to the face\'s near edge', { tag: '@viewport' }, async () => {
+  const { page } = await twoParts()
+  const onTop = await partAt(page, 0)
+  await part(page, 'Box2').click()
+  await command(page, 'Stack & Place')
+  await page.mouse.click(...onTop)
+  await expect(moves(page)).toHaveText('Moving Box2 onto Box · Top')
+  const direction = panel(page).getByRole('radiogroup', { name: 'Stack direction' })
+  await expect(direction.getByRole('radio', { name: 'On top' })).toHaveAttribute('aria-checked', 'true')
+  // Beside: Box's side that faces Box2 (Box2 is along +X).
+  await direction.getByRole('radio', { name: 'Beside' }).click()
+  await expect(moves(page)).toHaveText('Moving Box2 onto Box · Right')
+  await expect(direction.getByRole('radio', { name: 'Beside' })).toHaveAttribute('aria-checked', 'true')
+  await direction.getByRole('radio', { name: 'On top' }).click()
+  await expect(moves(page)).toHaveText('Moving Box2 onto Box · Top')
+
+  // The face's left edge, Box2's right side on it: Box2 hangs off that edge, centred along the other way.
+  await panel(page).getByRole('radiogroup', { name: 'Where on the face' }).getByRole('radio', { name: 'left', exact: true }).click()
+  const own = panel(page).getByRole('radiogroup', { name: "Moving part's point" })
+  // Until chosen, the moving part's point follows the face's.
+  await expect(own.getByRole('radio', { name: 'left', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await own.getByRole('radio', { name: 'right', exact: true }).click()
+  await expect(panel(page).getByRole('button', { name: 'Same' })).toBeVisible()
+  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
+  await place(page).click()
+  await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Stack'])
+  const [box, box2] = (await extents(page, [0, 1])) as number[][]
+  expect(box2[2]).toBeCloseTo(box[5], 4)
+  const flushX = close(box2[3], box[0]) || close(box2[0], box[3])
+  const flushY = close(box2[4], box[1]) || close(box2[1], box[4])
+  expect(flushX !== flushY, `Box2 ${box2} flush against one edge of Box ${box}`).toBe(true)
+  const centredX = close(box2[0] + box2[3], box[0] + box[3])
+  const centredY = close(box2[1] + box2[4], box[1] + box[4])
+  expect(flushX ? centredY : centredX, 'and centred the other way').toBe(true)
+  await expect(errors(page)).toHaveCount(0)
+})
+
+test('line up with a click: the moving part\'s middle goes to the face of another part that was picked', { tag: '@viewport' }, async () => {
+  const { page } = await twoParts()
+  // A third box at x -40..-20: its Right face (x -20) is what Box2 lines up with.
+  await addBox(page, '-40')
+  await clearSelection(page)
+  const onTop = await partAt(page, 0)
+  await part(page, 'Box2').click()
+  await command(page, 'Stack & Place')
+  await page.mouse.click(...onTop)
+  await expect(moves(page)).toHaveText('Moving Box2 onto Box · Top')
+  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
+  const lineUp = panel(page).getByRole('button', { name: 'Line up with a click' })
+  await lineUp.click()
+  await expect(lineUp).toHaveAttribute('aria-pressed', 'true')
+  await page.getByLabel('Planar face').selectOption({ label: 'Box3 · Right · 200 mm²' })
+  await expect(lineUp).toHaveAttribute('aria-pressed', 'false')
+  // Still onto Box's top: the pick lined up, it did not change the target.
+  await expect(moves(page)).toHaveText('Moving Box2 onto Box · Top')
+  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
+  await place(page).click()
+  await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Box3', 'Move2', 'Stack'])
+  const [box, box2] = (await extents(page, [0, 1])) as number[][]
+  expect((box2[0] + box2[3]) / 2).toBeCloseTo(-20, 4)
+  expect((box2[1] + box2[4]) / 2).toBeCloseTo((box[1] + box[4]) / 2, 4)
+  await expect(errors(page)).toHaveCount(0)
+})

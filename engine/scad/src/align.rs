@@ -709,6 +709,9 @@ fn solve_faces(
     let placement_mode = text(input("placement_mode"), "anchor");
     let horizontal = text(input("horizontal"), "center");
     let vertical = text(input("vertical"), "center");
+    // Which side of the moving parts goes to the face's chosen side; saved before 0.10, the same side.
+    let moving_horizontal = text(input("moving_horizontal"), &horizontal);
+    let moving_vertical = text(input("moving_vertical"), &vertical);
     let horizontal_gap = value("horizontal_gap")?;
     let vertical_gap = value("vertical_gap")?;
     let rotation = ctx.value("rotation", 0.0, Dimension::Angle)?;
@@ -809,8 +812,12 @@ fn solve_faces(
             vector(input("target_u"))?,
             vector(input("target_normal"))?,
         )?;
-        if !["left", "center", "right"].contains(&horizontal.as_str())
-            || !["bottom", "center", "top"].contains(&vertical.as_str())
+        if ![&horizontal, &moving_horizontal]
+            .iter()
+            .all(|side| ["left", "center", "right"].contains(&side.as_str()))
+            || ![&vertical, &moving_vertical]
+                .iter()
+                .all(|side| ["bottom", "center", "top"].contains(&side.as_str()))
         {
             return Err(failed("Choose a valid face side for placement."));
         }
@@ -826,13 +833,34 @@ fn solve_faces(
             );
         }
         let (moving_u, moving_v) = spans;
-        let coordinate = |target: (f64, f64), object: (f64, f64), side: &str, gap: f64| match side {
-            "left" | "bottom" => target.0 + gap - object.0,
-            "right" | "top" => target.1 - gap - object.1,
-            _ => (target.0 + target.1) / 2.0 - (object.0 + object.1) / 2.0 + gap,
-        };
-        let cu = coordinate(frame.x_bounds, moving_u, &horizontal, horizontal_gap);
-        let cv = coordinate(frame.y_bounds, moving_v, &vertical, vertical_gap);
+        // The face's chosen side (a gap in from it), less where the moving parts' chosen side sits.
+        let coordinate =
+            |target: (f64, f64), object: (f64, f64), side: &str, own: &str, gap: f64| {
+                let to = match side {
+                    "left" | "bottom" => target.0 + gap,
+                    "right" | "top" => target.1 - gap,
+                    _ => (target.0 + target.1) / 2.0 + gap,
+                };
+                to - match own {
+                    "left" | "bottom" => object.0,
+                    "right" | "top" => object.1,
+                    _ => (object.0 + object.1) / 2.0,
+                }
+            };
+        let cu = coordinate(
+            frame.x_bounds,
+            moving_u,
+            &horizontal,
+            &moving_horizontal,
+            horizontal_gap,
+        );
+        let cv = coordinate(
+            frame.y_bounds,
+            moving_v,
+            &vertical,
+            &moving_vertical,
+            vertical_gap,
+        );
         let rotate = seating_rotation(moving, target.normal, flip, rotation, operation == "stack")?;
         let destination = frame.point(cu, cv, offset);
         let shift = translation(sub(destination, moving.center));
@@ -1277,5 +1305,60 @@ mod tests {
         );
         let min_x = |shape| occt::bounds(shape).unwrap()[0];
         assert!((min_x(&placed) - min_x(&target)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_moving_parts_own_side_can_differ_from_the_faces() {
+        let target = occt::make_box(40.0, 30.0, 20.0).unwrap();
+        let moving = occt::make_box(10.0, 8.0, 5.0).unwrap();
+        let mut model = Model::new_box(occt::write_brep(&target).unwrap()).unwrap();
+        model
+            .add_primitive(
+                "box",
+                "Box",
+                json!({ "width": "10", "depth": "8", "height": "5" }),
+                occt::write_brep(&moving).unwrap(),
+            )
+            .unwrap();
+        let pick = |shape: &occt::Shape, sign| {
+            occt::faces(shape)
+                .unwrap()
+                .iter()
+                .position(|face| face.planar && face.normal[2] * sign > 0.99)
+                .unwrap() as u32
+        };
+        let x = |settings| {
+            let (placed, _) = place(
+                &mut model.clone(),
+                PickedFace {
+                    name: "Box2",
+                    shape: &moving,
+                    index: pick(&moving, -1.0),
+                },
+                PickedFace {
+                    name: "Box",
+                    shape: &target,
+                    index: pick(&target, 1.0),
+                },
+                settings,
+            )
+            .unwrap();
+            let b = occt::bounds(&placed).unwrap();
+            (b[0], b[3])
+        };
+        let base =
+            json!({ "operation": "stack", "placement_mode": "edge_gap", "horizontal": "left" });
+        let with = |own: &str| {
+            let mut settings = base.clone();
+            settings["moving_horizontal"] = json!(own);
+            settings
+        };
+        // Unset is the face's own side: the part's left on the face's left (x 0), as before.
+        assert!((x(base.clone()).0).abs() < 1e-6);
+        assert!((x(with("left")).0).abs() < 1e-6);
+        // Its right side, then its middle, on the face's left edge.
+        assert!((x(with("right")).1).abs() < 1e-6);
+        let (low, high) = x(with("center"));
+        assert!(((low + high) / 2.0).abs() < 1e-6);
     }
 }

@@ -18,7 +18,7 @@ const SIDES: { side: string; normal: Vec3; at: [number, number] }[] = [
 ]
 
 /** Horizontal and vertical as one of the nine places on a face, and back. */
-const anchorOf = ({ horizontal: h, vertical: v }: StackSettings): Anchor =>
+const anchorOf = ({ horizontal: h, vertical: v }: Pick<StackSettings, 'horizontal' | 'vertical'>): Anchor =>
   (h === 'center' && v === 'center' ? 'center' : v === 'center' ? h : h === 'center' ? v : `${v}_${h}`) as Anchor
 const sidesOf = (anchor: Anchor): Pick<StackSettings, 'horizontal' | 'vertical'> => {
   const [first, second] = anchor.split('_')
@@ -57,6 +57,43 @@ export function stackFace(faces: FaceInfo[], body: number, moving: number[]) {
   return faceFacing(faces, body, to.map((value, i) => (value - from[i]) / length) as Vec3, true)
 }
 
+/** The side of `body` facing the moving parts across the ground (a wall, not its top or bottom). */
+export function besideFace(faces: FaceInfo[], body: number, moving: number[]) {
+  const middle = (bodies: number[]) => {
+    const own = faces.filter((face) => bodies.includes(face.body))
+    const area = own.reduce((total, face) => total + face.area, 0) || 1
+    return [0, 1, 2].map((i) => own.reduce((total, face) => total + face.center[i] * face.area, 0) / area) as Vec3
+  }
+  const [from, to] = [middle([body]), middle(moving)]
+  const flat: Vec3 = [to[0] - from[0], to[1] - from[1], 0]
+  const length = Math.hypot(...flat)
+  const toward: Vec3 = length > 1e-9 ? [flat[0] / length, flat[1] / length, 0] : [1, 0, 0]
+  let best: number | undefined
+  faces.forEach((face, i) => {
+    if (face.body !== body || !face.planar || Math.abs(face.normal[2]) > 0.1) return
+    if (best === undefined || along(face.normal, toward) > along(faces[best].normal, toward) + 1e-6) best = i
+  })
+  return best
+}
+
+/** The moving parts' own sides: chosen, or the face's when not. */
+export const ownSides = (settings: StackSettings) =>
+  ({ horizontal: settings.movingHorizontal ?? settings.horizontal, vertical: settings.movingVertical ?? settings.vertical })
+
+/** The gaps that put the moving parts' chosen point on what was clicked at `point`: a wall facing across the face
+ * sets the across gap, one facing up it the up gap, anything else both, at the click. */
+export function lineUpTo(note: PlacementNote, settings: StackSettings, clicked: Pick<FaceInfo, 'planar' | 'normal'>, point: Vec3): StackSettings {
+  const at = [0, 1, 2].map((i) => point[i] - note.center[i]) as Vec3
+  const [pu, pv] = [along(at, note.u), along(at, note.v)]
+  const [nu, nv] = [Math.abs(along(clicked.normal, note.u)), Math.abs(along(clicked.normal, note.v))]
+  const [setU, setV] = clicked.planar && nu > 0.9 ? [true, false] : clicked.planar && nv > 0.9 ? [false, true] : [true, true]
+  const own = ownSides(settings)
+  const round = (value: number) => Math.round(value * 1e6) / 1e6
+  return { ...settings,
+    ...(setU ? { horizontalGap: round(sideGap(settings.horizontal, own.horizontal, pu - sideOf(own.horizontal, note.part_u), note.face_u, note.part_u)) } : {}),
+    ...(setV ? { verticalGap: round(sideGap(settings.vertical, own.vertical, pv - sideOf(own.vertical, note.part_v), note.face_v, note.part_v)) } : {}) }
+}
+
 /** "Box2", "Box2 and Box3", "Box2, Box3 and 2 more". */
 const listed = (names: string[]) => names.length <= 2 ? names.join(' and ') : `${names[0]}, ${names[1]} and ${names.length - 2} more`
 
@@ -86,7 +123,7 @@ const placements: { value: StackSettings['operation']; label: string; title: str
   { value: 'concentric', label: 'Concentric', title: 'Line up round faces on one axis' }
 ]
 
-export function StackPanel({ faces, names, moving, target, onTarget, contact, chosen, onAutomatic, settings, onSettings, busy, canPlace, onPlace, onCancel }: {
+export function StackPanel({ faces, names, moving, target, onTarget, contact, chosen, onAutomatic, settings, onSettings, busy, canPlace, onPlace, onCancel, lining, onLining }: {
   faces: FaceInfo[]
   /** Part names by index. */
   names: string[]
@@ -105,9 +142,17 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
   canPlace: boolean
   onPlace: () => void
   onCancel: () => void
+  /** Waiting for a click in the view to line up with; undefined while it can't (no placement shown yet). */
+  lining?: boolean
+  onLining: (on: boolean) => void
 }) {
   const onto = target === undefined ? undefined : faces[target]
   const sides = onto ? SIDES.map((entry) => ({ ...entry, face: faceFacing(faces, onto.body, entry.normal) })) : []
+  const top = sides[0]?.face
+  const beside = onto && moving.length ? besideFace(faces, onto.body, moving) : undefined
+  const direction = onto && onto.normal[2] > 0.99 ? 'top' : onto && Math.abs(onto.normal[2]) < 0.1 ? 'beside' : 'other'
+  const own = ownSides(settings)
+  const linked = settings.movingHorizontal === undefined && settings.movingVertical === undefined
   const down = contact === undefined ? undefined : faces[contact]
   const named = (face: FaceInfo) => `${names[face.body]} · ${sideName(face)}`
   return (
@@ -120,6 +165,12 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
         <Segmented label="Placement" value={settings.operation} onChange={(operation) => onSettings({ ...settings, operation })}
           options={placements} />
       </div>
+      {onto && settings.operation !== 'concentric' && <div className="grid gap-1">Direction
+        <Segmented label="Stack direction" value={direction}
+          onChange={(next) => { const face = next === 'top' ? top : beside; if (face !== undefined && face !== target) onTarget(face) }}
+          options={[{ value: 'beside', label: 'Beside', title: 'Next to the part: its side facing the moving part (or click a side)' },
+            { value: 'top', label: 'On top', title: 'On the part\'s top face (or click another face)' }]} />
+      </div>}
       {onto && settings.operation !== 'concentric' && <div className="flex flex-wrap items-start gap-3">
         <div className="grid gap-1">Side
           {/* The target part's cube laid out flat, so all six sides show: a click on one stacks onto it. */}
@@ -138,10 +189,28 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
           <AnchorGrid label="Where on the face" value={anchorOf(settings)} disabled={busy}
             onChange={(anchor) => onSettings({ ...settings, ...sidesOf(anchor), horizontalGap: 0, verticalGap: 0 })} />
         </div>
+        <div className="grid gap-1">
+          <span className="flex items-baseline gap-1.5">Moving part's point
+            {!linked && <button type="button" className="text-[11px] text-accent-ink underline" disabled={busy}
+              onClick={() => onSettings({ ...settings, movingHorizontal: undefined, movingVertical: undefined, horizontalGap: 0, verticalGap: 0 })}>Same</button>}
+          </span>
+          {/* Which of the moving part's edges (or its middle) goes on the place chosen on the face; until chosen,
+              the same as the face's. */}
+          <AnchorGrid label="Moving part's point" value={anchorOf(own)} disabled={busy}
+            onChange={(anchor) => {
+              const sides = sidesOf(anchor)
+              onSettings({ ...settings, movingHorizontal: sides.horizontal, movingVertical: sides.vertical, horizontalGap: 0, verticalGap: 0 })
+            }} />
+        </div>
       </div>}
       {onto && settings.operation !== 'concentric' && <div className="grid grid-cols-2 gap-2">
         {number(settings, onSettings, 'horizontalGap', 'Horizontal gap')}
         {number(settings, onSettings, 'verticalGap', 'Vertical gap')}
+      </div>}
+      {onto && settings.operation !== 'concentric' && <div className="flex items-center gap-2">
+        <Btn size="sm" variant={lining ? 'primary' : 'secondary'} disabled={busy || lining === undefined} aria-pressed={!!lining}
+          onClick={() => onLining(!lining)}>Line up with a click</Btn>
+        {lining && <span className="text-text-2">Click a face of another part: the moving part's point lines up with it.</span>}
       </div>}
       {down && <p className="text-text-2">Setting down {named(down)}{chosen ? '' : ' (chosen for you)'}.
         {chosen && <> <button type="button" className="underline" disabled={busy} onClick={onAutomatic}>Choose for me</button></>}
@@ -162,28 +231,31 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
 // Stack & Place by face edges (0.2.0's Align guides): the placed part drags on the target face with its arrows and
 // the magnets, letting go sets the two gaps, and lines from the face's chosen edges to the part show them.
 
-/** The gap a side keeps when the part's mounting face's centre is at `at` (the engine's rule, the other way round). */
-const sideGap = (side: string, at: number, face: [number, number], part: [number, number]) =>
-  side === 'left' || side === 'bottom' ? at + part[0] - face[0]
-    : side === 'right' || side === 'top' ? face[1] - at - part[1]
-    : at - ((face[0] + face[1]) / 2 - (part[0] + part[1]) / 2)
+/** Where a side is in a span: its low end, high end or middle. */
+const sideOf = (side: string, span: [number, number]) =>
+  side === 'left' || side === 'bottom' ? span[0] : side === 'right' || side === 'top' ? span[1] : (span[0] + span[1]) / 2
+
+/** The gap the face's `side` keeps when the part's mounting face's centre is at `at` and the part's `own` side is what
+ * lines up with it (the engine's rule, the other way round). */
+function sideGap(side: string, own: string, at: number, face: [number, number], part: [number, number]) {
+  const placed = at + sideOf(own, part)
+  return side === 'right' || side === 'top' ? face[1] - placed : placed - sideOf(side, face)
+}
 
 export function stackGuidesOf(placeNote: PlacementNote, stackSettings: StackSettings, unit: DisplayUnit) {
   const onFace = (u: number, v: number): Vec3 =>
     [0, 1, 2].map((i) => placeNote.center[i] + placeNote.u[i] * u + placeNote.v[i] * v + placeNote.normal[i] * 0.05) as Vec3
   const { at: [cu, cv], face_u: fu, face_v: fv, part_u: pu, part_v: pv } = placeNote
-  const end = (side: string, face: [number, number], part: [number, number], at: number) =>
-    side === 'left' || side === 'bottom' ? [face[0], at + part[0]] : side === 'right' || side === 'top' ? [face[1], at + part[1]]
-      : [(face[0] + face[1]) / 2, at + (part[0] + part[1]) / 2]
-  const [u0, u1] = end(stackSettings.horizontal, fu, pu, cu)
-  const [v0, v1] = end(stackSettings.vertical, fv, pv, cv)
+  const own = ownSides(stackSettings)
+  const [u0, u1] = [sideOf(stackSettings.horizontal, fu), cu + sideOf(own.horizontal, pu)]
+  const [v0, v1] = [sideOf(stackSettings.vertical, fv), cv + sideOf(own.vertical, pv)]
   const name = (side: string) => side === 'center' ? 'Centre' : side[0].toUpperCase() + side.slice(1)
   const mm = (value: number) => `${format.format(displayLength(value, unit))} ${unit}`
   return {
     lines: [[onFace(u0, cv), onFace(u1, cv)], [onFace(cu, v0), onFace(cu, v1)]],
     labels: [
-      { at: onFace((u0 + u1) / 2, cv), text: `${name(stackSettings.horizontal)} ${mm(sideGap(stackSettings.horizontal, cu, fu, pu))}` },
-      { at: onFace(cu, (v0 + v1) / 2), text: `${name(stackSettings.vertical)} ${mm(sideGap(stackSettings.vertical, cv, fv, pv))}` }
+      { at: onFace((u0 + u1) / 2, cv), text: `${name(stackSettings.horizontal)} ${mm(sideGap(stackSettings.horizontal, own.horizontal, cu, fu, pu))}` },
+      { at: onFace(cu, (v0 + v1) / 2), text: `${name(stackSettings.vertical)} ${mm(sideGap(stackSettings.vertical, own.vertical, cv, fv, pv))}` }
     ]
   }
 }
@@ -203,8 +275,8 @@ export function stackDragOf(placeNote: PlacementNote, moving: number[], names: s
       const [cu, cv] = [placeNote.at[0] + along(placeNote.u), placeNote.at[1] + along(placeNote.v)]
       const round = (value: number) => Math.round(value * 1e6) / 1e6
       setStackSettings((settings) => ({ ...settings,
-        horizontalGap: round(sideGap(settings.horizontal, cu, placeNote.face_u, placeNote.part_u)),
-        verticalGap: round(sideGap(settings.vertical, cv, placeNote.face_v, placeNote.part_v)) }))
+        horizontalGap: round(sideGap(settings.horizontal, ownSides(settings).horizontal, cu, placeNote.face_u, placeNote.part_u)),
+        verticalGap: round(sideGap(settings.vertical, ownSides(settings).vertical, cv, placeNote.face_v, placeNote.part_v)) }))
     }
   }
 }

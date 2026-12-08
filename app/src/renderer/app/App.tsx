@@ -48,7 +48,7 @@ import { StartScreen } from './StartScreen'
 import { usePreferences, useTheme } from './preferences'
 import { blocksPull, blocksStack, keptOnRestart, keptOnSelect, leavesIdle, toolOf, type ActiveTool, type ProfileTool, type ToolOf, type ToolType } from './activeTool'
 import { faceLabel, format, pickKey, pointReadings, sketchPlane, facesMeet } from './describe'
-import { defaultStack, StackPanel, stackDragOf, stackFace, stackGuidesOf } from './StackTool'
+import { defaultStack, lineUpTo, StackPanel, stackDragOf, stackFace, stackGuidesOf } from './StackTool'
 import { useNudge } from './useNudge'
 import { useShortcuts } from './useShortcuts'
 import { useProjectFiles } from './useProjectFiles'
@@ -980,9 +980,18 @@ export function App() {
   /** While Stack is open, a face of a moving part is the one to set down; any other is where to put them. Opened with
    * nothing chosen, the first part clicked is the one that moves; Ctrl or Shift adds a part to those moving, or takes it
    * away again. */
-  const pickStackFace = (face: number, adding = false) => {
+  const pickStackFace = (face: number, adding = false, point?: Vec3) => {
     if (!stackTool || !model) return
     const body = model.shape.faces[face].body
+    // Line up with a click: the gaps put the moving part's chosen point on the face clicked.
+    const note = preview?.placement
+    // Picked from the face list (no click point), the face's centre.
+    if (stackTool.lining && note && !stackTool.bodies.includes(body)) {
+      const at = point ?? model.shape.faces[face].center
+      setStackSettings((settings) => lineUpTo(note, settings, model.shape.faces[face], at))
+      setTool({ ...stackTool, lining: false })
+      return
+    }
     if (!stackTool.bodies.length || (adding && body !== targetBody)) {
       toggleMoving(partOf(body), stackTool.bodies.length > 0)
       return
@@ -2008,6 +2017,7 @@ export function App() {
               onAutomatic={() => { setPreview(undefined); setTool({ type: 'stack', bodies: stackTool.bodies }) }}
               settings={stackSettings} onSettings={setStackSettings} busy={busy} canPlace={canPlace}
               onPlace={() => { if (canPlace) mutate(() => applyStack(revision, placement)) }}
+              lining={placeNote ? !!stackTool.lining : undefined} onLining={(lining) => setTool({ ...stackTool, lining })}
               onCancel={() => { cancelPlacement(); setError('') }} />}
             {model && transformKind && revision !== undefined && <TransformPanel key={transformKind}
               kind={transformKind} body={transformBody} bodies={model.bodies} busy={busy}
@@ -2403,7 +2413,7 @@ export function App() {
                   setTransformBody(model.shape.faces[face]?.body)
                 }
               } else if (!stack) clickPart(face, point, !!adding || lineUp)
-              else if (face !== undefined) pickStackFace(face, !!adding)
+              else if (face !== undefined) pickStackFace(face, !!adding, point)
             }}
             onDrag={(next, commit) => {
               setDistance(String(next))
