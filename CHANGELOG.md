@@ -3,7 +3,7 @@
 Each version's section is the GitHub release's notes, and what the in-app
 updater shows (`scripts/release_notes.py`).
 
-## 0.10.0 (unreleased)
+## 0.10.0 (2026-12-08)
 
 A new look, magnets that land where they should, and parts that fit what you
 imported. Projects from 0.9.0 open and edit in 0.10.0 unchanged, and 0.9.0
