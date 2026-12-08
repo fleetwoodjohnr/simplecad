@@ -163,12 +163,14 @@ for (const [name, zoom, stride, shape] of [
     await expect(move).toHaveCount(0)
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Fit view' }).click()
+    // Chosen before zooming: far out in an 800 x 600 window the part is a few pixels across, and a click lands on an edge.
+    await page.mouse.click(...await partAt(page, 1))
+    await expect(view).toHaveAttribute('data-handles', /"x"/)
     const box = (await view.boundingBox())!
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     for (let i = 0; i < Math.abs(zoom); i++) await page.mouse.wheel(0, zoom > 0 ? 100 : -100)
     await page.waitForTimeout(300)
     const [px, py] = await partAt(page, 1)
-    await page.mouse.click(px, py)
     await expect(view).toHaveAttribute('data-handles', /"x"/)
     await page.waitForTimeout(200)
     const [hx, hy] = JSON.parse((await view.getAttribute('data-handles'))!).x as [number, number]
