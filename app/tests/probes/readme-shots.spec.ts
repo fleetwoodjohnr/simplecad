@@ -46,6 +46,14 @@ test('start: an empty project offers new, open, import and recent projects', asy
   await shot(page, 'start')
 })
 
+test('controls: Settings > Controls, every shortcut and mouse button', async () => {
+  const { page } = await launch()
+  await page.getByRole('button', { name: 'File', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Settings', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Settings' }).getByRole('radio', { name: 'Controls' }).click()
+  await shot(page, 'controls')
+})
+
 test('section: the switch guard cut through, its insides shaded', async () => {
   const { page } = await launch({ empty: true })
   await shape(page, 'switch_guard')

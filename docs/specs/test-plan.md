@@ -1878,8 +1878,8 @@ the app. Added with the installed 0.9.0 engine, so 0.9.0 opens and edits it:
   PNGs and their probe are gone. `shapeIcons.test.ts`: every icon has faces and lines and a finite box, and a box's
   top is its lightest face; the gallery's kinds are typed to the icons', so a shape without one does not compile.
   Looked at in both themes at 56 px. First done as 192 px renders (`d9be333`), which this replaces.
-- **Windows:** the rail fits exactly at 1024x700 (546 of 546 px) and 800x600 (504 of 504) with a thinner margin there
-  (`rail.spec.ts`). Layout, colour and view specs: 102 of 103 at 1600x1000 (my Phase 5 test read the tile's removed
+- **Windows:** the rail sizes to its tools and fits with room to spare: 69 px below it at 1024x700 and 11 px at
+  800x600, with a thinner margin on windows up to 780 px high (`rail.spec.ts`). Layout, colour and view specs: 102 of 103 at 1600x1000 (my Phase 5 test read the tile's removed
   `title`; now its text), 49 of 49 at 1024x700, 48 of 49 at 800x600 (the click above); both fixed and rerun.
 - **README pictures** retaken (`readme-shots.spec.ts`, 11 of 11, looked at).
 
