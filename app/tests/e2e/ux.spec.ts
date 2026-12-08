@@ -1278,6 +1278,9 @@ test('Thread is dimmed on a ball and on a flat face, and says why', { tag: '@vie
   // In command search it is dimmed too.
   await expect(await searchCommand(page, 'Thread')).toBeDisabled()
   await page.keyboard.press('Escape')
+  // Face Texture too: it takes a flat face or a cylinder, so on a ball it would only fail.
+  await expect(await searchCommand(page, 'Face Texture')).toBeDisabled()
+  await page.keyboard.press('Escape')
   // A flat face: not a thing to thread either (the bar does not even list it there).
   await tools.getByRole('button', { name: 'Shape', exact: true }).click()
   await pickShape(shape, 'box')

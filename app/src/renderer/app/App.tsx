@@ -1416,7 +1416,9 @@ export function App() {
     combine: { enabled: canTransform && model.bodies.filter((body) => body.visible && !body.empty).length > 1,
       hint: 'Show two bodies first', run: () => openBodyTool('boolean') },
     text: { enabled: canUseFaceTool, hint: waitHint, run: () => openFaceTool('text') },
-    faceTexture: { enabled: canUseFaceTool, hint: waitHint, run: () => openFaceTool('face_texture') },
+    // A texture goes on a flat face or a cylinder: a ball, cone or freeform face would only fail.
+    faceTexture: { enabled: canUseFaceTool && (selectedFace === undefined || selectedFace.planar || onCylinder),
+      hint: canUseFaceTool ? 'Choose a flat face or a round side' : waitHint, run: () => openFaceTool('face_texture') },
     settings: { enabled: preferencesLoaded, run: () => setSettingsOpen('general') },
     printCheck: { enabled: !!model, hint: 'Wait for the engine', run: () => setPrintCheck(true) },
     fitClearance: { enabled: true, run: () => setFitPanel(true) },

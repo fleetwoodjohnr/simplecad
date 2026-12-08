@@ -1,6 +1,6 @@
 // Face textures: one step can cover several faces, and a textured face leads back to its step to edit or remove.
 import type { Page } from '@playwright/test'
-import { addBox, command, errors, expect, launch, test } from './helpers'
+import { addBox, clearSelection, command, errors, expect, launch, partAt, test, viewAll } from './helpers'
 
 const status = (page: Page) => page.getByTestId('engine-status')
 const history = (page: Page) => page.getByRole('list', { name: 'Model history' }).locator('li')
@@ -123,3 +123,49 @@ test('the other faces ticked are the chosen part\'s own, on a second part too, a
   await expect(errors(page)).toHaveCount(0)
 })
 
+
+/** How much the shade varies (standard deviation of luminance, 0-255) in a square of the view around (x, y): the
+ * screenshot decoded by the page itself. */
+async function contrastAround(page: Page, x: number, y: number, half = 40) {
+  const png = (await page.screenshot({ clip: { x: x - half, y: y - half, width: half * 2, height: half * 2 } })).toString('base64')
+  return page.evaluate(async (data) => {
+    const image = new Image()
+    image.src = `data:image/png;base64,${data}`
+    await image.decode()
+    const canvas = new OffscreenCanvas(image.width, image.height)
+    const context = canvas.getContext('2d')!
+    context.drawImage(image, 0, 0)
+    const { data: pixels } = context.getImageData(0, 0, image.width, image.height)
+    const values: number[] = []
+    for (let i = 0; i < pixels.length; i += 4) values.push(0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2])
+    const mean = values.reduce((a, b) => a + b, 0) / values.length
+    return Math.sqrt(values.reduce((a, b) => a + (b - mean) ** 2, 0) / values.length)
+  }, png)
+}
+
+// "No visible pattern": the Solid view draws no edges, and one light at the eye shaded a texture's raised tops and
+// walls like the face around them. The pattern has to show as shading on its own.
+test('a texture shows in the Solid view, without edges', { tag: '@viewport' }, async () => {
+  const { page } = await launch()
+  await expect(status(page)).toContainText('24000 mm³')
+  await viewAll(page).choose('Solid')
+  await page.getByRole('button', { name: 'Fit view' }).click()
+  const [x, y] = await partAt(page, 0)
+  // The top's middle, away from the pull handle beside the published point.
+  const at: [number, number] = [x - 20, y]
+  const before = await contrastAround(page, ...at)
+  await page.getByLabel('Planar face').selectOption({ label: 'Top · 1200 mm²' })
+  await command(page, 'Face Texture')
+  const panel = page.getByRole('form', { name: 'Face Texture settings' })
+  await panel.getByLabel('Pattern').selectOption('grid')
+  await expect(status(page)).toHaveAttribute('data-preview', 'shown')
+  await panel.getByRole('button', { name: 'Apply' }).click()
+  await expect(panel).toHaveCount(0)
+  await clearSelection(page)
+  await page.waitForTimeout(300)
+  const after = await contrastAround(page, ...at)
+  expect(before).toBeLessThan(3)
+  // About 15 now; 3.9 with the single light at the eye.
+  expect(after, `contrast before ${before.toFixed(2)}, after ${after.toFixed(2)}`).toBeGreaterThan(before + 8)
+  await expect(errors(page)).toHaveCount(0)
+})

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import {
-  AmbientLight, AxesHelper, BackSide, Box3, BufferGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, GridHelper, LineBasicMaterial, LineSegments,
+  AmbientLight, AxesHelper, HemisphereLight, BackSide, Box3, BufferGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, GridHelper, LineBasicMaterial, LineSegments,
   MOUSE, Material, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, Plane, PlaneGeometry, Quaternion, Raycaster, Scene,
   Vector2, Vector3, WebGLRenderer
 } from 'three'
@@ -165,9 +165,16 @@ export function Viewport(props: Props) {
     canvas.setAttribute('aria-label', '3D view')
     canvas.setAttribute('aria-busy', 'true')
     const scene = new Scene()
-    scene.add(new AmbientLight(0xffffff, 1.2))
-    const light = new DirectionalLight(0xffffff, 2.2)
-    scene.add(light)
+    // Faces told apart by which way they face: a sky above and a ground below (tops light, walls mid, undersides dark),
+    // and a key light above and left of the eye that turns with it. One light at the eye lit a top and a front wall
+    // alike from the standard corner, so a texture's raised tops and walls vanished into the face in the Solid view.
+    scene.add(new AmbientLight(0xffffff, 0.45))
+    const sky = new HemisphereLight(0xffffff, 0x7d8596, 1.25)
+    sky.position.set(0, 0, 1)
+    scene.add(sky)
+    const light = new DirectionalLight(0xffffff, 1.5)
+    scene.add(light, light.target)
+    const keyOffset = new Vector3()
     const camera = new PerspectiveCamera(PERSPECTIVE_FOV, 1, 0.1, 10_000)
     camera.up.set(0, 0, 1)
     const controls = new OrbitControls(camera, canvas)
@@ -647,7 +654,12 @@ export function Viewport(props: Props) {
       if (animation) return
       animation = requestAnimationFrame(() => {
         animation = 0
-        light.position.copy(camera.position)
+        // Up and to the left of the eye, by half and a third of the way to what it looks at.
+        const reachToTarget = camera.position.distanceTo(controls.target)
+        keyOffset.setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(0.5 * reachToTarget)
+          .addScaledVector(new Vector3().setFromMatrixColumn(camera.matrixWorld, 0), -0.35 * reachToTarget)
+        light.position.copy(camera.position).add(keyOffset)
+        light.target.position.copy(controls.target)
         // A parallel view is a very narrow one from far away: the parts are never as far as the camera is.
         const reach = camera.position.distanceTo(controls.target)
         const [near, far] = parallelNow ? [Math.max(0.1, reach * 0.05), Math.max(10_000, reach * 4)] : [0.1, 10_000]
