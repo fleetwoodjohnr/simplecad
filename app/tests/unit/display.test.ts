@@ -52,25 +52,25 @@ describe('view settings', () => {
     const AMBER = 0xe8a33a
     const BLUE = 0x3b82f6
 
-    it('is the usual amber on the default grey and on colours far from it', () => {
-      expect(selectionColour([])).toBe(AMBER)
-      expect(selectionColour([undefined])).toBe(AMBER)
-      expect(selectionColour(['#3b82f6'])).toBe(AMBER)
-      expect(selectionColour(['#101010', undefined])).toBe(AMBER)
-    })
-
-    it('turns to blue when the part is amber or nearly', () => {
+    it('is the usual blue on the default colour and on colours far from it', () => {
+      expect(selectionColour([])).toBe(BLUE)
+      expect(selectionColour([undefined])).toBe(BLUE)
       expect(selectionColour(['#e8a33a'])).toBe(BLUE)
-      expect(selectionColour(['#f0b050'])).toBe(BLUE)
+      expect(selectionColour(['#101010', undefined])).toBe(BLUE)
     })
 
-    it('finds a third colour when the parts chosen are amber and blue between them', () => {
+    it('turns to amber when the part is blue or nearly', () => {
+      expect(selectionColour(['#3b82f6'])).toBe(AMBER)
+      expect(selectionColour(['#4a8cf0'])).toBe(AMBER)
+    })
+
+    it('finds a third colour when the parts chosen are blue and amber between them', () => {
       const third = selectionColour(['#e8a33a', '#3b82f6'])
       expect([AMBER, BLUE]).not.toContain(third)
     })
 
     it('always stands well apart from every part chosen', () => {
-      for (const colour of ['#e8a33a', '#3b82f6', '#ffffff', '#000000', '#ff00ff', '#9aa1ab', '#80ff00']) {
+      for (const colour of ['#e8a33a', '#3b82f6', '#ffffff', '#000000', '#ff00ff', '#9aa1ab', '#a9b3c1', '#80ff00']) {
         expect(colourDistance(selectionColour([colour]), colour)).toBeGreaterThan(90)
       }
     })

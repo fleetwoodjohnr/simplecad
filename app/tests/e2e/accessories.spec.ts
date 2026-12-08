@@ -106,11 +106,14 @@ test('a knob cap and a guard fit themselves to a lever clicked in the view, each
   for (const [kind, label, slide, size, on] of [['switch_knob', 'Knob cap', 'X', '4.00 × 3.00', 0], ['switch_guard', 'Switch guard', 'Y', '3.00 × 4.00', 1]] as const) {
     await shapeTool(page).click()
     await pickShape(create(page), kind)
-    await expect(create(page).locator(`[data-kind="${kind}"]`)).toHaveAttribute('title', label)
+    await expect(create(page).locator(`[data-kind="${kind}"]`)).toHaveText(label)
     const fit = create(page).getByRole('group', { name: 'Fit to a switch' })
     await fit.getByRole('button', { name: 'Pick the lever’s end' }).click()
     await expect(fit.getByRole('button', { name: /Click the lever’s end/ })).toHaveAttribute('aria-pressed', 'true')
-    await page.mouse.click(...await partAt(page, on))
+    // The published point itself: nothing is chosen, so no pull handle sits there, and partAt's 20 px aside runs off
+    // a 4 mm box in an 800 x 600 window.
+    const [x, y] = await partAt(page, on)
+    await page.mouse.click(x - 20, y)
     await fit.getByRole('radio', { name: slide }).click()
     await expect(fit).toContainText(`Lever ${size} mm, standing 5.00 mm out.`)
     if (kind === 'switch_knob') {

@@ -73,7 +73,7 @@ export function ToolRail({ actions, shortcuts, active, onClose }: {
   }
   return (
     <div role="toolbar" aria-label="Modeling tools" aria-orientation="vertical"
-      className="flex w-12 shrink-0 flex-col items-center overflow-y-auto overflow-x-hidden border-r border-border bg-panel py-1 [scrollbar-width:thin]">
+      className="m-2 mr-0 flex max-h-[calc(100%-1rem)] w-12 shrink-0 flex-col items-center self-start overflow-y-auto overflow-x-hidden rounded-panel bg-panel py-1.5 shadow-panel [scrollbar-width:thin] [@media(max-height:780px)]:my-1 [@media(max-height:780px)]:max-h-[calc(100%-0.5rem)] [@media(max-height:780px)]:py-0.5">
       {groups.map(({ group, tools, more }) => (
         <div key={group} role="group" aria-label={group} className="flex flex-col items-center border-border [&:not(:first-child)]:mt-1 [&:not(:first-child)]:border-t [&:not(:first-child)]:pt-1">
           {tools.map(tool)}

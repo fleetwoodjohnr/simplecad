@@ -55,7 +55,9 @@ export function pickThrough(bodies: number[], byBody: ViewMode[]) {
 /** How a part looks beyond how it is drawn: its own colour (`#rgb` or `#rrggbb`) and how solid it is, 0.05 to 1. */
 export interface PartLook { color?: string; opacity?: number }
 /** What a part with no colour of its own looks like. */
-export const DEFAULT_PART_COLOUR = '#9aa1ab'
+export const DEFAULT_PART_COLOUR = '#a9b3c1'
+/** What marks a chosen part or face, and a part being moved: the accent's blue, lighter for the lit view. */
+export const SELECTION_COLOUR = 0x3b82f6
 
 const channels = (colour: string | number): [number, number, number] => {
   if (typeof colour === 'number') return [(colour >> 16) & 255, (colour >> 8) & 255, colour & 255]
@@ -70,10 +72,10 @@ export const colourDistance = (a: string | number, b: string | number) => {
   return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2])
 }
 
-/** What picks out a chosen part or face: amber, unless a part is nearly that, then blue, then magenta. The first that
+/** What picks out a chosen part or face: blue, unless a part is nearly that, then amber, then magenta. The first that
  * stands well apart from every colour chosen; failing that, the one that stands furthest. */
 export function selectionColour(colours: (string | undefined)[]): number {
-  const candidates = [0xe8a33a, 0x3b82f6, 0xd946ef]
+  const candidates = [SELECTION_COLOUR, 0xe8a33a, 0xd946ef]
   const parts = (colours.length ? colours : [undefined]).map((colour) => colour ?? DEFAULT_PART_COLOUR)
   const apart = (candidate: number) => Math.min(...parts.map((colour) => colourDistance(candidate, colour)))
   return candidates.find((candidate) => apart(candidate) >= 120) ?? candidates.reduce((best, each) => apart(each) > apart(best) ? each : best)

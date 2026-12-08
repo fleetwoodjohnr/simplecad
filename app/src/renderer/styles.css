@@ -23,6 +23,8 @@
   --color-accent-soft: var(--accent-soft);
   --color-accent-ink: var(--accent-ink);
   --color-workspace: var(--workspace);
+  --radius-panel: var(--panel-radius);
+  --shadow-panel: var(--panel-shadow);
   --color-danger: var(--danger);
   --color-danger-strong: var(--danger-strong);
   --color-success: var(--success);
@@ -30,27 +32,32 @@
 }
 
 :root {
-  /* SimpleCAD's amber (legacy-python:simplecad/ui/theme.py). Dark ink on it: white on amber fails contrast. */
-  --accent: #e8a33a;
-  --accent-fg: #1b1c1e;
-  --bg: #f7f7f8;
+  /* Blue, cool greys: white on the accent is 5.2:1. */
+  --accent: #2563eb;
+  --accent-fg: #ffffff;
+  --bg: #f4f5f7;
   --panel: #ffffff;
-  --panel-2: #fbfbfc;
+  --panel-2: #f9fafb;
   --elev: #ffffff;
-  --border: #e8e8ec;
-  --border-strong: #d6d6dc;
-  --text: #17171c;
+  --border: #e3e6eb;
+  --border-strong: #d0d5dd;
+  --text: #15181e;
   /* Tooltips and readings over the view: dark on the light theme, light on the dark one. */
   --tip: #1c1c22;
   --tip-fg: #ffffff;
-  --text-2: #55555f;
-  --text-3: #696973; /* ≥4.5:1 on every light surface */
-  --hover: rgb(20 20 40 / 0.045);
-  --active: rgb(20 20 40 / 0.08);
+  --text-2: #4b5260;
+  --text-3: #5d6572; /* ≥4.5:1 on every light surface, the view's included */
+  --hover: rgb(20 30 50 / 0.045);
+  --active: rgb(20 30 50 / 0.08);
   --accent-soft: color-mix(in oklab, var(--accent) 13%, transparent);
   /* accent-colored text: ≥4.5:1 on panels and on --accent-soft */
-  --accent-ink: color-mix(in oklab, var(--accent) 80%, black);
-  --workspace: #eeeef1;
+  --accent-ink: #1d4fd7;
+  --workspace: #e4e8ee;
+  /* Behind the view: lighter above, as a studio backdrop. */
+  --workspace-top: #f6f7f9;
+  --workspace-bottom: #dfe3ea;
+  --panel-radius: 14px;
+  --panel-shadow: 0 0 0 1px rgb(15 23 42 / 0.06), 0 6px 20px -6px rgb(15 23 42 / 0.16), 0 1px 3px rgb(15 23 42 / 0.06);
   --danger: #c42f3d; /* text and icons: ≥5:1 on light surfaces */
   --danger-strong: #c42f3d; /* behind white text: 5.5:1 */
   --success: #2f9e6b;
@@ -60,25 +67,28 @@
 }
 
 .dark {
-  --accent: #f2a93b;
-  --accent-fg: #1a1206;
-  --bg: #121214;
-  --panel: #18181b;
-  --panel-2: #1c1c20;
-  --elev: #222226;
-  --border: #2a2a2f;
-  --border-strong: #3a3a40;
-  --text: #ececf0;
-  --tip: #f0f0f3;
-  --tip-fg: #18181b;
-  --text-2: #a7a7b1;
-  --text-3: #8a8a94; /* ≥4.5:1 on every dark surface */
+  --accent: #2f6fe4;
+  --accent-fg: #ffffff;
+  --bg: #101216;
+  --panel: #171a1f;
+  --panel-2: #1c1f25;
+  --elev: #22262d;
+  --border: #2a2f38;
+  --border-strong: #39404b;
+  --text: #eceef2;
+  --tip: #f0f2f5;
+  --tip-fg: #171a1f;
+  --text-2: #a8afbb;
+  --text-3: #8b929f; /* ≥4.5:1 on every dark surface */
   --danger: #f27a83; /* text and icons: ≥5.9:1 on dark surfaces */
   --hover: rgb(255 255 255 / 0.055);
   --active: rgb(255 255 255 / 0.09);
   --accent-soft: color-mix(in oklab, var(--accent) 22%, transparent);
-  --accent-ink: color-mix(in oklab, var(--accent) 60%, white);
-  --workspace: #0d0d0f;
+  --accent-ink: #8cb2ff;
+  --workspace: #1b1f26;
+  --workspace-top: #2a2f38;
+  --workspace-bottom: #111318;
+  --panel-shadow: 0 0 0 1px rgb(255 255 255 / 0.07), 0 10px 28px -8px rgb(0 0 0 / 0.7);
   --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.07), 0 12px 32px -6px rgb(0 0 0 / 0.6);
   color-scheme: dark;
 }
@@ -87,6 +97,10 @@ html,
 body,
 #root {
   height: 100%;
+}
+
+.workspace {
+  background: linear-gradient(to bottom, var(--workspace-top), var(--workspace-bottom));
 }
 
 body {

@@ -2338,7 +2338,7 @@ export function App() {
             <Btn size="sm" onClick={discardRecovery}>Discard</Btn>
           </section>
         )}
-        <div className="flex min-h-0 flex-1">
+        <div className="workspace flex min-h-0 flex-1">
           <ToolRail actions={toolActions} shortcuts={shortcuts} active={activeTools} onClose={escapeTool} />
           <Viewport
             hint={model && !model.bodies.length && !preview ? 'Add a shape, draw a sketch or import a model to begin.' : undefined}
@@ -2488,7 +2488,7 @@ export function App() {
             onDragCancel={() => setDistance('')}
             onError={setViewportError}
           />
-          {(inspectorShown || toolShowsError) && <aside aria-label="Model inspector" className="flex min-h-0 w-72 shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-panel p-3">
+          {(inspectorShown || toolShowsError) && <aside aria-label="Model inspector" className="m-2 ml-0 flex min-h-0 w-72 shrink-0 flex-col gap-3 overflow-y-auto rounded-panel bg-panel p-3 shadow-panel">
             {(toolOpen || alignPanel) && <section aria-label="Tool" data-tool-panel="" className="grid shrink-0 gap-2 rounded-xl border border-border bg-panel-2 p-3 text-xs">
               <header className="-mt-1 flex items-center gap-2">
                 <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{openToolName}</span>

@@ -1,4 +1,4 @@
-// The README's pictures of the 0.9 window, at its default size (1440 x 920). SHOTS=<folder> says where they go; they
+// The README's pictures of the window, at its default size (1440 x 920). SHOTS=<folder> says where they go; they
 // are looked at before they replace docs/shots.
 //   SHOTS=/tmp/shots npx playwright test -c tests/probes/readme-shots.config.mts
 import { copyFileSync, writeFileSync } from 'node:fs'

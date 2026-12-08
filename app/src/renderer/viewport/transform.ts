@@ -4,6 +4,7 @@ import {
 } from 'three'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import type { DisplayShape, Transform, Vec3 } from '@/shared/engine-protocol'
+import { SELECTION_COLOUR } from './display'
 import { edgeGeometry, indexedGeometry, indicesOf } from './geometry'
 import { axisTargets, bodyBox, moveCapture, snapAngle, snapAxis, type AxisTarget, type MoveLock, type SnapPoint } from './snapping'
 
@@ -69,9 +70,9 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
   const edges = new LineSegments(new BufferGeometry(), wire)
   // While dragging, the body is tinted and a faint copy stays where it started; both share the body's geometry.
   const tinted = surface.clone()
-  tinted.color.lerp(new Color(0xe8a33a), 0.45)
+  tinted.color.lerp(new Color(SELECTION_COLOUR), 0.45)
   const chosen = surface.clone()
-  chosen.color.lerp(new Color(0xe8a33a), 0.22)
+  chosen.color.lerp(new Color(SELECTION_COLOUR), 0.22)
   // The same two for parts drawn see-through, so choosing or dragging one does not turn it solid.
   const [thinTinted, thinChosen] = [tinted, chosen].map((solid) => {
     const thin = solid.clone()
@@ -147,7 +148,7 @@ export function viewportTransform(canvas: HTMLCanvasElement, camera: Perspective
   let ringLock: number | undefined
   let ringSnapped = false
   // The part a move snapped to, lit as a hover lights a face.
-  const met = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ color: 0xe8a33a, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))
+  const met = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ color: SELECTION_COLOUR, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))
   met.visible = false
   met.renderOrder = 2
   scene.add(met)

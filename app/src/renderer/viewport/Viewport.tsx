@@ -7,7 +7,7 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { ArrowUpDown } from 'lucide-react'
 import type { DisplayShape, SnapCandidate, Vec3, ViewFrame } from '@/shared/engine-protocol'
-import { DEFAULT_PART_COLOUR, defaultMode, pickThrough, rangesIn, seeThrough, selectionColour, type PartLook, type ViewMode } from './display'
+import { DEFAULT_PART_COLOUR, SELECTION_COLOUR, defaultMode, pickThrough, rangesIn, seeThrough, selectionColour, type PartLook, type ViewMode } from './display'
 import { isMac } from '../app/commands'
 import { clickActionFor, controlsAction, dragActionFor, effectiveMouse, mouseBindingOf, type MouseBindings } from '@/shared/controls'
 import { bodiesInRect, edgeGeometry, faceAtTriangle, facePrism, indexedGeometry, indicesOf, surfaceGeometry } from './geometry'
@@ -206,16 +206,17 @@ export function Viewport(props: Props) {
     scene.add(axes)
 
     const body = new Mesh(new BufferGeometry(), new MeshStandardMaterial({
-      color: 0x9aa1ab, roughness: 0.7, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+      color: DEFAULT_PART_COLOUR, roughness: 0.7, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
     }))
     const committed = new Mesh(new BufferGeometry(), body.material)
     let committedShape: DisplayShape | undefined
     /** The meshes of the solid parts that have a look of their own, one for each look. */
     let lookMeshes: Mesh[] = []
     const lookKey = (look?: PartLook) => look ? `${look.color ?? ''}|${look.opacity ?? 1}` : ''
-    const highlight = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ color: 0xe8a33a, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))
+    // A tint, not paint: the face's own shading shows through it.
+    const highlight = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ color: SELECTION_COLOUR, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))
     const hover = new Mesh(new BufferGeometry(), new MeshBasicMaterial({
-      color: 0xe8a33a, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
+      color: SELECTION_COLOUR, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
     }))
     hover.frustumCulled = false
     // Where a previewed body starts (a typed Move or Rotate, Stack & Place), faint behind the preview.
@@ -258,11 +259,11 @@ export function Viewport(props: Props) {
       }
     }
     const edges = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0x292b30 }))
-    const chosen = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0xe8a33a, depthTest: false }))
+    const chosen = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: SELECTION_COLOUR, depthTest: false }))
     chosen.renderOrder = 3
     let chosenKey = ''
     // The edge a click would take, lit under the pointer as a face is.
-    const edgeHover = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0xf2c27a, depthTest: false }))
+    const edgeHover = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0x8db8ff, depthTest: false }))
     edgeHover.renderOrder = 3
     edgeHover.visible = false
     /** Which edge each line segment of the displayed shape belongs to, made on the first edge pick. */
@@ -285,7 +286,7 @@ export function Viewport(props: Props) {
     }))
     let markedKey = ''
     const parts = new Mesh(new BufferGeometry(), new MeshBasicMaterial({
-      color: 0xe8a33a, transparent: true, opacity: 0.22, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
+      color: SELECTION_COLOUR, transparent: true, opacity: 0.22, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
     }))
     let partsKey = ''
     const plane = new Mesh(new PlaneGeometry(2, 2), new MeshBasicMaterial({
@@ -310,7 +311,7 @@ export function Viewport(props: Props) {
     const sectionPlanes: Plane[] = []
     const sectionPlane = new Plane()
     const cut = (material: Material | Material[]) => { for (const each of [material].flat()) each.clippingPlanes = sectionPlanes }
-    // The insides of what is cut, flat slate (amber is the selection's), so a cut reads as solid rather than hollow.
+    // The insides of what is cut, flat slate (blue is the selection's), so a cut reads as solid rather than hollow.
     // ponytail: no true caps; the back faces show through the cut. Stencil caps if solid-looking cuts are wanted.
     const insides = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ color: 0x5b6472, side: BackSide }))
     for (const mesh of [body, solidParts, xrayParts, partEdges, wireEdges, highlight, hover, parts, insides]) cut(mesh.material)
@@ -911,7 +912,7 @@ export function Viewport(props: Props) {
         chosenKey = pickedKey
       }
       canvas.dataset.pickedEdges = String(picked.length)
-      // What marks the chosen parts and the chosen face is amber, unless the part is nearly that colour.
+      // What marks the chosen parts and the chosen face is blue, unless the part is nearly that colour.
       const looksNow = current.current.looks ?? []
       parts.material.color.setHex(selectionColour((current.current.chosen ?? []).map((index) => looksNow[index]?.color)))
       highlight.material.color.setHex(selectionColour([shape && selected !== undefined && shape.faces[selected] ? looksNow[shape.faces[selected].body]?.color : undefined]))
@@ -1340,7 +1341,7 @@ export function Viewport(props: Props) {
   }
 
   return (
-    <div ref={frameRef} className="relative min-h-0 flex-1 overflow-hidden bg-workspace">
+    <div ref={frameRef} className="relative min-h-0 flex-1 overflow-hidden">
       <div ref={host} className="absolute inset-0" />
       {props.welcome && <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center p-4">
         <div className="pointer-events-auto max-h-full overflow-y-auto">{props.welcome}</div></div>}

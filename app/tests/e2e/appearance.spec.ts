@@ -84,7 +84,7 @@ test('a colour is chosen by hex, by red, green and blue, or from the colours use
   await expect(errors(page)).toHaveCount(0)
 })
 
-test('several chosen parts are coloured together, and a chosen part stays marked on any colour, amber included', { tag: '@viewport' }, async () => {
+test('several chosen parts are coloured together, and a chosen part stays marked on any colour, blue included', { tag: '@viewport' }, async () => {
   const { page } = await launch()
   await expect(status(page)).toContainText('24000 mm³')
   await addBox(page, '60')
@@ -94,20 +94,20 @@ test('several chosen parts are coloured together, and a chosen part stays marked
   await command(page, 'Colour')
   const panel = page.getByRole('form', { name: 'Colour' })
   await expect(panel).toContainText('Colour of 2 parts')
-  await panel.getByRole('button', { name: 'Use Amber' }).click()
+  await panel.getByRole('button', { name: 'Use Blue' }).click()
   await panel.getByRole('button', { name: 'Apply' }).click()
   await expect(panel).toHaveCount(0)
-  await expect.poll(() => looks(page)).toEqual([['#e8a33a|1', [0, 1]]])
-  // Chosen again, amber as they are: the mark is not amber, or it could not be seen.
+  await expect.poll(() => looks(page)).toEqual([['#3b82f6|1', [0, 1]]])
+  // Chosen again, blue as they are: the mark is not blue, or it could not be seen.
   await bodies(page).getByRole('button', { name: 'Box', exact: true }).click()
-  await expect.poll(async () => (await selection(page))[0]).not.toBe('e8a33a')
-  await expect.poll(async () => (await selection(page))[0]).toBe('3b82f6')
-  // On the default grey it is amber again.
+  await expect.poll(async () => (await selection(page))[0]).not.toBe('3b82f6')
+  await expect.poll(async () => (await selection(page))[0]).toBe('e8a33a')
+  // On the default colour it is blue again.
   await bar(page).getByRole('button', { name: 'Colour', exact: true }).click()
   await panel.getByRole('button', { name: 'Reset to default' }).click()
   await panel.getByRole('button', { name: 'Apply' }).click()
   await bodies(page).getByRole('button', { name: 'Box', exact: true }).click()
-  await expect.poll(async () => (await selection(page))[0]).toBe('e8a33a')
+  await expect.poll(async () => (await selection(page))[0]).toBe('3b82f6')
   await expect(errors(page)).toHaveCount(0)
 })
 

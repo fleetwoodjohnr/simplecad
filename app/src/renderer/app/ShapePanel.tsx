@@ -155,19 +155,19 @@ export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfi
   useLivePreview(JSON.stringify([kind, edits, placedFit]), (!!saved || !!placedFit) && !busy && hasChanges, () => submit(false))
   return <form aria-label={saved ? `Edit ${saved.name}` : 'Create shape'} className="grid shrink-0 gap-2 text-xs"
     onSubmit={(event) => { event.preventDefault(); submit(true) }}>
-    {!saved && <div role="radiogroup" aria-label="Shape type" className="grid grid-cols-4 gap-1">
+    {!saved && <div role="radiogroup" aria-label="Shape type" className="grid grid-cols-3 gap-1">
       {groups.flatMap(([group, kinds]) => [
-        <p key={group} className="col-span-4 pt-1 text-[11px] font-medium text-text-3">{group}</p>,
+        <p key={group} className="col-span-3 pt-1 text-[11px] font-medium text-text-3">{group}</p>,
         ...kinds.map((key) => [key, shapes[key]] as const)
       .map(([key, shape]) => {
         const on = key === kind
-        return <button key={key} type="button" role="radio" aria-checked={on} data-kind={key} title={shape.label} disabled={busy}
+        return <button key={key} type="button" role="radio" aria-checked={on} data-kind={key} disabled={busy}
           onClick={() => { if (!on) { setKind(key); setEdits({}); setProfile(''); setNaming(undefined) } }}
-          className={cx('flex min-w-0 flex-col items-center gap-0.5 rounded-lg border p-1 text-[10.5px] leading-tight disabled:opacity-40',
+          className={cx('flex min-w-0 flex-col items-center gap-1 rounded-lg border px-1 pb-1.5 pt-1 text-[11px] leading-tight disabled:opacity-40',
             on ? 'border-accent bg-accent-soft font-semibold text-accent-ink' : 'border-transparent text-text-2 hover:border-border-strong hover:bg-hover hover:text-text')}>
-          {pictures[key] ? <img src={pictures[key]} alt="" draggable={false} className="size-11 object-contain" />
-            : <span aria-hidden className="size-11 rounded-md bg-hover" />}
-          <span className="w-full truncate text-center">{shape.label}</span>
+          {pictures[key] ? <img src={pictures[key]} alt="" draggable={false} className="size-14 object-contain" />
+            : <span aria-hidden className="size-14 rounded-md bg-hover" />}
+          <span className="line-clamp-2 w-full text-center [overflow-wrap:anywhere]">{shape.label}</span>
         </button>
       })])}
     </div>}

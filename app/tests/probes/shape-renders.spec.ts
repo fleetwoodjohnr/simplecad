@@ -2,7 +2,7 @@
 // Run from app/ after a build. Without WAYLAND_DISPLAY unset, Electron draws on the Wayland desktop even under xvfb-run:
 //   env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1600x1000x24" \
 //     npx playwright test --config tests/probes/shape-renders.config.mts
-// It writes src/renderer/assets/shapes/<kind>.png (transparent, 96 × 96); rebuild to ship them.
+// It writes src/renderer/assets/shapes/<kind>.png (transparent, 192 × 192, shown at 56 px); rebuild to ship them.
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmSync } from 'node:fs'
 import path from 'node:path'
@@ -41,14 +41,14 @@ test('render every shape', async () => {
     await expect(canvas).toHaveAttribute('aria-busy', 'false')
     // The software GL context on Xvfb can start lost and come back a moment later: let it redraw.
     await page.waitForTimeout(2500)
-    // Only the drawing: what is behind the canvas, and the window's own background, are left out.
-    const hidden = await page.addStyleTag({ content: 'html, body, body * { background: transparent !important; }' })
+    // Only the drawing: what is behind the canvas, the window's own background and the panels' shadows, are left out.
+    const hidden = await page.addStyleTag({ content: 'html, body, body * { background: transparent !important; box-shadow: none !important; }' })
     const raw = path.join(out, `${kind}.raw.png`)
     await canvas.screenshot({ path: raw, omitBackground: true })
     await hidden.evaluate((style) => (style as Element).remove())
-    execFileSync('magick', [raw, '-trim', '+repage', '-resize', '88x88', '-background', 'none', '-gravity', 'center', '-extent', '96x96',
+    execFileSync('magick', [raw, '-trim', '+repage', '-resize', '176x176', '-background', 'none', '-gravity', 'center', '-extent', '192x192',
       '-strip', '-define', 'png:compression-level=9', path.join(out, `${kind}.png`)])
-    rmSync(raw)
+    if (process.env.KEEP_RAW) execFileSync('cp', [raw, process.env.KEEP_RAW]); rmSync(raw)
     await toolbar.page().getByRole('toolbar', { name: 'Project' }).getByRole('button', { name: 'Undo', exact: true }).click()
     await expect(steps.first()).toHaveClass(undone)
   }
