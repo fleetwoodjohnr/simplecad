@@ -157,3 +157,134 @@ fn a_rails_spacing_is_edited_from_history() {
         "volume with 8 slots",
     );
 }
+
+/// A switch as one solid, the way a board's STEP model has it: a 20 × 10 × 8 housing with a 3.9 × 2.5 lever standing
+/// 4.6 mm out of its top, then turned 30° about a slanted axis and moved, so a frame mix-up shows. `ridged`: three V
+/// ridges 0.3 mm high across the lever's end, as the UPS board's XKB switch has (so it stands 4.9 mm out).
+fn turned_switch(ridged: bool) -> (occt::UniquePtr<occt::Shape>, occt::UniquePtr<occt::Trsf>) {
+    let housing = occt::make_box_between(&[0.0, 0.0, 0.0], &[20.0, 10.0, 8.0]).unwrap();
+    let lever = occt::make_box_between(&[8.05, 3.75, 8.0], &[11.95, 6.25, 12.6]).unwrap();
+    let mut switch = occt::fuse(&housing, &lever).unwrap();
+    if ridged {
+        // A sawtooth 1.2 wide, 0.3 high, 2.5 long (its height along Y, its length along Z), and its mirror: a V.
+        let tooth = occt::make_wedge(0.6, 0.3, 2.5, 0.0).unwrap();
+        let mirrored = occt::transform_shape(
+            &tooth,
+            &occt::trsf_mirror(&[0.0; 3], &[1.0, 0.0, 0.0]).unwrap(),
+            true,
+        )
+        .unwrap();
+        let ridge = occt::fuse(&tooth, &mirrored).unwrap();
+        // Standing up on the lever's end, running along Y.
+        let up =
+            occt::trsf_rotation(&[0.0; 3], &[1.0, 0.0, 0.0], std::f64::consts::FRAC_PI_2).unwrap();
+        for x in [8.65, 10.0, 11.35] {
+            let place = occt::trsf_multiplied(&occt::trsf_translation(&[x, 6.25, 12.6]), &up);
+            switch = occt::fuse(
+                &switch,
+                &occt::transform_shape(&ridge, &place, true).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+    let s = 0.5_f64.sqrt();
+    let place = occt::trsf_multiplied(
+        &occt::trsf_translation(&[30.0, -12.0, 5.0]),
+        &occt::trsf_rotation(&[0.0; 3], &[s, s, 0.0], 30_f64.to_radians()).unwrap(),
+    );
+    (occt::transform_shape(&switch, &place, true).unwrap(), place)
+}
+
+fn face_at(shape: &occt::Shape, point: Vec<f64>) -> u32 {
+    (0..)
+        .map_while(|index| occt::sub_face(shape, index).ok().map(|face| (index, face)))
+        .find(|(_, face)| {
+            let plane = occt::plane_frame(face).unwrap();
+            plane.planar
+                && plane
+                    .center
+                    .iter()
+                    .zip(&point)
+                    .all(|(a, b)| (a - b).abs() < 1e-6)
+        })
+        .map(|(index, _)| index)
+        .expect("the lever's end")
+}
+
+#[test]
+fn a_knob_cap_fitted_to_a_switch_goes_over_its_lever_and_touches_nothing() {
+    fitted_to(false);
+}
+
+#[test]
+fn a_ridged_lever_is_fitted_from_any_of_its_ridges() {
+    fitted_to(true);
+}
+
+fn fitted_to(ridged: bool) {
+    let (switch, place) = turned_switch(ridged);
+    // A flat end, or one slope of the middle ridge (0.6 mm across it, 0.15 up: its middle).
+    let end = face_at(
+        &switch,
+        occt::trsf_point(
+            &place,
+            &if ridged {
+                [10.3, 5.0, 12.75]
+            } else {
+                [10.0, 5.0, 12.6]
+            },
+        ),
+    );
+    let tall = if ridged { 4.9 } else { 4.6 };
+    // Its sides are level with each other here, so say which way it slides: along the housing's 20 mm.
+    let along_x = |fit: &scad::accessories::SwitchFit| {
+        let x = occt::trsf_point(&place, &[1.0, 0.0, 0.0]);
+        let o = occt::trsf_point(&place, &[0.0; 3]);
+        (0..3)
+            .map(|i| fit.slide[i] * (x[i] - o[i]))
+            .sum::<f64>()
+            .abs()
+            > 0.999
+    };
+    let fit = [false, true]
+        .into_iter()
+        .map(|v| scad::accessories::switch_fit(&switch, end, Some(v)).unwrap())
+        .find(along_x)
+        .expect("one side of the end runs along X");
+    close(fit.lever[0], 3.9, "lever along the slide");
+    close(fit.lever[1], 2.5, "lever across");
+    close(fit.reach, tall, "reach");
+    let (socket, clearance) = (3.5, 0.15);
+    let at: Vec<f64> = (0..3)
+        .map(|i| fit.end[i] - socket * fit.normal[i])
+        .collect();
+    let (_, _, cap) = make(
+        "switch_knob",
+        json!({ "lever_width": fit.lever[0], "lever_thickness": fit.lever[1], "socket_depth": socket,
+            "clearance": clearance, "x": at[0], "y": at[1], "z": at[2] }),
+    )
+    .unwrap();
+    let turn = occt::trsf_rotation(&at, &fit.axis, fit.angle.to_radians()).unwrap();
+    let cap = occt::transform_shape(&cap, &turn, true).unwrap();
+    assert!(
+        occt::common_volume(&cap, &switch).unwrap() < 1e-6,
+        "the cap touches the switch"
+    );
+    // Its outline, made solid, holds exactly the lever's top 3.5 mm: so the socket is centred on it and points along it.
+    let block = occt::make_box_between(&[-4.5, -3.5, 0.0], &[4.5, 3.5, socket]).unwrap();
+    let block = occt::transform_shape(&block, &occt::trsf_translation(&at), true).unwrap();
+    let block = occt::transform_shape(&block, &turn, true).unwrap();
+    // (Of a ridged one, its top 0.3 mm is the three ridges, 1.2 across and 2.5 long.)
+    close(
+        occt::common_volume(&block, &switch).unwrap(),
+        if ridged {
+            3.9 * 2.5 * (socket - 0.3) + 3.0 * 0.6 * 0.3 * 2.5
+        } else {
+            3.9 * 2.5 * socket
+        },
+        "lever inside the cap's outline",
+    );
+    // Clicking the lever's side instead: the housing reaches past it that way, so nothing could go on it.
+    let side = face_at(&switch, occt::trsf_point(&place, &[11.95, 5.0, 10.3]));
+    assert!(scad::accessories::switch_fit(&switch, side, None).is_err());
+}

@@ -388,7 +388,11 @@ export type FaceOperation =
   | { faceOperation: 'hole'; settings: HoleSettings; position?: Vec3; untilBody?: number }
   | { faceOperation: 'thread'; settings: ThreadSettings }
 export type FaceEdit = { face: number } & FaceOperation
-export interface ShapeEdit { shapeKind: string; values: Record<string, string> }
+/** A slide switch's lever, measured from its end (`switchFit`): along the slide then across, how far it stands out,
+ * its end's middle, the way it points and slides, and the turn (degrees about `axis`) that stands a cap or guard on it. */
+export interface SwitchFit { lever: number[]; reach: number; end: Vec3; normal: Vec3; slide: Vec3; slideOnV: boolean; axis: Vec3; angle: number }
+/** A new shape; `turn` turns it about its own place (its x, y, z) by `angle` degrees, in the same Undo. */
+export interface ShapeEdit { shapeKind: string; values: Record<string, string>; turn?: { axis: Vec3; angle: number } }
 export type ImportFormat = 'step' | 'brep' | 'iges' | 'scad3' | 'gltf' | 'glb' | MeshFormat
 export interface ModelImport { importName: string; data: Uint8Array; importFormat?: ImportFormat }
 function isImportFormat(format: unknown): format is ImportFormat | undefined {
@@ -490,6 +494,7 @@ export type RendererCommand =
   | { op: 'extents'; revision: number; bodies: number[] }
   /** Where Text on a flat face measures its offsets from: the face's centre, then the text's X and Y directions. */
   | { op: 'textFrame'; revision: number; face: number }
+  | { op: 'switchFit'; revision: number; face: number; slideOnV?: boolean }
   /** The Hole steps that made the round hole whose wall this is. */
   | { op: 'holeSteps'; revision: number; face: number }
   /** Whether Texture step `step` made the clicked face what it is (answered 'yes', or ''). */
@@ -538,7 +543,7 @@ export type RendererRequest = RendererCommand & { id: number }
 export interface EngineWarning { warning: 'autosave' | 'memory'; message: string }
 
 export type EngineResponse =
-  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | (number[] | null)[] | DeletePlan | SnapCandidate[] | HoleWall | Vec3 | [number, number] | number[] | CopiedParts | null }
+  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | (number[] | null)[] | DeletePlan | SnapCandidate[] | HoleWall | Vec3 | [number, number] | number[] | SwitchFit | CopiedParts | null }
   | { id: number; ok: false; error: string }
 
 export const MAX_BODIES = 10_000
@@ -598,12 +603,12 @@ function isSavedStep(value: unknown): value is SavedStepEdit {
     value.length <= (key === 'anchors' || key === 'positions' ? 4096 : 256))
 }
 
+const vec3 = (value: unknown): value is Vec3 => Array.isArray(value) && value.length === 3 &&
+  value.every((n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1e9)
 function isTransformEdit(value: unknown): value is TransformEdit {
   if (!value || typeof value !== 'object') return false
   const { body, transform } = value as Partial<TransformEdit>
   if (!isIndex(body) || body >= MAX_BODIES || !transform || typeof transform !== 'object') return false
-  const vec3 = (value: unknown): value is Vec3 => Array.isArray(value) && value.length === 3 &&
-    value.every((n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1e9)
   const { kind, values, axis, pivot } = transform as Record<string, unknown>
   if (!Array.isArray(values) || !values.every((value) =>
     typeof value === 'string' && value.trim().length > 0 && value.length < 256)) return false
@@ -901,8 +906,9 @@ function isImportList(value: unknown): value is ImportSource[] {
 }
 function isShapeEdit(value: unknown): value is ShapeEdit {
   if (!value || typeof value !== 'object') return false
-  const { shapeKind, values } = value as Partial<ShapeEdit>
+  const { shapeKind, values, turn } = value as Partial<ShapeEdit>
   if (typeof shapeKind !== 'string' || !/^[a-z_]{1,20}$/.test(shapeKind) || !values || typeof values !== 'object' || Array.isArray(values)) return false
+  if (turn !== undefined && !(turn && typeof turn === 'object' && vec3(turn.axis) && Math.hypot(...turn.axis) > 1e-9 && Number.isFinite(turn.angle))) return false
   const entries = Object.entries(values)
   return entries.length <= 14 && entries.every(([key, expression]) => /^[a-z][a-z_0-9]{0,30}$/.test(key) &&
     typeof expression === 'string' && expression.length > 0 && expression.length < 256)
@@ -977,6 +983,7 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         (m.op === 'textureStep' && isIndex(m.face) && (m.face as number) <= 0xffffffff && isName(m.step)) ||
         (m.op === 'extents' && isBodyList(m.bodies)) ||
         (m.op === 'textFrame' && isIndex(m.face) && (m.face as number) <= 0xffffffff) ||
+        (m.op === 'switchFit' && isIndex(m.face) && (m.face as number) <= 0xffffffff && (m.slideOnV === undefined || typeof m.slideOnV === 'boolean')) ||
         (m.op === 'roundFaces' && Array.isArray(m.faces) && m.faces.length <= 16 && m.faces.every((face) => isIndex(face) && (face as number) <= 0xffffffff)) ||
         (m.op === 'open' && isProjectData(m.data) && isName(m.name) && (m.recovered === undefined || typeof m.recovered === 'boolean')) ||
         (m.op === 'show' && isIndex(m.body) && (m.body as number) < MAX_BODIES && typeof m.visible === 'boolean') ||

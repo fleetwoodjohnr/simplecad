@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, PanelRightClose, PanelRightOpen, Search, SquareSplitHorizontal, Trash2, Ungroup, X } from 'lucide-react'
-import type { HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
+import type { HoleWall, SwitchFit, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { cleanColour, displayLength, MOST_RECENT_COLOURS } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
 import { readTextFrame } from '../state/engine'
-import { deletePlan, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, readExtents, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
+import { deletePlan, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, readExtents, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSwitchFit, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
 import { ToolRail, UndoRedo } from './ToolRail'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
@@ -483,6 +483,15 @@ export function App() {
 
   const cancelFaceTool = () => { closeTool('face'); clearPreview() }
   const cancelShapePanel = () => { closeTool('shape'); clearPreview() }
+  // A knob cap or guard fitted to a switch: the lever's end, measured, and whether the next click picks it.
+  const [leverFit, setLeverFit] = useState<{ face: number; fit: SwitchFit }>()
+  const [pickingLever, setPickingLever] = useState(false)
+  useEffect(() => { if (!shapePanel) { setLeverFit(undefined); setPickingLever(false) } }, [shapePanel])
+  const fitLever = (face: number, slideOnV?: boolean) => {
+    if (revision === undefined) return
+    void readSwitchFit(revision, face, slideOnV).then((fit) => { setError(''); setLeverFit({ face, fit }); setPickingLever(false) },
+      (failure: Error) => setError(failure.message))
+  }
   const cancelTransform = () => { closeTool('transform'); clearPreview() }
   const closeBodyTool = () => { closeTool('body'); clearPreview() }
   const measuredEdges = useMemo(() => measurePicks.flatMap((pick) => pick.kind === 'edge' ? [pick.edge] : []), [measurePicks])
@@ -2242,9 +2251,12 @@ export function App() {
               onApply={(edit) => shapeStep
                 ? mutate(() => editSavedStep(revision, { editStepId: shapeStep.id, changes: edit.values }))
                 : mutate(() => createShape(revision, edit), true)}
-              onPreview={(edit) => {
-                if (shapeStep) livePreview(() => previewSavedStep(revision, { editStepId: shapeStep.id, changes: edit.values }))
-              }}
+              onPreview={(edit) => shapeStep
+                ? livePreview(() => previewSavedStep(revision, { editStepId: shapeStep.id, changes: edit.values }))
+                : livePreview(() => previewShape(revision, edit))}
+              fit={leverFit?.fit} fitting={pickingLever} onFitting={setPickingLever}
+              onSlide={(onV) => leverFit && fitLever(leverFit.face, onV)}
+              onClearFit={() => { setLeverFit(undefined); clearPreview() }}
               onChange={keepPreview} onCancel={cancelShapePanel} />}
             {sketchTool && revision !== undefined && <SketchSolidPanel key={sketchTool} kind={sketchTool} sketches={sketches} bodies={patternBodies}
               busy={busy} onChange={keepPreview} onClose={closeSketchTool}
@@ -2411,6 +2423,7 @@ export function App() {
               // A joint's two parts in two colours: the first tinted, the second drawn green.
               : connected ? { kept: connected[0], tools: [connected[1]], operation: 'join' } : undefined}
             onSelect={(face, point, adding) => {
+              if (shapePanel && pickingLever && ready && face !== undefined) return fitLever(face)
               if (!ready || shapePanel || sketchTool) return
               if (matchingPart) {
                 if (face !== undefined) { clearPreview(); setSelected(face) }

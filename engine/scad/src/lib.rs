@@ -1,6 +1,6 @@
 //! SimpleCAD's core, being ported from the Python app's `legacy-python:simplecad/core`.
 
-mod accessories;
+pub mod accessories;
 mod advanced;
 pub mod align;
 pub mod calibration;

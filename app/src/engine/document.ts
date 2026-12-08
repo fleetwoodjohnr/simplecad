@@ -3,7 +3,7 @@ import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, type AppearanceEdit, type RenameEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, type AppearanceEdit, type RenameEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type SwitchFit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
 import { lineUpOffsets } from './lineUp'
 
 /** How many session states either side of the shown one are kept whole, so Undo and Redo near it are immediate.
@@ -52,6 +52,8 @@ export interface Shape {
   isHole(face: number): boolean | null
   /** Text's frame on flat face `face`: centre, X, Y (nine numbers). */
   textFrame(face: number): number[]
+  /** Face `face` as the end of a slide switch's lever (`SwitchFit`, as the addon names its fields). */
+  switchFit(face: number, slideOnV?: boolean): Omit<SwitchFit, 'end' | 'normal' | 'slide' | 'axis'> & Record<'end' | 'normal' | 'slide' | 'axis', number[]>
   /** Face `face` as a round hole's wall: its radius and axis. */
   bore(face: number): { radius: number; point: number[]; direction: number[] } | null
   /** Whether some round hole of this radius has its axis along `direction` through `point`. */
@@ -400,7 +402,7 @@ export class EngineDocument {
       'sectionTarget' in edit ? { sectionTarget: edit.sectionTarget, sectionReplacement: edit.sectionReplacement, inputs: edit.inputs } :
       'editStepId' in edit ? this.rated(this.resolveStepSettings(edit)) :
       'sketchSolid' in edit ? { sketchSolid: edit.sketchSolid } :
-      'shapeKind' in edit ? { shapeKind: edit.shapeKind, values: edit.values } : this.ratedHole(this.resolve(edit))
+      'shapeKind' in edit ? { shapeKind: edit.shapeKind, values: edit.values, turn: edit.turn } : this.ratedHole(this.resolve(edit))
     const state = this.prepare(step)
     const shown = this.show(state.bodies)
     const shape = 'moving' in step ? { ...shown, contact: this.displayFace(step.moving, state.bodies) } : shown
@@ -567,6 +569,15 @@ export class EngineDocument {
     return shape.textFrame(pick.face)
   }
 
+  /** (Displayed) face `face` as the end of a slide switch's lever. */
+  switchFit(revision: number, face: number, slideOnV?: boolean): SwitchFit {
+    this.checkRevision(revision)
+    const pick = this.pick(face)
+    const shape = this.current.bodies[pick.body]?.shape
+    if (!shape) throw new Error('That part has no geometry.')
+    return shape.switchFit(pick.face, slideOnV) as SwitchFit
+  }
+
   roundFaces(revision: number, faces: number[]) {
     this.checkRevision(revision)
     return faces.map((face) => {
@@ -699,7 +710,7 @@ export class EngineDocument {
     } else if ('deleteBodies' in edit || 'deleteStepId' in edit) {
       step = deletion(edit, edit.dependents)
     } else {
-      step = 'shapeKind' in edit ? { shapeKind: edit.shapeKind, values: edit.values } : this.resolve(edit)
+      step = 'shapeKind' in edit ? { shapeKind: edit.shapeKind, values: edit.values, turn: edit.turn } : this.resolve(edit)
     }
     const state = 'importId' in step ? this.execute(current, step, sources) : this.prepare(step)
     this.markStale([...(fork ? [] : this.states.slice(0, this.cursor)), current])
@@ -1075,7 +1086,12 @@ export class EngineDocument {
     if ('shapeKind' in step) {
       if (bodies.length >= MAX_BODIES) throw new Error('This project has reached its body limit.')
       const created = project.addShape(step.shapeKind, step.values)
-      return { bodies: [...bodies, { name: created.name, shape: created.shape }], project: created.project }
+      if (!step.turn || Math.abs(step.turn.angle) < 1e-9) return { bodies: [...bodies, { name: created.name, shape: created.shape }], project: created.project }
+      // Turned about its own place, as one Undo with the shape's own name.
+      const pivot = ['x', 'y', 'z'].map((key) => Number(step.values[key] ?? 0)) as Vec3
+      const turned = created.project.transform(created.name, created.shape,
+        { kind: 'rotate', values: [String(step.turn.angle)], axis: step.turn.axis, pivot })
+      return { bodies: [...bodies, { name: created.name, shape: turned.shape }], project: turned.project.groupedSince(start, created.name) }
     }
     if ('sectionTarget' in step) {
       const [target, replacement] = [step.sectionTarget, step.sectionReplacement].map((face) => {

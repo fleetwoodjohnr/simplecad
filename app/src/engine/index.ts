@@ -192,6 +192,7 @@ async function onRenderer(channel: PortLike, data: unknown) {
       case 'roundFaces': result = document.roundFaces(req.revision, req.faces); break
       case 'extents': result = document.extents(req.revision, req.bodies); break
       case 'textFrame': result = document.textFrame(req.revision, req.face); break
+      case 'switchFit': result = document.switchFit(req.revision, req.face, req.slideOnV); break
       case 'holeSteps': result = document.holeSteps(req.revision, req.face); break
       case 'textureStep': result = document.isTextureOf(req.revision, req.face, req.step) ? 'yes' : ''; break
       case 'calibrate': calibrate(); result = ''; break

@@ -192,6 +192,7 @@ std::unique_ptr<Shape> sub_edge(const Shape &shape, uint32_t edge);
 void messages_to_stderr();
 uint32_t open_edges(const Shape &shape);
 HingeEdge hinge_edge(const Shape &shape, uint32_t edge);
+rust::Vec<uint32_t> neighbour_faces(const Shape &shape, uint32_t face);
 std::unique_ptr<Trsf> trsf_displacement(rust::Slice<const double> origin, rust::Slice<const double> z_dir,
                                         rust::Slice<const double> x_dir);
 double common_volume(const Shape &first, const Shape &second);

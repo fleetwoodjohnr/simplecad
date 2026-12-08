@@ -601,6 +601,8 @@ pub mod ffi {
         /// Edges on only one face: holes in the surface.
         fn open_edges(shape: &Shape) -> u32;
         fn hinge_edge(shape: &Shape, edge: u32) -> Result<HingeEdge>;
+        /// The faces that share an edge with `face`, each once.
+        fn neighbour_faces(shape: &Shape, face: u32) -> Result<Vec<u32>>;
         /// Local coordinates to the frame at `origin` with Z along `z_dir` and X along `x_dir`.
         fn trsf_displacement(
             origin: &[f64],

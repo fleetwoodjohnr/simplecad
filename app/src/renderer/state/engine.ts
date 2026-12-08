@@ -2,7 +2,7 @@
 // window message, and again after every engine restart; and requests
 // in flight when the engine dies are rejected rather than left waiting forever.
 
-import type { AppearanceEdit, ArrangeEdit, BodyHealth, HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, ModelImport, CopiedParts, LineUpEdit } from '@/shared/engine-protocol'
+import type { AppearanceEdit, ArrangeEdit, BodyHealth, HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, ModelImport, CopiedParts, LineUpEdit, SwitchFit } from '@/shared/engine-protocol'
 
 import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '@/shared/sketch'
 import { combine, partsReceived, type PartDisplay } from '@/shared/display'
@@ -239,6 +239,8 @@ export const extentsNow = (bodies: number[]) => latest === undefined ? Promise.r
 /** Where Text on face `face` measures from: its centre, then the text's X and Y directions. */
 export const readTextFrame = (revision: number, face: number) =>
   send<number[]>({ op: 'textFrame', revision, face }).then((v) => ({ center: v.slice(0, 3) as Vec3, x: v.slice(3, 6) as Vec3, y: v.slice(6, 9) as Vec3 }))
+export const readSwitchFit = (revision: number, face: number, slideOnV?: boolean) =>
+  send<SwitchFit>({ op: 'switchFit', revision, face, slideOnV })
 export const roundFaces = (revision: number, faces: number[]) =>
   send<(boolean | null)[]>({ op: 'roundFaces', revision, faces })
 export const holeSteps = (revision: number, face: number) =>

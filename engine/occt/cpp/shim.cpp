@@ -455,6 +455,26 @@ HingeEdge hinge_edge(const Shape &shape, uint32_t edge) {
   return out;
 }
 
+// The faces sharing an edge with face *face* (`faces` indices), each once.
+rust::Vec<uint32_t> neighbour_faces(const Shape &shape, uint32_t face) {
+  ShapeMap faces;
+  TopExp::MapShapes(shape.shape, TopAbs_FACE, faces);
+  if (face >= static_cast<uint32_t>(faces.Extent())) {
+    throw std::runtime_error("That face is not on the part it was picked from.");
+  }
+  const TopoDS_Shape &picked = faces.FindKey(static_cast<int>(face) + 1);
+  AncestorMap ancestors;
+  TopExp::MapShapesAndAncestors(shape.shape, TopAbs_EDGE, TopAbs_FACE, ancestors);
+  std::vector<TopoDS_Shape> found;
+  for_each_neighbour(ancestors, picked, found, &picked);
+  rust::Vec<uint32_t> out;
+  for (const auto &each : found) {
+    const auto index = static_cast<uint32_t>(faces.FindIndex(each) - 1);
+    if (std::find(out.begin(), out.end(), index) == out.end()) out.push_back(index);
+  }
+  return out;
+}
+
 // Local (x, y, z) to the frame at `origin` whose Z is `z_dir` and X is `x_dir` (gp_Trsf::SetDisplacement).
 std::unique_ptr<Trsf> trsf_displacement(rust::Slice<const double> origin, rust::Slice<const double> z_dir,
                                         rust::Slice<const double> x_dir) {

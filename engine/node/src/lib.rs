@@ -36,6 +36,21 @@ pub struct FaceInfo {
     pub area: f64,
 }
 
+/// A slide switch's lever, measured from its end (`Shape::switch_fit`).
+#[napi(object)]
+pub struct SwitchFit {
+    /// Along the slide, then across it, mm.
+    pub lever: Vec<f64>,
+    pub reach: f64,
+    pub end: Vec<f64>,
+    pub normal: Vec<f64>,
+    pub slide: Vec<f64>,
+    pub slide_on_v: bool,
+    /// The turn, in degrees about `axis` through the part's own origin, that stands a cap or guard on the lever.
+    pub axis: Vec<f64>,
+    pub angle: f64,
+}
+
 #[napi(object)]
 pub struct DisplayShape {
     pub volume: f64,
@@ -199,6 +214,24 @@ impl Shape {
         }
         let axes = ffi::text_axes(&frame);
         Ok(frame.center.iter().copied().chain(axes).collect())
+    }
+
+    /// Face `face` as the end of a slide switch's lever (`scad::accessories::switch_fit`): its size, how far it stands
+    /// out, and how a knob cap or guard is placed on it. It slides along the end's second side when `slide_on_v`.
+    #[napi]
+    pub fn switch_fit(&self, face: u32, slide_on_v: Option<bool>) -> Result<SwitchFit> {
+        let fit = scad::accessories::switch_fit(&self.inner, face, slide_on_v)
+            .map_err(Error::from_reason)?;
+        Ok(SwitchFit {
+            lever: fit.lever.to_vec(),
+            reach: fit.reach,
+            end: fit.end.to_vec(),
+            normal: fit.normal.to_vec(),
+            slide: fit.slide.to_vec(),
+            slide_on_v: fit.slide_on_v,
+            axis: fit.axis.to_vec(),
+            angle: fit.angle,
+        })
     }
 
     /// Face `face` as a round hole's wall: its radius and axis; none for any other face.

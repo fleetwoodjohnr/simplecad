@@ -1,7 +1,7 @@
-import { useState } from 'react'
-import type { ShapeEdit } from '@/shared/engine-protocol'
+import { useEffect, useState } from 'react'
+import type { ShapeEdit, SwitchFit, Vec3 } from '@/shared/engine-protocol'
 import { PROFILE_NAME_LENGTH, type ShapeProfile } from '@/shared/preferences'
-import { Btn, cx, inputCls, useLivePreview, firstField } from '../ui'
+import { Btn, cx, inputCls, useLivePreview, firstField, Segmented } from '../ui'
 
 /** Each shape's picture, rendered from the real shape by `tests/probes/shape-renders.spec.ts`. */
 const pictures = Object.fromEntries(Object.entries(import.meta.glob<string>('../assets/shapes/*.png', { eager: true, import: 'default' }))
@@ -40,13 +40,26 @@ const shapes: Record<string, { label: string; fields: Field[] }> = {
     ['edge_depth', 'Edge depth', 4.17], height(9.32), ['end_margin', 'End margin', 3], ['screw_holes', 'Screw holes', 0],
     ['screw_diameter', 'Screw hole size', 3.4]] },
   // The UPS Atlas board's slide switch, measured from its model.
-  switch_knob: { label: 'Switch knob', fields: [['lever_width', 'Lever width', 3.9], ['lever_thickness', 'Lever thickness', 3.9],
+  switch_knob: { label: 'Knob cap', fields: [['lever_width', 'Lever width', 3.9], ['lever_thickness', 'Lever thickness', 3.9],
     ['socket_depth', 'Socket depth', 3.5], ['clearance', 'Fit clearance', 0.15], ['width', 'Cap width', 9], ['depth', 'Cap depth', 7],
     ['height', 'Cap height', 6], ['ridges', 'Grip ridges', 3]] },
   switch_guard: { label: 'Switch guard', fields: [['opening_width', 'Opening width', 8], ['opening_depth', 'Opening depth', 6],
     height(5.5), ['wall', 'Wall', 1.6], ['tab_length', 'Tab length', 6], ['tab_thickness', 'Tab thickness', 2],
     ['hole_diameter', 'Screw hole size', 2.7]] },
 }
+
+/** A cap or guard sized to a measured lever: the cap 1.4 mm round the lever's socket at least (the defaults' walls for
+ * the XKB lever), the guard's opening that cap plus its travel and 0.3 mm each side. */
+function fitted(fit: SwitchFit, kind: string, travel: number): Record<string, string> {
+  const round = (n: number) => String(Math.round(n * 100) / 100)
+  const cap = fit.lever.map((size, i) => Math.max([9, 7][i], size + 2 * 0.15 + 2.8))
+  return kind === 'switch_knob'
+    ? { lever_width: round(fit.lever[0]), lever_thickness: round(fit.lever[1]), socket_depth: round(Math.min(3.5, fit.reach - 0.5)),
+      width: round(cap[0]), depth: round(cap[1]) }
+    : { opening_width: round(cap[0] + travel + 0.6), opening_depth: round(cap[1] + 0.6) }
+}
+const axisName = (v: Vec3) => 'XYZ'[v.map(Math.abs).indexOf(Math.max(...v.map(Math.abs)))]
+const crossed = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 
 /** The gallery's sections, all in the one Shape type group. */
 const groups: [string, string[]][] = [
@@ -73,13 +86,30 @@ interface Props {
   onPreview: (edit: ShapeEdit) => void
   onChange: () => void
   onCancel: () => void
+  /** The switch a new knob cap or guard is fitted to, once its lever's end has been clicked. */
+  fit?: SwitchFit
+  /** Whether the next click in the view picks the lever's end; none where fitting isn't offered. */
+  fitting?: boolean
+  onFitting?: (on: boolean) => void
+  onSlide?: (onV: boolean) => void
+  onClearFit?: () => void
 }
 
-export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfile, onApply, onPreview, onChange, onCancel }: Props) {
+export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfile, onApply, onPreview, onChange, onCancel,
+  fit, fitting, onFitting, onSlide, onClearFit }: Props) {
   const [kind, setKind] = useState(saved?.kind ?? 'box')
   const [edits, setEdits] = useState<Record<string, string>>({})
   const [profile, setProfile] = useState('')
   const [naming, setNaming] = useState<string>()
+  const [travel, setTravel] = useState('1.8')
+  const fits = !saved && !!onFitting && (kind === 'switch_knob' || kind === 'switch_guard')
+  const placedFit = fits ? fit : undefined
+  // A measured lever sizes the cap or guard; the fields stay to change.
+  useEffect(() => {
+    if (!placedFit) return
+    setEdits((now) => ({ ...now, ...fitted(placedFit, kind, Number(travel) || 0) }))
+    onChange()
+  }, [placedFit, kind, travel])
   const fields: Field[] = kind === 'polygon_prism' && saved?.values.across_corners !== undefined && saved.values.across_flats === undefined
     ? [['sides', 'Sides', 6], ['across_corners', 'Corner circle', 30], height(8)]
     : shapes[kind].fields
@@ -112,11 +142,17 @@ export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfi
     }))
     if (Object.values(values).some((value) => !value.trim())) return
     const run = commit ? onApply : onPreview
-    run({ shapeKind: kind, values })
+    if (!placedFit) return run({ shapeKind: kind, values })
+    // The cap's socket mouth, or the guard's foot, on the lever: then turned to stand along it.
+    // ponytail: the socket depth is read as mm, as typed numbers are; one typed with another unit lands off.
+    const back = kind === 'switch_knob' ? parseFloat(values.socket_depth) : placedFit.reach
+    const at = placedFit.end.map((n, i) => (n - back * placedFit.normal[i]).toFixed(4))
+    run({ shapeKind: kind, values: { ...values, x: at[0], y: at[1], z: at[2] }, turn: { axis: placedFit.axis, angle: placedFit.angle } })
   }
 
   // An edit previews as it is typed; a new shape shows once created.
-  useLivePreview(JSON.stringify([kind, edits]), !!saved && !busy && hasChanges, () => submit(false))
+  // A fitted one previews on its switch.
+  useLivePreview(JSON.stringify([kind, edits, placedFit]), (!!saved || !!placedFit) && !busy && hasChanges, () => submit(false))
   return <form aria-label={saved ? `Edit ${saved.name}` : 'Create shape'} className="grid shrink-0 gap-2 text-xs"
     onSubmit={(event) => { event.preventDefault(); submit(true) }}>
     {!saved && <div role="radiogroup" aria-label="Shape type" className="grid grid-cols-4 gap-1">
@@ -157,6 +193,26 @@ export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfi
         <Btn type="button" size="sm" variant="primary" disabled={!naming.trim()} onClick={saveProfile}>Save</Btn>
       </div>}
     </div>
+    {fits && <div role="group" aria-label="Fit to a switch" className="grid gap-1.5 rounded-lg border border-border p-2">
+      <span className="font-medium">Fit to a switch</span>
+      {placedFit ? <>
+        <p className="text-text-2">Lever {placedFit.lever.map((n) => n.toFixed(2)).join(' × ')} mm, standing {placedFit.reach.toFixed(2)} mm out.</p>
+        <div className="flex items-center justify-between gap-2"><span className="text-text-2">Slides along</span>
+          <Segmented label="Slides along" value={placedFit.slideOnV ? 'v' : 'u'} onChange={(side) => onSlide?.(side === 'v')} options={(() => {
+            const [here, there] = [axisName(placedFit.slide), axisName(crossed(placedFit.normal, placedFit.slide))]
+            const [u, v] = placedFit.slideOnV ? [there, here] : [here, there]
+            return [{ value: 'u', label: u === v ? 'One side' : u }, { value: 'v', label: u === v ? 'Other side' : v }]
+          })()} /></div>
+        {kind === 'switch_guard' && <label className="grid gap-1">Switch travel
+          <input className={inputCls} inputMode="decimal" value={travel} disabled={busy} onChange={(event) => setTravel(event.target.value)} />
+        </label>}
+        <Btn type="button" size="sm" disabled={busy} onClick={onClearFit}>Clear fit</Btn>
+      </> : <>
+        <Btn type="button" size="sm" aria-pressed={!!fitting} disabled={busy} onClick={() => onFitting?.(!fitting)}>
+          {fitting ? 'Click the lever’s end in the view…' : 'Pick the lever’s end'}</Btn>
+        <p className="text-text-3">On an imported switch, click the flat end of its lever: the {kind === 'switch_knob' ? 'cap' : 'guard'} is sized to it and placed on it.</p>
+      </>}
+    </div>}
     {fields.map(([key, label, initial], index) => <label key={key} className="grid gap-1">{label}
       <input className={inputCls} maxLength={255} value={edits[key] ?? initialText(key, initial)} required disabled={busy}
         {...(index === 0 && saved ? firstField : {})}

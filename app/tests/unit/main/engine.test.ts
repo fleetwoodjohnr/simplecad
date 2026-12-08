@@ -11,6 +11,7 @@ class FakeShape implements Shape {
   extents() { return this.bounds() }
   isHole() { return null }
   textFrame() { return [0, 0, 0, 1, 0, 0, 0, 1, 0] }
+  switchFit() { return { lever: [3.9, 3.9], reach: 4.6, end: [0, 0, 0], normal: [0, 0, 1], slide: [1, 0, 0], slideOnV: false, axis: [0, 0, 1], angle: 0 } }
   bore() { return null }
   hasBore() { return false }
   hasFace() { return false }
