@@ -3,6 +3,7 @@ import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, PanelRightClose, PanelRightO
 import type { HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { cleanColour, displayLength, MOST_RECENT_COLOURS } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
+import { readTextFrame } from '../state/engine'
 import { deletePlan, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, readExtents, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
 import { ToolRail, UndoRedo } from './ToolRail'
@@ -97,6 +98,12 @@ export function App() {
   const editingShape = toolOf(tool, 'shape')?.editing
   const faceTool = toolOf(tool, 'face')?.op
   const editingFace = toolOf(tool, 'face')?.editing
+  // Text on the clicked face: where its offsets are measured from (the engine's own frame), the offsets as they
+  // stand, and where a drag of its handle started.
+  const [textFrame, setTextFrame] = useState<{ face: number; center: Vec3; x: Vec3; y: Vec3 }>()
+  const [textOffset, setTextOffset] = useState<[string, string]>()
+  const textDrag = useRef<[number, number]>(undefined)
+  const textOpenedAt = useRef<Vec3>(undefined)
   const transformKind = toolOf(tool, 'transform')?.kind
   const bodyTool = toolOf(tool, 'body')
   const edgeTool = toolOf(tool, 'edgeFinish')
@@ -1692,6 +1699,49 @@ export function App() {
     })
   }
 
+  // Text: its frame on the clicked flat face, from the engine (the same the step places it by).
+  const textFace = faceTool === 'text' && !editingFace && selected !== undefined && model?.shape.faces[selected]?.planar ? selected : undefined
+  useEffect(() => {
+    setTextFrame(undefined)
+    if (textFace === undefined || revision === undefined) return
+    let current = true
+    void readTextFrame(revision, textFace).then((frame) => { if (current) setTextFrame({ face: textFace, ...frame }) }, () => undefined)
+    return () => { current = false }
+  }, [textFace, revision])
+  // A click on the face while Text is open puts the text there (the click that chose the face doesn't).
+  useEffect(() => {
+    textOpenedAt.current = holePosition
+    if (faceTool !== 'text') setTextOffset(undefined)
+  }, [faceTool])
+  useEffect(() => {
+    if (faceTool !== 'text' || !textFrame || textFrame.face !== selected || !holePosition || holePosition === textOpenedAt.current) return
+    const at = holePosition.map((v, i) => v - textFrame.center[i])
+    const along = (axis: Vec3) => Math.round((at[0] * axis[0] + at[1] * axis[1] + at[2] * axis[2]) * 100) / 100
+    setTextOffset([`${along(textFrame.x)} mm`, `${along(textFrame.y)} mm`])
+  }, [holePosition, textFrame])
+  // Its handle: on the text's middle, dragged across the face; its offsets follow.
+  if (faceTool === 'text' && textFrame && textFrame.face === selected && !busy) {
+    // ponytail: offsets typed in another unit or as a formula are read as their number in mm; the handle starts there.
+    const [ox, oy] = (textOffset ?? ['0', '0']).map((v) => parseFloat(v) || 0)
+    const { center, x, y } = textFrame
+    modelHandles.push({
+      key: 'text', label: 'Drag the text', at: [center.map((c, k) => c + ox * x[k] + oy * y[k]) as Vec3], across: [x, y],
+      reading: (moved) => `Text moved ${lengthText(moved)}`,
+      onAcross: (du, dv, commit) => {
+        textDrag.current ??= [ox, oy]
+        const [sx, sy] = textDrag.current
+        const round = (v: number) => Math.round(v * 1000) / 1000
+        setTextOffset([`${round(sx + du)} mm`, `${round(sy + dv)} mm`])
+        if (commit) textDrag.current = undefined
+      },
+      onCancel: () => {
+        const from = textDrag.current
+        textDrag.current = undefined
+        if (from) setTextOffset([`${from[0]} mm`, `${from[1]} mm`])
+      }
+    })
+  }
+
   // A joint's spots: dots on the second part's face, dragged across it, coloured by how each rates.
   if (spotting && joints && !busy) {
     shownSpots.forEach((uv, i) => {
@@ -2207,6 +2257,7 @@ export function App() {
               onApply={(edit) => mutate(() => createShape(revision, edit), true)} />}
             {faceTool && <FaceToolPanels tool={faceTool} editing={editingFace} busy={busy} model={model} selected={selected}
               holePosition={holePosition} body={movingBody} preset={faceStep?.faceSettings} saved={!!faceStep} holeInitial={holeInitial}
+              textOffset={textOffset} onTextOffset={setTextOffset}
               holeSpots={holeSpots} holeNote={spotting?.noun === 'hole' ? joints : undefined} holeTargets={spotTargets} onHoleSpots={setHoleSpots}
               holeRound={roundHole} holePlace={holePlace} onHolePlace={setHolePlace} onCylinder={onCylinder}
               holeTicked={holeTicked} onHoleTicked={setHoleTicked} textureFaces={textureFaces}

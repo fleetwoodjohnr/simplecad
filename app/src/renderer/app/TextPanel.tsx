@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { TextSettings } from '@/shared/engine-protocol'
 import { Btn, inputCls, useLivePreview, More, firstField } from '../ui'
 
@@ -17,10 +17,21 @@ interface Props {
   at?: string
   onApply: (settings: TextSettings) => void
   onCancel: () => void
+  /** X and Y offsets set from outside: the text's handle dragged, or the face clicked where it goes. */
+  offset?: [string, string]
+  /** The offsets as they stand, so the handle sits on the text. */
+  onOffset?: (offset: [string, string]) => void
 }
 
-export function TextPanel({ busy, planar, preset, at, onChange, onPreview, onApply, onCancel }: Props) {
+export function TextPanel({ busy, planar, preset, at, onChange, onPreview, onApply, onCancel, offset, onOffset }: Props) {
   const [settings, setSettings] = useState<TextSettings>(() => ({ ...defaultTextSettings, ...preset }))
+  useEffect(() => {
+    if (offset && (offset[0] !== settings.offset_x || offset[1] !== settings.offset_y)) {
+      setSettings((previous) => ({ ...previous, offset_x: offset[0], offset_y: offset[1] }))
+      onChange()
+    }
+  }, [offset?.[0], offset?.[1]])
+  useEffect(() => onOffset?.([settings.offset_x, settings.offset_y]), [settings.offset_x, settings.offset_y])
   const enabled = !busy && planar && settings.text.trim().length > 0
   const field = <K extends keyof TextSettings>(key: K, value: TextSettings[K]) => {
     setSettings((previous) => ({ ...previous, [key]: value }))

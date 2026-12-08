@@ -94,6 +94,7 @@ std::unique_ptr<Shape> sweep_sketch(const SketchProfile &profile, const SketchPr
 std::unique_ptr<Shape> loft_sketches(rust::Slice<const SketchProfile> sections, bool ruled);
 rust::Vec<double> sketch_path_offsets(const SketchProfile &path, uint32_t count);
 std::unique_ptr<Shape> make_box(double dx, double dy, double dz);
+rust::Vec<double> text_axes(const PlaneFrame &plane);
 TextResult face_text(const Shape &body, const PlaneFrame &plane,
                      rust::Slice<const TextCharacter> text,
                      rust::Slice<const TextFont> fonts,

@@ -10,6 +10,7 @@ class FakeShape implements Shape {
   bounds() { return [0, 0, 0, 1, 1, 1] }
   extents() { return this.bounds() }
   isHole() { return null }
+  textFrame() { return [0, 0, 0, 1, 0, 0, 0, 1, 0] }
   bore() { return null }
   hasBore() { return false }
   hasFace() { return false }

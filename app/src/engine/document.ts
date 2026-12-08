@@ -50,6 +50,8 @@ export interface Shape {
   extents(): number[]
   /** Whether a face is a hole (true) or a shaft (false); null for a face that is not cylindrical. */
   isHole(face: number): boolean | null
+  /** Text's frame on flat face `face`: centre, X, Y (nine numbers). */
+  textFrame(face: number): number[]
   /** Face `face` as a round hole's wall: its radius and axis. */
   bore(face: number): { radius: number; point: number[]; direction: number[] } | null
   /** Whether some round hole of this radius has its axis along `direction` through `point`. */
@@ -554,6 +556,15 @@ export class EngineDocument {
   extents(revision: number, bodies: number[]) {
     this.checkRevision(revision)
     return bodies.map((body) => this.current.bodies[body]?.shape?.extents() ?? null)
+  }
+
+  /** Text's frame on (displayed) face `face`: centre, X and Y, as nine numbers. */
+  textFrame(revision: number, face: number) {
+    this.checkRevision(revision)
+    const pick = this.pick(face)
+    const shape = this.current.bodies[pick.body]?.shape
+    if (!shape) throw new Error('That part has no geometry.')
+    return shape.textFrame(pick.face)
   }
 
   roundFaces(revision: number, faces: number[]) {

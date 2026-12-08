@@ -467,6 +467,8 @@ pub mod ffi {
         fn loft_sketches(sections: &[SketchProfile], ruled: bool) -> Result<UniquePtr<Shape>>;
         fn sketch_path_offsets(path: &SketchProfile, count: u32) -> Result<Vec<f64>>;
         fn make_box(dx: f64, dy: f64, dz: f64) -> Result<UniquePtr<Shape>>;
+        /// Text's own axes on `plane`, X then Y: offsets are measured along them from its centre.
+        fn text_axes(plane: &PlaneFrame) -> Vec<f64>;
         fn face_text(
             body: &Shape,
             plane: &PlaneFrame,

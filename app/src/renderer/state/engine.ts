@@ -236,6 +236,9 @@ export const readExtents = (revision: number, bodies: number[]) =>
   send<(number[] | null)[]>({ op: 'extents', revision, bodies })
 /** For tests: the parts' boxes in the model as it stands now. */
 export const extentsNow = (bodies: number[]) => latest === undefined ? Promise.resolve([]) : readExtents(latest, bodies)
+/** Where Text on face `face` measures from: its centre, then the text's X and Y directions. */
+export const readTextFrame = (revision: number, face: number) =>
+  send<number[]>({ op: 'textFrame', revision, face }).then((v) => ({ center: v.slice(0, 3) as Vec3, x: v.slice(3, 6) as Vec3, y: v.slice(6, 9) as Vec3 }))
 export const roundFaces = (revision: number, faces: number[]) =>
   send<(boolean | null)[]>({ op: 'roundFaces', revision, faces })
 export const holeSteps = (revision: number, face: number) =>

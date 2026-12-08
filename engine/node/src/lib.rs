@@ -186,6 +186,21 @@ impl Shape {
         Ok(data.cylindrical.then_some(data.internal))
     }
 
+    /// Where text on face `face` is measured from, as the Text step places it: the face's centre, then the text's
+    /// X and Y directions. An error for a face that isn't flat.
+    #[napi]
+    pub fn text_frame(&self, face: u32) -> Result<Vec<f64>> {
+        let frame = ffi::plane_frame(&*ffi::sub_face(&self.inner, face).map_err(reason)?)
+            .map_err(reason)?;
+        if !frame.planar {
+            return Err(Error::from_reason(
+                "Text can only be placed on a flat face.",
+            ));
+        }
+        let axes = ffi::text_axes(&frame);
+        Ok(frame.center.iter().copied().chain(axes).collect())
+    }
+
     /// Face `face` as a round hole's wall: its radius and axis; none for any other face.
     #[napi]
     pub fn bore(&self, face: u32) -> Result<Option<Bore>> {

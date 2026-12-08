@@ -145,6 +145,20 @@ TopoDS_Shape prism(const TopoDS_Shape &profile, const gp_Vec &direction) {
 
 } // namespace
 
+// Text's X runs along world X on a face that looks up or down, else level across the face; Y is normal × X.
+static gp_Dir text_x(const gp_Dir &normal) {
+  return std::abs(normal.Z()) > 0.9 ? gp::DX() : gp_Dir(-normal.Y(), normal.X(), 0);
+}
+
+rust::Vec<double> text_axes(const PlaneFrame &plane) {
+  const gp_Dir normal(plane.normal[0], plane.normal[1], plane.normal[2]);
+  const gp_Dir x = text_x(normal);
+  const gp_Dir y = normal.Crossed(x);
+  rust::Vec<double> out;
+  for (const double value : {x.X(), x.Y(), x.Z(), y.X(), y.Y(), y.Z()}) out.push_back(value);
+  return out;
+}
+
 TextResult face_text(const Shape &body, const PlaneFrame &plane,
                      rust::Slice<const TextCharacter> text,
                      rust::Slice<const TextFont> fonts,
@@ -160,9 +174,7 @@ TextResult face_text(const Shape &body, const PlaneFrame &plane,
   }
 
   const gp_Dir normal(plane.normal[0], plane.normal[1], plane.normal[2]);
-  const gp_Dir x = std::abs(normal.Z()) > 0.9
-      ? gp::DX()
-      : gp_Dir(-normal.Y(), normal.X(), 0);
+  const gp_Dir x = text_x(normal);
   gp_Trsf placement;
   placement.SetDisplacement(
       gp_Ax3(gp::Origin(), gp::DZ(), gp::DX()),
