@@ -80,13 +80,15 @@ export function useProjectFiles({ busy, dirty, revision, mutate }: {
   }, [busy, dirty, projectRequested, revision])
 
   // Marked saved only once the file is written: a cancelled dialog or a failed write leaves the work unsaved.
-  const save = (saveAs: boolean, close = false) => {
+  // `after` runs once the file is written (sending it to Simple Vault, say).
+  const save = (saveAs: boolean, close = false, after?: () => Promise<void>) => {
     if (revision === undefined) return
     mutate(async () => {
       const name = await window.simplecad.saveProject(await saveModel(revision), saveAs)
       if (!name) return
       setFileName(name)
       const next = await markSaved(revision)
+      await after?.()
       if (close) {
         closing.current = true
         void window.simplecad.windowClose()

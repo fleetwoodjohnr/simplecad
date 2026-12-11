@@ -8,8 +8,9 @@ import { EngineHost } from './engine-host'
 import { cancelRestart, checkForUpdates } from './update-dialog'
 import { readLegacyPreferences } from './preferences'
 import { openControlsFile, saveControlsFile } from './controls-files'
-import { acceptProjectFile, forgetProjectFile, forgetRecentProject, offerProjectFile, openProjectFile, openRecentProject, recentProjects, openModelFile, projectName, saveExportFile, saveProjectFile, timing } from './project-files'
+import { acceptProjectFile, forgetProjectFile, forgetRecentProject, offerProjectFile, openProjectFile, openRecentProject, recentProjects, openModelFile, projectFile, projectName, saveExportFile, saveProjectFile, timing } from './project-files'
 import { sendToSlicer } from './slicer'
+import { sendToVault } from './vault'
 import { calibrationPath, readCalibration, saveCalibration } from './calibration'
 import { readParts, writeParts } from './clipboard'
 import { describeAge, leftovers, readRecovered, recoveryDir, remove, sessionFile } from './recovery'
@@ -153,6 +154,11 @@ function registerIpc() {
   handle('export:save', (_event, data: unknown, format: unknown) => mainWindow ? saveExportFile(mainWindow, data, format) : undefined)
   handle('controls:save', (_event, text: unknown) => mainWindow ? saveControlsFile(mainWindow, text) : undefined)
   handle('controls:open', () => mainWindow ? openControlsFile(mainWindow) : undefined)
+  // The project's own file, never a path from the window.
+  handle('project:vault', () => {
+    const file = projectFile()
+    return file ? sendToVault(file) : { ok: false, error: 'Save the project first.' }
+  })
   handle('slicer:send', (_event, data: unknown) => sendToSlicer(data, projectName()))
   handle('clipboard:write-parts', (_event, data: unknown, names: unknown) => writeParts(data, names))
   handle('clipboard:read-parts', () => readParts())

@@ -27,6 +27,8 @@ export interface SimpleCadApi {
   openControls(): Promise<{ name: string; text: string } | undefined>
   /** Writes the model as 3MF and opens it in a slicer; resolves to the slicer's name. */
   sendToSlicer(data: Uint8Array): Promise<string>
+  /** Hands the saved project file to Simple Vault, which adds it to a vault. */
+  sendToVault(): Promise<{ ok: true } | { ok: false; error: string }>
   /** Copied parts on the system clipboard, with their names as plain text for other programs; read back, or undefined
    * when the clipboard holds something else. */
   writeParts(data: Uint8Array, names: string): Promise<void>

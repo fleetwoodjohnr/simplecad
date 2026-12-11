@@ -3,6 +3,13 @@
 Each version's section is the GitHub release's notes, and what the in-app
 updater shows (`scripts/release_notes.py`).
 
+## 0.11.0 (2026-12-11)
+
+Save a copy of the project straight into Simple Vault.
+
+- File → Save a copy to Simple Vault: saves the project, then hands the `.scad3` file to Simple Vault,
+  which adds it to a vault (unlocking it first if it is locked). The file on disk stays where it is.
+
 ## 0.10.0 (2026-12-08)
 
 A new look, magnets that land where they should, and parts that fit what you

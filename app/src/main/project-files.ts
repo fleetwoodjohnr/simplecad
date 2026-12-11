@@ -235,6 +235,9 @@ export async function saveProjectFile(window: BrowserWindow, data: unknown, save
 }
 
 /** The open project's name, as exports are named after it. */
+/** The open project's file, once it has been saved or opened. */
+export const projectFile = () => current
+
 export const projectName = () => current ? path.basename(current, path.extname(current)) : 'Untitled'
 
 export async function saveExportFile(window: BrowserWindow, data: unknown, format: unknown) {

@@ -2311,6 +2311,10 @@ export function App() {
                 return <MenuItem key={id} disabled={!actions[id].enabled} onSelect={actions[id].run}
                   shortcut={shortcuts[id]}>{command.label}</MenuItem>
               })}
+              <MenuItem disabled={!ready} onSelect={() => save(false, false, async () => {
+                const sent = await window.simplecad.sendToVault()
+                setNotice(sent.ok ? 'Sent to Simple Vault.' : sent.error)
+              })}>Save a copy to Simple Vault</MenuItem>
               <MenuItem disabled={!ready} onSelect={importSolid}>Import model</MenuItem>
               {(['step', 'stl', 'obj', '3mf'] as const).map((format) =>
                 <MenuItem key={format} disabled={!ready || (format === 'step'

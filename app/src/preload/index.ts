@@ -24,6 +24,7 @@ const api: SimpleCadApi = {
   saveControls: (text) => ipcRenderer.invoke('controls:save', text),
   openControls: () => ipcRenderer.invoke('controls:open'),
   sendToSlicer: (data) => ipcRenderer.invoke('slicer:send', data),
+  sendToVault: () => ipcRenderer.invoke('project:vault'),
   writeParts: (data, names) => ipcRenderer.invoke('clipboard:write-parts', data, names),
   readParts: () => ipcRenderer.invoke('clipboard:read-parts'),
   readCalibration: () => ipcRenderer.invoke('calibration:read'),
