@@ -113,7 +113,7 @@ test('raises and engraves text through the geometry worker, then saves and reope
     await expect(editor.getByLabel('Depth')).toHaveValue('3 mm / 2')
     await editor.getByRole('button', { name: 'Cancel' }).click()
     await reopened.page.getByRole('button', { name: 'File', exact: true }).click()
-    await reopened.page.getByRole('menuitem', { name: /^Save(?! As)/ }).click()
+    await reopened.page.getByRole('menuitem', { name: /^Save(?! As| a copy)/ }).click()
     await expect(reopened.page.getByText('Text.scad3', { exact: true })).toBeVisible()
     await reopened.app.close()
   } finally {
@@ -989,7 +989,7 @@ test('saves a pull into the project and reopens it', async () => {
   await expect(steps).toHaveText(['Imported solid', 'Imported solid2', 'Pull'])
 
   await file.click()
-  await page.getByRole('menuitem', { name: /^Save(?! As)/ }).click()
+  await page.getByRole('menuitem', { name: /^Save(?! As| a copy)/ }).click()
   await expect(page.getByText('features-copy.scad3', { exact: true })).toBeVisible()
 
   // Saved, so a new model starts without asking; reopening the file reads the pull back from it.
@@ -1010,7 +1010,7 @@ test('saves a pull into the project and reopens it', async () => {
     return target
   })
   await file.click()
-  await page.getByRole('menuitem', { name: /^Save(?! As)/ }).click()
+  await page.getByRole('menuitem', { name: /^Save(?! As| a copy)/ }).click()
   await expect(page.getByText('new-box.scad3', { exact: true })).toBeVisible()
   await file.click()
   await page.getByRole('menuitem', { name: 'Open project' }).click()

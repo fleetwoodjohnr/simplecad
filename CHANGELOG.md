@@ -3,7 +3,7 @@
 Each version's section is the GitHub release's notes, and what the in-app
 updater shows (`scripts/release_notes.py`).
 
-## 0.11.0 (2026-12-11)
+## 0.11.1 (2026-12-11)
 
 Save a copy of the project straight into Simple Vault.
 
