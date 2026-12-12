@@ -3,6 +3,24 @@
 Each version's section is the GitHub release's notes, and what the in-app
 updater shows (`scripts/release_notes.py`).
 
+## 0.12.0 (2026-12-12)
+
+Six new shapes for decorative prints. Open **Shape → Architectural**.
+
+- **Ornate frame** surrounds a photo with carved scrolls, leaves and a beaded inner border.
+  Choose 4 × 6, 5 × 7 or 8 × 10 inches under Profile, or enter your own photo dimensions.
+  The lip covers 3 mm of each edge. Set the back recess depth to fit the glass, picture and backing.
+- **Scroll corner** and **Floral corner** are individual flat-backed ornaments. Choose any of
+  the four corners to turn the arms into place.
+- **Ornate molding** fits a whole number of leaf fans between the ends of a straight strip.
+  Set the length and the spacing you want. The actual spacing adjusts to keep each fan intact.
+- **Ionic pillar** stands on a square base. **Ornate pillar** adds carved flutes and a round foot.
+  Set the overall height, shaft diameter, base width and number of flutes.
+
+Save settings as profiles and edit the shapes from History. Use **Solid** view to see the carving
+without construction edges. Existing projects keep their geometry. Rebuilding these new shapes
+requires SimpleCAD 0.12.0 or later.
+
 ## 0.11.1 (2026-12-11)
 
 Save a copy of the project straight into Simple Vault.

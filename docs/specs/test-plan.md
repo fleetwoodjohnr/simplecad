@@ -1899,3 +1899,14 @@ the app. Added with the installed 0.9.0 engine, so 0.9.0 opens and edits it:
 - **`release.yml` dry run**: 48098478236 on `bc026cd` was cancelled after its Windows upgrade drill sat for 44 minutes
   (the whole Windows job took 30 minutes for 0.9.0; nothing in packaging changed, and GitHub kept no log).
   48114206888 on `be43927` passed: every job green, the Windows drill included. No tag or release was made.
+
+## 0.12.0 architectural shapes
+
+- Run the Rust integration test `ornaments` for the six solids, closed edges, frame opening and photo fit,
+  both corner styles in all four positions, pillar heights, complete molding repeats, History changes,
+  recipe rebuild, and STEP, STL, OBJ and 3MF export.
+- Run `ornaments.spec.ts` in the desktop suite for the gallery, inch presets, saved corner profiles and edits.
+  Check the 800 × 600 layout too.
+- From `app`, use `SHOTS=/tmp/architecture npx playwright test -c tests/probes/readme-shots.config.mts -g architecture`
+  for a gallery shot and four views of each part. Check the continuity of the frame's inner trim and the
+  unobstructed pocket, the flat backs of the appliqués, the ends of the strip and the two different feet.

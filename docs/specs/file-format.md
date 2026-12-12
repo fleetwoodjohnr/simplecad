@@ -33,6 +33,20 @@ deep) from Wikipedia's "Picatinny rail". Weaver slots are 0.180 in, with no stan
 Crazy: Picatinny Rail Basics", 2010). The switch defaults are the UPS Atlas board's slide switch, measured from its STEP
 model (`engine/scad/src/accessories.rs`).
 
+### Architectural shapes in 0.12.0
+
+These six steps use format 4. Lengths accept the usual expressions. Styles are part of the step type.
+
+| Step | Inputs |
+|---|---|
+| `ornate_frame` | `photo_width`, `photo_height`, `border`, `thickness`, `recess`, `relief`. Subtract 6 mm from each photo dimension for the opening and add 0.5 mm for the rear pocket. Border runs from the opening to the outside edge. |
+| `scroll_corner`, `floral_corner` | `size`, `thickness`, `relief`, `corner` (top_left, top_right, bottom_left or bottom_right viewed from +Z) |
+| `ornate_molding` | `length`, `width`, `thickness`, `relief`, `spacing`. Round length divided by spacing to the nearest whole repeat, with at least one. |
+| `ionic_pillar`, `ornate_pillar` | `height`, `diameter`, `base_width`, `flutes` (integer). The ornate style also uses `foot_diameter` and `relief`. |
+
+Thickness excludes the raised design. Relief controls the height of the curved profile before smoothing.
+Pillar height includes the base and capital.
+
 ## Rules
 
 - **Old projects must open.** Every earlier format opens and edits in the current version. Newer files need not open

@@ -21,6 +21,18 @@ What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ![The window: tools down the left, a chosen face's bar beside it, and the part's exact size, the parts and History on the right](docs/shots/selection_bar.png)
 
+## Architectural shapes
+
+Open **Shape → Architectural** for an ornate picture frame, two corner appliqués, repeating straight molding
+and two Ionic pillars. Choose **Solid** view to see the carvings. Double-click a part to adjust its dimensions.
+
+For a frame, enter the photo size or pick a preset under **Profile**. Swap width and height for landscape.
+The default 4 × 6 inch frame measures 159.6 × 210.4 mm overall. The opening hides 3 mm of each photo edge.
+The pocket on the back allows 0.25 mm per side. Set its depth for the glass, picture and backing together.
+The frame is one piece. Check its outside dimensions against your print bed before slicing.
+
+![Six architectural shapes in the Shape gallery](docs/shots/architecture.png)
+
 ## Requirements
 
 64-bit Linux (glibc 2.35 or newer), Windows 10 or 11, or macOS 13 or newer, with working WebGL. There are no ARM
