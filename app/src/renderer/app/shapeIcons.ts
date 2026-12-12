@@ -127,8 +127,33 @@ const bolt: P[] = [[3, 16], [-9, -1], [-1, -1], [-4, -16], [9, 3], [1, 3]]
 const ridges = (count: number, width: number, depth: number, height: number, z: number, spacing: number) =>
   Array.from({ length: count }, (_, i) => prism(rect(width, depth, (i - (count - 1) / 2) * spacing), height, [], z))
 
+const rosette = (x: number, y: number, radius: number, z: number) => prism(shift(
+  Array.from({ length: 36 }, (_, i): P => {
+    const t = TAU * i / 36
+    const r = radius * (0.8 + 0.2 * Math.cos(6 * t))
+    return [r * Math.cos(t), r * Math.sin(t)]
+  }), x, y), 1.5, [], z)
+const column = (ornate: boolean) => draw([
+  ...(ornate ? [prism(circle(11), 2)] : []), prism(rect(15, 15), 5, [], 2),
+  prism(circle(7), 2, [], 7), prism(circle(5), 30, [], 9),
+  ...[0, 1, 2, 3, 4].map((i) => prism(shift(circle(0.9, 8), 5 * Math.sin(i * 0.6 - 0.4), -5 * Math.cos(i * 0.6 - 0.4)), 30, [], 9)),
+  prism(circle(7), 2, [], 39), prism(rect(16, 13), 4, [], 41),
+  ...[-5, 5].map((x) => standUp(prism(shift(circle(3, 16), x, 42), 2, [shift(circle(1.2, 12), x, 42)], 6))),
+  prism(rect(18, 15), 2, [], 45)
+], 17)
+const cornerArm: P[] = [[0, 0], [4, 6], [15, 6], [26, 1], [34, 0], [28, -3], [12, -2], [7, -7],
+  [2, -12], [3, -28], [0, -34], [-1, -26], [-6, -15], [-6, -4]]
+
 /** Every shape the gallery offers, by its kind. */
 export const shapeIcons = {
+  ornate_frame: draw([prism(rect(34, 44), 4, [rect(18, 28)]), prism(rect(22, 32), 1, [rect(18, 28)], 4),
+    ...[-13, 13].flatMap((x) => [-18, 0, 18].map((y) => rosette(x, y, 4, 4)))], FLAT),
+  scroll_corner: draw([prism(cornerArm, 3), prism(shift(circle(5), 2, -2), 2, [shift(circle(2), 2, -2)], 3)], 62),
+  floral_corner: draw([prism(cornerArm, 3), rosette(1, -1, 8, 3), rosette(12, 2, 5, 3), rosette(-2, -12, 5, 3)], 62),
+  ornate_molding: draw([prism(rect(54, 15), 4), prism(rect(54, 2, 0, -6), 2, [], 4),
+    ...[-20, -10, 0, 10, 20].map((x) => rosette(x, 1, 5, 4))], 38),
+  ionic_pillar: column(false),
+  ornate_pillar: column(true),
   box: draw([prism(rect(40, 30), 22)]),
   cylinder: draw([prism(circle(13), 28)]),
   sphere: draw([revolve(Array.from({ length: 17 }, (_, i): P => [15 * Math.sin(Math.PI * i / 16), -15 * Math.cos(Math.PI * i / 16)]), 40)]),

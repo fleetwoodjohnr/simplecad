@@ -4,7 +4,7 @@
 import { copyFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import { addBox, clearSelection, edgePoints, expect, handleAt, launch, partAt, pickShape, scratchDir, test } from '../e2e/helpers'
+import { command, viewAll, addBox, clearSelection, edgePoints, expect, handleAt, launch, partAt, pickShape, scratchDir, test } from '../e2e/helpers'
 
 const out = process.env.SHOTS ?? scratchDir('scad-shots-')
 const shot = async (page: Page, name: string) => {
@@ -172,3 +172,27 @@ test('fillet_drag: an edge rounded by dragging its handle, the radius at the poi
   await page.keyboard.press('Escape')
   await page.mouse.up()
 })
+
+for (const kind of ['ornate_frame', 'scroll_corner', 'floral_corner', 'ornate_molding', 'ionic_pillar', 'ornate_pillar']) {
+  test('architecture: ' + kind, async () => {
+    const { page } = await launch({ empty: true })
+    await tool(page, 'Shape')
+    const form = page.getByRole('form', { name: 'Create shape' })
+    await pickShape(form, kind)
+    if (kind === 'ornate_frame') {
+      await form.locator('[data-kind="ornate_frame"]').evaluate((tile) => tile.scrollIntoView({ block: 'center' }))
+      await shot(page, 'architecture')
+    }
+    await form.getByRole('button', { name: 'Create', exact: true }).click()
+    await expect(form).toBeHidden({ timeout: 90_000 })
+    await page.keyboard.press('Escape')
+    await viewAll(page).choose('Solid')
+    await page.getByRole('button', { name: 'Fit view', exact: true }).click()
+    await shot(page, kind)
+    for (const view of [kind.endsWith('pillar') ? 'Front' : 'Top', 'Right', 'Bottom']) {
+      await command(page, view + ' view')
+      await page.waitForTimeout(400)
+      await shot(page, kind + '-' + view)
+    }
+  })
+}

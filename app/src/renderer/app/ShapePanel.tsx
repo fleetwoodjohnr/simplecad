@@ -17,12 +17,24 @@ function ShapeIcon({ kind }: { kind: ShapeKind }) {
   </svg>
 }
 
-type Field = [name: string, label: string, initial: number]
+type Field = [name: string, label: string, initial: number | string]
 const height = (initial: number): Field => ['height', 'Height', initial]
 const radius = (initial: number): Field => ['radius', 'Radius', initial]
 const size: Field = ['size', 'Size', 30]
 const dimensions = (width: number, depth: number, tall: number): Field[] => [['width', 'Width', width], ['depth', 'Depth', depth], height(tall)]
+const thickness = (initial: number): Field => ['thickness', 'Body thickness', initial]
+const relief = (initial: number): Field => ['relief', 'Relief depth', initial]
+const corners: Field[] = [['size', 'Arm length', 100], thickness(2), relief(6), ['corner', 'Corner', 'top_left']]
+const pillar: Field[] = [height(150), ['diameter', 'Shaft diameter', 20], ['base_width', 'Base width', 30], ['flutes', 'Flutes', 20]]
 const shapes: Record<string, { label: string; fields: Field[] }> = {
+  ornate_frame: { label: 'Ornate frame', fields: [['photo_width', 'Photo width', 101.6], ['photo_height', 'Photo height', 152.4],
+    ['border', 'Border width', 32], thickness(10), relief(5), ['recess', 'Back recess depth', 6]] },
+  scroll_corner: { label: 'Scroll corner', fields: corners },
+  floral_corner: { label: 'Floral corner', fields: corners },
+  ornate_molding: { label: 'Ornate molding', fields: [['length', 'Length', 160], ['width', 'Width', 32],
+    thickness(5), relief(5), ['spacing', 'Target repeat spacing', 24]] },
+  ionic_pillar: { label: 'Ionic pillar', fields: pillar },
+  ornate_pillar: { label: 'Ornate pillar', fields: [...pillar, ['foot_diameter', 'Foot diameter', 46], relief(0.8)] },
   box: { label: 'Box', fields: dimensions(40, 30, 20) },
   cylinder: { label: 'Cylinder', fields: [radius(12), height(30)] },
   sphere: { label: 'Sphere', fields: [radius(15)] },
@@ -76,11 +88,14 @@ const groups: [string, ShapeKind[]][] = [
   ['Basic', ['box', 'cylinder', 'sphere', 'cone', 'torus', 'tube', 'wedge', 'oval', 'pill']],
   ['Polygons', ['triangle', 'pentagon', 'hexagon', 'octagon', 'polygon_prism']],
   ['Decorative', ['star', 'heart', 'cross', 'crescent', 'lightning']],
+  ['Architectural', ['ornate_frame', 'scroll_corner', 'floral_corner', 'ornate_molding', 'ionic_pillar', 'ornate_pillar']],
   ['Functional', ['vent_plate', 'accessory_rail', 'switch_knob', 'switch_guard']],
 ]
 
 /** Settings that come with the app: Weaver slots are 0.180 in, with no standard spacing (Shooting Times, "Rail Crazy"). */
 const presets: ShapeProfile[] = [
+  ...[[4, 6], [5, 7], [8, 10]].map(([w, h]) => ({ kind: 'ornate_frame', name: w + ' × ' + h + ' in',
+    values: { photo_width: w + 'in', photo_height: h + 'in' } })),
   { kind: 'accessory_rail', name: 'Picatinny (MIL-STD-1913)', values: {} },
   { kind: 'accessory_rail', name: 'Weaver (slot spacing varies: measure yours)', values: { slot_width: '4.57' } },
 ]
@@ -123,7 +138,7 @@ export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfi
   const fields: Field[] = kind === 'polygon_prism' && saved?.values.across_corners !== undefined && saved.values.across_flats === undefined
     ? [['sides', 'Sides', 6], ['across_corners', 'Corner circle', 30], height(8)]
     : shapes[kind].fields
-  const initialText = (key: string, initial: number) => saved?.values[key] ?? String(initial)
+  const initialText = (key: string, initial: number | string) => saved?.values[key] ?? String(initial)
   const own = profiles.filter((each) => each.kind === kind)
   const offered = [...presets.filter((each) => each.kind === kind), ...own]
   const chosen = own.find((each) => each.name === profile)
@@ -222,7 +237,25 @@ export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfi
         <p className="text-text-3">On an imported switch, click the flat end of its lever: the {kind === 'switch_knob' ? 'cap' : 'guard'} is sized to it and placed on it.</p>
       </>}
     </div>}
-    {fields.map(([key, label, initial], index) => <label key={key} className="grid gap-1">{label}
+    {kind === 'ornate_frame' && <p className="text-text-2">The lip covers 3 mm of each photo edge. The back recess leaves 0.25 mm clearance on each side.</p>}
+    {kind === 'ornate_molding' && <p className="text-text-2">Spacing adjusts to fit whole repeats along the length.</p>}
+    {fields.map(([key, label, initial], index) => key === 'corner'
+      ? <div key={key} role="group" aria-label="Corner" className="grid grid-cols-2 gap-1">
+        {['top_left', 'top_right', 'bottom_left', 'bottom_right'].map((position, i) => {
+          const active = (edits[key] ?? initialText(key, initial)) === position
+          return <button type="button" key={position} disabled={busy} aria-pressed={active}
+            className={cx('flex items-center justify-center gap-2 rounded-md border py-2',
+              active ? 'border-accent bg-accent-soft text-accent-ink' : 'border-border hover:bg-hover')}
+            onClick={() => { setEdits({ ...edits, [key]: position }); onChange() }}>
+            <svg aria-hidden width="16" height="16" viewBox="0 0 16 16">
+              <path transform={'rotate(' + [0, 90, 270, 180][i] + ' 8 8)'} d="M2 14V2H14M5 11V9Q5 5 9 5H11"
+                fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+            {['Top left', 'Top right', 'Bottom left', 'Bottom right'][i]}
+          </button>
+        })}
+      </div>
+      : <label key={key} className="grid gap-1">{label}
       <input className={inputCls} maxLength={255} value={edits[key] ?? initialText(key, initial)} required disabled={busy}
         {...(index === 0 && saved ? firstField : {})}
         onChange={(event) => { setEdits({ ...edits, [key]: event.target.value }); onChange() }} />
