@@ -34,6 +34,7 @@ static void trycatch(Try &&func, Fail &&fail) noexcept try {
 
 namespace simplecad {
 
+struct Ornament;
 struct MeshBuffers;
 struct FaceData;
 struct FaceFingerprint;
@@ -93,6 +94,7 @@ std::unique_ptr<Shape> sweep_sketch(const SketchProfile &profile, const SketchPr
                                     bool keep_orientation, bool contact);
 std::unique_ptr<Shape> loft_sketches(rust::Slice<const SketchProfile> sections, bool ruled);
 rust::Vec<double> sketch_path_offsets(const SketchProfile &path, uint32_t count);
+std::unique_ptr<Shape> ornament(rust::Str kind, const Ornament &settings);
 std::unique_ptr<Shape> make_box(double dx, double dy, double dz);
 rust::Vec<double> text_axes(const PlaneFrame &plane);
 TextResult face_text(const Shape &body, const PlaneFrame &plane,

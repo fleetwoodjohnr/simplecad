@@ -8,6 +8,21 @@
 
 #[cxx::bridge(namespace = "simplecad")]
 pub mod ffi {
+    /// Resolved dimensions in mm. Only the fields used by the selected shape are set.
+    #[derive(Default)]
+    pub struct Ornament {
+        pub width: f64,
+        pub length: f64,
+        pub border: f64,
+        pub thickness: f64,
+        pub relief: f64,
+        pub recess: f64,
+        pub diameter: f64,
+        pub foot: f64,
+        pub repeats: u32,
+        pub across: u32,
+    }
+
     /// A body's display mesh. Vertices are not shared between faces, so each
     /// face keeps its own normals and can be highlighted on its own.
     ///
@@ -466,6 +481,7 @@ pub mod ffi {
         ) -> Result<UniquePtr<Shape>>;
         fn loft_sketches(sections: &[SketchProfile], ruled: bool) -> Result<UniquePtr<Shape>>;
         fn sketch_path_offsets(path: &SketchProfile, count: u32) -> Result<Vec<f64>>;
+        fn ornament(kind: &str, settings: &Ornament) -> Result<UniquePtr<Shape>>;
         fn make_box(dx: f64, dy: f64, dz: f64) -> Result<UniquePtr<Shape>>;
         /// Text's own axes on `plane`, X then Y: offsets are measured along them from its centre.
         fn text_axes(plane: &PlaneFrame) -> Vec<f64>;

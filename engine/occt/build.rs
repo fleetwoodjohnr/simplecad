@@ -47,6 +47,7 @@ fn main() {
         .file("cpp/text.cpp")
         .file("cpp/texture.cpp")
         .file("cpp/clip.cpp")
+        .file("cpp/ornament.cpp")
         .file("cpp/arrange.cpp")
         .file("cpp/arrange_layout.cpp")
         .file("cpp/sketch.cpp")
@@ -90,6 +91,7 @@ fn main() {
     println!("cargo:rerun-if-changed=cpp/text.cpp");
     println!("cargo:rerun-if-changed=cpp/texture.cpp");
     println!("cargo:rerun-if-changed=cpp/clip.cpp");
+    println!("cargo:rerun-if-changed=cpp/ornament.cpp");
     println!("cargo:rerun-if-changed=cpp/arrange.cpp");
     println!("cargo:rerun-if-changed=cpp/arrange_layout.cpp");
     println!("cargo:rerun-if-changed=cpp/arrange_layout.hpp");

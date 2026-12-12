@@ -4,6 +4,10 @@
 #include "shim.hpp"
 
 #include <algorithm>
+#include <array>
+#include <Geom_BSplineSurface.hxx>
+#include <Geom_BezierSurface.hxx>
+#include <GeomConvert_BSplineSurfaceToBezierSurface.hxx>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -93,6 +97,64 @@
 namespace simplecad {
 
 namespace {
+
+// A full bicubic panel with unit knot intervals, as used by the carvings.
+// A cut through a panel clears NaturalRestriction: measure those with OCCT.
+occ::handle<Geom_BSplineSurface> relief_surface(const TopoDS_Face &face) {
+  if (!BRep_Tool::NaturalRestriction(face))
+    return {};
+  auto s = occ::handle<Geom_BSplineSurface>::DownCast(BRep_Tool::Surface(face));
+  if (!s || s->UDegree() != 3 || s->VDegree() != 3 || s->IsURational() || s->IsVRational() || s->IsUPeriodic() ||
+      s->IsVPeriodic() || s->NbUPoles() < 10 || s->NbVPoles() < 10 || s->NbUPoles() > 120 || s->NbVPoles() > 120)
+    return {};
+  for (int i = 1; i <= s->NbUKnots(); ++i)
+    if (s->UKnot(i) != i - 1)
+      return {};
+  for (int i = 1; i <= s->NbVKnots(); ++i)
+    if (s->VKnot(i) != i - 1)
+      return {};
+  return s;
+}
+
+// OCCT's general extrema search is expensive for hundreds of repeated crests.
+// A Bezier patch stays inside its control hull. Split only those patches that
+// could still change the measured extent, alternating directions at each level.
+using Cubic = std::array<double, 16>;
+void bound_patch(const Cubic &p, double &low, double &high, int depth = 0) {
+  low = std::min({low, p[0], p[3], p[12], p[15]});
+  high = std::max({high, p[0], p[3], p[12], p[15]});
+  auto [a, b] = std::minmax_element(p.begin(), p.end());
+  if ((*a >= low - 1e-6 && *b <= high + 1e-6) || depth >= 36)
+    return;
+  Cubic first, second;
+  for (int i = 0; i < 4; ++i) {
+    const double x = p[i], y = p[i + 4], z = p[i + 8], w = p[i + 12];
+    first[4 * i] = x;
+    first[4 * i + 1] = (x + y) / 2;
+    first[4 * i + 2] = (x + 2 * y + z) / 4;
+    first[4 * i + 3] = second[4 * i] = (x + 3 * y + 3 * z + w) / 8;
+    second[4 * i + 1] = (y + 2 * z + w) / 4;
+    second[4 * i + 2] = (z + w) / 2;
+    second[4 * i + 3] = w;
+  }
+  bound_patch(first, low, high, depth + 1);
+  bound_patch(second, low, high, depth + 1);
+}
+
+std::pair<double, double> panel_extent(const occ::handle<Geom_BSplineSurface> &surface) {
+  GeomConvert_BSplineSurfaceToBezierSurface patches(surface);
+  double low = std::numeric_limits<double>::infinity(), high = -low;
+  for (int i = 1; i <= patches.NbUPatches(); ++i)
+    for (int j = 1; j <= patches.NbVPatches(); ++j) {
+      const auto patch = patches.Patch(i, j);
+      Cubic x;
+      for (int u = 0; u < 4; ++u)
+        for (int v = 0; v < 4; ++v)
+          x[4 * u + v] = patch->Pole(u + 1, v + 1).X();
+      bound_patch(x, low, high);
+    }
+  return {low, high};
+}
 
 using ShapeMap = NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>;
 
@@ -1292,7 +1354,20 @@ SplitParts split_solid(const Shape &shape, rust::Slice<const double> point,
 
 MeshBuffers mesh(const Shape &shape, double deflection, double angle) {
   if (!display_mesh(shape.shape)) {
-    BRepMesh_IncrementalMesh mesher(shape.shape, deflection, false, angle, true);
+    IMeshTools_Parameters params;
+    params.Deflection = deflection;
+    params.Angle = angle;
+    params.InParallel = true;
+    for (TopExp_Explorer it(shape.shape, TopAbs_FACE); it.More(); it.Next()) {
+      if (relief_surface(TopoDS::Face(it.Current()))) {
+        // Avoid over-refining each tiny change of curvature on dense ornamental relief.
+        params.AngleInterior = 1.5;
+        params.DeflectionInterior = 1.5 * deflection;
+        params.MinSize = 4 * deflection;
+        break;
+      }
+    }
+    BRepMesh_IncrementalMesh mesher(shape.shape, params);
   }
   MeshBuffers out;
 
@@ -1723,6 +1798,9 @@ double first_ray_hit(const Shape &shape, rust::Slice<const double> position,
 
 namespace {
 std::optional<std::pair<double, double>> optimal_x(const TopoDS_Shape &shape) {
+  if (shape.ShapeType() == TopAbs_FACE) {
+    if (auto panel = relief_surface(TopoDS::Face(shape))) return panel_extent(panel);
+  }
   Bnd_Box box;
   BRepBndLib::AddOptimal(shape, box, false, true);
   if (box.IsVoid()) {
