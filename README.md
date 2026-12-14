@@ -21,6 +21,25 @@ What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ![The window: tools down the left, a chosen face's bar beside it, and the part's exact size, the parts and History on the right](docs/shots/selection_bar.png)
 
+## Your first part
+
+![The start screen: new, open, import and the projects opened last](docs/shots/start.png)
+
+1. **Start.** Choose a new project, open one, or import a model.
+2. **Add a shape.** Open **Shape**, pick a box, cylinder or another shape, and set its size. Sizes take
+   expressions such as `12mm` or `width / 2`. No sketch is needed.
+
+   ![The Shape gallery](docs/shots/shapes.png)
+
+3. **Change it.** Click a face or edge and use the bar beside it: push or pull, round or bevel, add a hole.
+   Drag the arrows to move a part, or type the distance.
+4. **Check it.** Use **Measure** and **Section view**, then **Print check** before printing.
+5. **Keep it.** `Ctrl+S` saves a `.scad3` project with its whole editable history.
+6. **Print it.** **Export…** writes STEP, STL, OBJ or 3MF, or use **Send to slicer**.
+
+Double-click a part to change how it was made. `Ctrl+Z` undoes, `Ctrl+K` searches every command and `?` lists
+the keyboard shortcuts.
+
 ## Architectural shapes
 
 Open **Shape → Architectural** for an ornate picture frame, two corner appliqués, repeating straight molding
@@ -68,7 +87,11 @@ Microsoft or Apple yet:
   on macOS 15. You can also clear the flag in a terminal:
   `xattr -dr com.apple.quarantine /Applications/SimpleCAD.app`.
 
-Updates are signed by the project either way (see *Updates* above).
+Updates are signed by the project either way.
+
+**Updates.** SimpleCAD looks for a new release once a day and offers to install it and restart.
+The AppImage and the Windows and macOS builds update in place; the .deb and .rpm update through your
+package manager. **File → Check for updates** checks now, and Settings → Updates turns the check off.
 
 **Flatpak.** The release carries `simplecad-bundle-x86_64.tar.gz` for a local
 Flatpak build:
@@ -104,8 +127,6 @@ dimmed tool's tooltip says what it needs. Press ? for every keyboard shortcut.
 ![Stack & Place in the inspector: Beside or On top, the target's six sides laid out flat, and where on the face and which point of the moving part, each as a 3 × 3 picture](docs/shots/stack_guides.png)
 ![Align in the inspector: picture buttons for each side and spacing](docs/shots/align.png)
 ![Section view: a switch guard cut through, moved with the slider in the view's corner or the handle on the cut](docs/shots/section.png)
-![Shape: an icon for every shape, in groups, and saved settings for each](docs/shots/shapes.png)
-![The start screen: new, open, import and the projects opened last](docs/shots/start.png)
 ![Connect: one gallery of joints, each with a picture and a sentence](docs/shots/connect.png)
 ![Settings > Controls: every shortcut and mouse button, recorded by pressing it, with clashes named](docs/shots/controls.png)
 ![Measure: the distance between two round sides' axes, from the exact shapes](docs/shots/measure.png)

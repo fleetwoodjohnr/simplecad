@@ -3,6 +3,10 @@
 Each version's section is the GitHub release's notes, and what the in-app
 updater shows (`scripts/release_notes.py`).
 
+## 0.12.1 (2026-12-13)
+
+- The README now walks through making your first part and explains updates. The app itself is unchanged.
+
 ## 0.12.0 (2026-12-12)
 
 Six new shapes for decorative prints. Open **Shape → Architectural**.
