@@ -175,6 +175,14 @@ Escape cancels pending steps.
 Dimension fields take expressions: `12`, `12mm`, `0.5in`, `wall`, `width / 2`,
 `hole + 0.4mm`.
 
+## Troubleshooting
+
+- **Windows or macOS refuses to open it.** The builds are not signed; see [Install from a release](#install-from-a-release).
+- **The 3D view fails or stays blank.** Update your graphics driver. In a virtual machine or over remote desktop,
+  3D runs in software and may be slow or unavailable.
+- **It closed before you saved.** Start it again; it offers the recovered work.
+- **An update does not install.** Download the installer from the releases page and install it over the old one.
+
 ## Development
 
 The desktop app is in `app/` (Electron, React, TypeScript); the geometry engine is in `engine/` (Rust over OCCT
