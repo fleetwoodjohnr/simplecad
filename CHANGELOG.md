@@ -5,7 +5,11 @@ updater shows (`scripts/release_notes.py`).
 
 ## 0.12.1 (2026-12-13)
 
-- The README now walks through making your first part and explains updates. The app itself is unchanged.
+The app itself is unchanged; this release updates the documentation.
+
+- **Your first part:** the README now walks you through starting a project, adding and changing a shape,
+  checking it with Measure, Section view and Print check, saving it, and exporting it or sending it to your slicer.
+- **Updates:** the README now explains how each kind of install updates itself and where to turn the daily check off.
 
 ## 0.12.0 (2026-12-12)
 
