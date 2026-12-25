@@ -425,6 +425,8 @@ pub mod ffi {
         pub origin: [f64; 3],
         pub direction: [f64; 3],
         pub length: f64,
+        /// How far round the axis it goes, in radians.
+        pub around: f64,
         /// A hole rather than a shaft.
         pub internal: bool,
         /// The surface's own zero direction around the axis, which turns with the part.
@@ -708,6 +710,8 @@ pub mod ffi {
         fn messages_to_stderr();
         fn plane_frame(face: &Shape) -> Result<PlaneFrame>;
         fn cylinder_data(face: &Shape) -> Result<CylinderData>;
+        /// `cylinder_data` of every face, in order: asked for one by one, each would walk the whole shape.
+        fn cylinders(shape: &Shape) -> Result<Vec<CylinderData>>;
         /// A shape's corners, edge midpoints (none on a full ring), circle, arc and sphere centres and cylinders'
         /// axes. Flat faces' centres are in `faces`, which every shown part has already.
         fn snap_data(shape: &Shape) -> Result<Vec<SnapData>>;
@@ -719,6 +723,8 @@ pub mod ffi {
         type Shapes;
         fn shapes_new() -> UniquePtr<Shapes>;
         fn shapes_push(shapes: Pin<&mut Shapes>, shape: &Shape);
+        /// Every face of `shape`, in order.
+        fn sub_faces(shape: &Shape) -> Result<UniquePtr<Shapes>>;
         fn shapes_compound(shapes: &Shapes) -> UniquePtr<Shape>;
         fn fuse_copies(shape: &Shape, copies: &Shapes) -> Result<UniquePtr<Shape>>;
         fn draft_angle(

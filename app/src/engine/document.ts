@@ -3,8 +3,9 @@ import type { SketchPlane, SketchDraftEdit, SketchSolidEdit, SketchSolution } fr
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, TextNote, type AppearanceEdit, type RenameEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type SwitchFit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
-import { lineUpOffsets } from './lineUp'
+import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, TextNote, type AppearanceEdit, type RenameEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type SwitchFit, type Source, type StackEdit, type StackSettings, type StackStep, type JoinEdit, type JoinStep, type JoinWith, type Fit, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { joinSizes } from './joinSizes'
+import { lineUpOffsets } from '../shared/lineUp'
 
 /** How many session states either side of the shown one are kept whole, so Undo and Redo near it are immediate.
  * Each holds its own copy of the model (about 9 MB on a 560-step project), so keeping every one ran large sessions
@@ -114,6 +115,7 @@ export interface Project {
   place(moving: Shape, target: Shape, request: StackRequest): { project: Project; shape: Shape; note?: string | null }
   stackContact(parts: Shape[], target: Shape, targetFace: number, concentric: boolean): { part: number; face: number }
   connectFaces(first: Shape, second: Shape, threaded: boolean): number[] | null
+  roundFits(moving: Shape, target: Shape): { moving: number; target: number; flip: boolean; offset: number }[]
   copyParts(items: string[], shown: { id?: string; name: string; shape: Shape }[]): { data: Uint8Array; solid: string[] }
   addStack(request: StackRequest, also: string[], shown: { id?: string; name: string; shape: Shape }[]): State
   transform(body: string, shape: Shape, request: Transform): { project: Project; shape: Shape }
@@ -385,14 +387,15 @@ export class EngineDocument {
     return this.model()
   }
 
-  preview(edit: PullEdit | StackEdit | FaceEdit | SavedStepEdit | TransformEdit | SketchSolidEdit | ShapeEdit | BodyOperationEdit | EdgeFinishEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit | ConstructionEdit, revision: number): DisplayShape {
+  preview(edit: PullEdit | StackEdit | FaceEdit | SavedStepEdit | TransformEdit | SketchSolidEdit | ShapeEdit | BodyOperationEdit | EdgeFinishEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit | JoinEdit | ConstructionEdit, revision: number): DisplayShape {
     this.checkRevision(revision)
     if ('lineUp' in edit) {
       const step = this.lineMoves(edit)
       const bodies = step.lineMoves.length ? this.prepare(step).bodies : this.current.bodies
-      return { ...this.show(bodies), moved: step.lineMoves.map((move) => move.body) }
+      return { ...this.show(bodies), moved: step.lineMoves.map((move) => move.body), meets: this.meeting(edit.lineUp.items, bodies) }
     }
-    const step = 'transform' in edit ? { body: edit.body, transform: edit.transform } :
+    const step = 'join' in edit ? this.joinStep(edit, edit.apart) :
+      'transform' in edit ? { body: edit.body, transform: edit.transform } :
       'bodyOperation' in edit ? this.bodyOperation(edit) :
       'edgeFinish' in edit ? { edgeFinish: edit.edgeFinish, edges: edit.edges, value: edit.value } :
       'hinge' in edit ? { hinge: edit.hinge } :
@@ -407,7 +410,10 @@ export class EngineDocument {
     const state = this.prepare(step)
     const shown = this.show(state.bodies)
     const datum = this.datum(step, state)
-    const shape = 'moving' in step ? { ...shown, contact: this.displayFace(step.moving, state.bodies) } : datum ? { ...shown, datum } : shown
+    const shape = 'join' in step ? { ...shown, meets: { bodies: step.join.bodies, round: 'thread' in step.join },
+      ...(step.place && 'lineMoves' in step.place ? { moved: step.place.lineMoves.map((move) => move.body) } : {}),
+      ...(step.place && 'moving' in step.place ? { contact: this.displayFace(step.place.moving, this.current.bodies) } : {}) }
+      : 'moving' in step ? { ...shown, contact: this.displayFace(step.moving, state.bodies) } : datum ? { ...shown, datum } : shown
     if (!state.stepNote) return shape
     const parsed = JSON.parse(state.stepNote) as Omit<ArrangementNote, 'marked'> | { placement: PlacementNote } | { joints: JointNote } | { round: RoundNote } | { text: TextNote }
     if ('placement' in parsed) return { ...shape, placement: parsed.placement }
@@ -446,6 +452,84 @@ export class EngineDocument {
     if (!found) return null
     const faces = bodies.map((body, i) => this.displayFace({ body, face: found[i] }, current))
     return faces[0] === undefined || faces[1] === undefined ? null : [faces[0], faces[1]]
+  }
+
+  /** How parts `moving` could go onto part `target` by what they already are, the likeliest first: a shaft in its hole,
+   * then where they touch now. Any flat face is left to the window, which knows which is the top. */
+  suggestFits(revision: number, moving: number[], target: number): Fit[] {
+    this.checkRevision(revision)
+    const { bodies, project } = this.current
+    const onto = bodies[target]?.shape
+    if (!onto) return []
+    const shown = (body: number, found: { moving: number; target: number }) => {
+      const [own, there] = [this.displayFace({ body, face: found.moving }, bodies), this.displayFace({ body: target, face: found.target }, bodies)]
+      return own === undefined || there === undefined ? undefined : { moving: own, target: there }
+    }
+    const parts = moving.flatMap((body) => bodies[body]?.shape ? [{ body, shape: bodies[body].shape }] : [])
+    const touching = parts.flatMap(({ body, shape }) => [true, false].flatMap((round) => {
+      const found = project.connectFaces(shape, onto, round)
+      const faces = found && shown(body, { moving: found[0], target: found[1] })
+      return faces ? [{ kind: 'touching' as const, round, ...faces }] : []
+    }))
+    // A shaft already in its hole stays there.
+    const round = touching.some((fit) => fit.round) ? [] : parts.flatMap(({ body, shape }) => project.roundFits(shape, onto).flatMap((found) => {
+      const faces = shown(body, found)
+      return faces ? [{ kind: 'round' as const, flip: found.flip, offset: found.offset, ...faces }] : []
+    }))
+    return [...round.slice(0, 3), ...touching.slice(0, 1)]
+  }
+
+  /** The first two parts of different `items` that meet, and whether as a shaft in a hole. */
+  private meeting(items: number[][], bodies: Body[]): DisplayShape['meets'] {
+    // ponytail: two items only, as a joint takes two parts; Join does the rest.
+    if (items.length !== 2) return undefined
+    for (const a of items[0]) for (const b of items[1]) {
+      const [first, second] = [bodies[a]?.shape, bodies[b]?.shape]
+      if (!first || !second) continue
+      for (const round of [true, false]) if (this.current.project.connectFaces(first, second, round)) return { bodies: [a, b], round }
+    }
+    return undefined
+  }
+
+  private joinStep({ join: asked, place }: JoinEdit, apart = false): JoinStep {
+    const look = 'clip' in asked && apart ? { [asked.clip.slide ? 'slid_apart' : 'apart']: true } : {}
+    const join = 'clip' in asked ? { ...asked, clip: { ...asked.clip, ...look } } : asked
+    if (!place) return { join }
+    if ('lineUp' in place) {
+      const moves = this.lineMoves(place)
+      return moves.lineMoves.length ? { join, place: moves } : { join }
+    }
+    const step = this.resolve(place) as StackStep
+    // The face set down may have been chosen here, among several parts.
+    return { join: { ...join, bodies: [step.moving.body, step.target.body] }, place: step }
+  }
+
+  /** `state` with two of its parts joined where they meet, at the largest size that fits there. */
+  private joined(state: State, join: JoinWith): State {
+    const [first, second] = join.bodies.map((body) => {
+      const shape = state.bodies[body]?.shape
+      if (!shape) throw new Error('Choose two parts with geometry to join.')
+      return { name: state.bodies[body].name, shape }
+    })
+    const found = state.project.connectFaces(first.shape, second.shape, 'thread' in join)
+    if (!found) throw new Error('thread' in join ? 'The shaft doesn’t reach into the hole here.' : 'These parts don’t touch face to face here.')
+    const shown = this.shapes(state.bodies)
+    if ('thread' in join) {
+      return this.rebuiltState(state.project.addThreadedConnection(first.name, found[0], second.name, found[1], JSON.stringify(join.thread), shown))
+    }
+    const area = Math.min(this.display(first.shape).faces[found[0]].area, this.display(second.shape).faces[found[1]].area)
+    let refused: unknown
+    for (const inputs of joinSizes(join.clip, area)) {
+      try {
+        return this.rebuiltState(state.project.addClipJoint(first.name, found[0], second.name, found[1], JSON.stringify(inputs), shown))
+      } catch (error) {
+        refused = error
+      }
+    }
+    if ((refused as Error).message.includes('cannot be slid apart')) {
+      throw new Error('It has nowhere to slide out: that needs an edge of one part level with, or past, an edge of the other.')
+    }
+    throw refused
   }
 
   /** What deleting `target` would do to the steps that use it, or null when nothing does. Changes nothing. */
@@ -641,7 +725,7 @@ export class EngineDocument {
     return this.model()
   }
 
-  apply(edit: PullEdit | StackEdit | FaceEdit | ShapeEdit | ImportRequest | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | UngroupEdit | AppearanceEdit | RenameEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit, revision: number): ModelResult {
+  apply(edit: PullEdit | StackEdit | JoinEdit | FaceEdit | ShapeEdit | ImportRequest | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | UngroupEdit | AppearanceEdit | RenameEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit, revision: number): ModelResult {
     this.checkRevision(revision)
     if (('distance' in edit && edit.distance === 0) || ('editStepId' in edit && !Object.keys(edit.changes).length)) return this.model()
     const fork = this.inherited !== undefined
@@ -698,6 +782,8 @@ export class EngineDocument {
     } else if ('lineUp' in edit) {
       step = this.lineMoves(edit)
       if (!step.lineMoves.length) throw new Error('Already lined up.')
+    } else if ('join' in edit) {
+      step = this.joinStep(edit)
     } else if ('sectionTarget' in edit) {
       step = { sectionTarget: edit.sectionTarget, sectionReplacement: edit.sectionReplacement, inputs: edit.inputs }
     } else if ('arrange' in edit) {
@@ -1062,6 +1148,12 @@ export class EngineDocument {
   private execute({ bodies, project }: State, step: Step, sources = this.imports): State {
     /** The model before this step, to group what an action over several parts records. */
     const start = project
+    if ('join' in step) {
+      const placed = step.place ? this.execute({ bodies, project }, step.place, sources) : { bodies, project }
+      const made = this.joined(placed, step.join)
+      return step.place ? { ...made, project: made.project.groupedSince(start, 'lineMoves' in step.place ? 'Align and join' : 'Stack and join'),
+        stepNote: placed.stepNote } : made
+    }
     if ('sketchDraft' in step) {
       return this.rebuiltState(project.applySketchDraft(step.sketchDraft, this.shapes(bodies)))
     }

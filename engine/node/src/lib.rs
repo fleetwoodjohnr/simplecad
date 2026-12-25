@@ -510,6 +510,15 @@ pub struct Project {
     signatures: Option<Arc<BTreeMap<String, String>>>,
 }
 
+/// A shaft and a hole that go together: the round faces, and the concentric placement's settings.
+#[napi(object)]
+pub struct RoundFit {
+    pub moving: u32,
+    pub target: u32,
+    pub flip: bool,
+    pub offset: f64,
+}
+
 /// A copy of chosen parts, as a project to paste, and those copied as solids without their history.
 #[napi(object)]
 pub struct CopiedParts {
@@ -981,6 +990,21 @@ impl Project {
             shape: Shape::new(placed),
             note: note.map(|note| note.to_string()),
         })
+    }
+
+    /// Where `moving` would go into or over a round part of `target`, the likeliest first.
+    #[napi]
+    pub fn round_fits(&self, moving: &Shape, target: &Shape) -> Result<Vec<RoundFit>> {
+        let fits = scad::connect::round_fits(&moving.inner, &target.inner);
+        let fits = fits.map_err(Error::from_reason)?.into_iter();
+        Ok(fits
+            .map(|fit| RoundFit {
+                moving: fit.moving,
+                target: fit.target,
+                flip: fit.flip,
+                offset: fit.offset,
+            })
+            .collect())
     }
 
     /// The faces Connect would join `first` and `second` on, as [first's, second's]: the largest touching flat

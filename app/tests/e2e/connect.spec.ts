@@ -347,6 +347,7 @@ test('a shaft in a hole is found for a threaded joint', { tag: '@viewport' }, as
   const thread = page.getByRole('form', { name: 'Threaded Connection' })
   await expect(thread.getByRole('status', { name: 'Threaded faces' })).toContainText('both threads are made together')
   await thread.getByRole('button', { name: /^(Apply|Create|Cut thread)$/ }).click()
-  await expect(history(page)).toHaveText(['Cylinder', 'Tube', 'Threaded Connection'])
+  // Both threads are cut in 3 to 5 s.
+  await expect(history(page)).toHaveText(['Cylinder', 'Tube', 'Threaded Connection'], { timeout: 30_000 })
   await expect(errors(page)).toHaveCount(0)
 })

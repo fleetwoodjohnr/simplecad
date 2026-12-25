@@ -1650,6 +1650,7 @@ CylinderData cylinder_data(const Shape &face_shape) {
   out.cylindrical = true;
   out.radius = cylinder.Radius();
   out.length = std::abs(vmax - vmin);
+  out.around = std::abs(umax - umin);
   out.direction = {direction.X(), direction.Y(), direction.Z()};
   const gp_Dir zero = cylinder.Position().XDirection();
   out.x_direction = {zero.X(), zero.Y(), zero.Z()};
@@ -1672,6 +1673,22 @@ CylinderData cylinder_data(const Shape &face_shape) {
     const double dot = n[0] * radial[0] + n[1] * radial[1] + n[2] * radial[2];
     out.internal = dot < 0.0;
   }
+  return out;
+}
+
+rust::Vec<CylinderData> cylinders(const Shape &shape) {
+  ShapeMap map;
+  TopExp::MapShapes(shape.shape, TopAbs_FACE, map);
+  rust::Vec<CylinderData> out;
+  for (int i = 1; i <= map.Extent(); ++i) out.push_back(cylinder_data(Shape(map.FindKey(i))));
+  return out;
+}
+
+std::unique_ptr<Shapes> sub_faces(const Shape &shape) {
+  ShapeMap map;
+  TopExp::MapShapes(shape.shape, TopAbs_FACE, map);
+  auto out = std::make_unique<Shapes>();
+  for (int i = 1; i <= map.Extent(); ++i) out->list.Append(map.FindKey(i));
   return out;
 }
 

@@ -2,7 +2,7 @@
 // window message, and again after every engine restart; and requests
 // in flight when the engine dies are rejected rather than left waiting forever.
 
-import type { AppearanceEdit, ArrangeEdit, BodyHealth, HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, ModelImport, CopiedParts, LineUpEdit, SwitchFit } from '@/shared/engine-protocol'
+import type { AppearanceEdit, ArrangeEdit, BodyHealth, HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, JoinEdit, Fit, ModelImport, CopiedParts, LineUpEdit, SwitchFit } from '@/shared/engine-protocol'
 
 import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '@/shared/sketch'
 import { combine, partsReceived, type PartDisplay } from '@/shared/display'
@@ -194,11 +194,11 @@ export function cancelQueuedStackPreview() {
   nextStackPreview = undefined
 }
 
-export function previewStack(revision: number, edit: StackEdit): Promise<DisplayShape | undefined> {
+export function previewStack(revision: number, edit: StackEdit | JoinEdit): Promise<DisplayShape | undefined> {
   return new Promise((resolve, reject) => {
     const run = () => {
       stackPreviewRunning = true
-      void send<DisplayShape>({ op: 'previewStack', revision, ...edit }).then(resolve, reject).finally(() => {
+      void ('join' in edit ? previewJoin(revision, edit) : send<DisplayShape>({ op: 'previewStack', revision, ...edit })).then(resolve, reject).finally(() => {
         stackPreviewRunning = false
         const next = nextStackPreview
         nextStackPreview = undefined
@@ -219,6 +219,9 @@ export const previewLineUp = (revision: number, edit: LineUpEdit) => send<Displa
 export const copyParts = (revision: number, bodies: number[]) => send<CopiedParts>({ op: 'copyParts', revision, bodies })
 export const connectFaces = (revision: number, bodies: [number, number], threaded: boolean) =>
   send<[number, number] | null>({ op: 'connectFaces', revision, bodies, threaded })
+export const suggestFits = (revision: number, bodies: number[], target: number) => send<Fit[]>({ op: 'suggestFits', revision, bodies, target })
+export const previewJoin = (revision: number, edit: JoinEdit) => send<DisplayShape>({ op: 'previewJoin', revision, ...edit })
+export const applyJoin = (revision: number, edit: JoinEdit) => send<ModelResult>({ op: 'applyJoin', revision, ...edit }).then(accept)
 export const applyLineUp = (revision: number, edit: LineUpEdit) => send<ModelResult>({ op: 'applyLineUp', revision, ...edit }).then(accept)
 export const createShape = (revision: number, edit: ShapeEdit) => send<ModelResult>({ op: 'createShape', revision, ...edit }).then(accept)
 export const repairInput = (revision: number, edit: ReferenceRepair) => send<ModelResult>({ op: 'repairInput', revision, ...edit }).then(accept)

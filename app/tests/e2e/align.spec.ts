@@ -8,6 +8,8 @@ const bodies = (page: Page) => page.getByRole('list', { name: 'Bodies', exact: t
 const part = (page: Page, name: string) => bodies(page).getByRole('button', { name, exact: true })
 const panel = (page: Page) => page.getByRole('region', { name: 'Align' })
 const moves = (page: Page) => panel(page).getByRole('status', { name: 'What moves' })
+/** The parts Align lines up, in the order chosen. */
+const chosen = (page: Page) => panel(page).getByRole('list', { name: 'Chosen parts' }).getByRole('listitem')
 const button = (page: Page, name: string) => panel(page).getByRole('button', { name, exact: true })
 const undone = /text-text-3/
 
@@ -42,15 +44,16 @@ test('pointing previews, a click lines up as one Undo, and what is lined up alre
   const { page } = await threeParts()
   await choose(page, 'Box', 'Box2', 'Box3')
   await command(page, 'Align')
-  await expect(moves(page)).toHaveText('Lining up Box, Box2 and Box3.')
+  await expect(chosen(page)).toHaveText(['Box', 'Box2', 'Box3'])
 
   await button(page, 'Left').hover()
   await expect(moves(page)).toHaveText('Moves Box2 and Box3; Box stays put.')
   await expect(page.locator('canvas')).toHaveAttribute('data-ghost', 'preview')
   await expect(history(page)).toHaveCount(5)
   if (process.env.ALIGN_SHOTS) await page.screenshot({ path: `${process.env.ALIGN_SHOTS}/preview-left.png` })
-  await moves(page).hover()
-  await expect(moves(page)).toHaveText('Lining up Box, Box2 and Box3.')
+  // Off the buttons, the smallest move that lines them up shows again.
+  await panel(page).getByRole('form', { name: 'Suggested alignment' }).hover()
+  await expect(page.locator('canvas')).toHaveAttribute('data-ghost', 'preview')
 
   await button(page, 'Left').click()
   await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Box3', 'Move2', 'Move3', 'Move4'])
@@ -140,7 +143,7 @@ test('a group with a hidden member lines up whole: the hidden part goes along', 
   await command(page, 'Align')
   await group.getByRole('button', { name: 'Box2', exact: true }).click()
   await part(page, 'Box').click()
-  await expect(moves(page)).toHaveText('Lining up Group and Box.')
+  await expect(chosen(page)).toHaveText(['Group', 'Box'])
   await button(page, 'Left').click()
   // The group's left, 60, goes to 0: Box3, hidden, keeps its 30 mm from Box2.
   await expect.poll(async () => ((await extents(page, [1, 2])) as number[][]).map((box) => Math.round(box[0]) + 0)).toEqual([0, 30])
@@ -159,7 +162,7 @@ test('a group lines up as one, and replays after the engine restarts', { tag: '@
   }
   await part(page, 'Box').click({ modifiers: ['ControlOrMeta'] })
   await command(page, 'Align')
-  await expect(moves(page)).toHaveText('Lining up Group and Box.')
+  await expect(chosen(page)).toHaveText(['Group', 'Box'])
   await button(page, 'Left').click()
   await expect(history(page).filter({ hasText: /^Move\d*$/ })).toHaveCount(4)
   // The group's own left, 60, goes to 0: both move 60, and keep their places in the group.
@@ -199,18 +202,17 @@ test('Align from the tool rail opens with nothing chosen, in the inspector, and 
   // No Ctrl needed while Align is open: a click adds a part, and a second click on it takes it away.
   await part(page, 'Box').click()
   await part(page, 'Box2').click()
-  await expect(moves(page)).toHaveText('Lining up Box and Box2.')
+  await expect(chosen(page)).toHaveText(['Box', 'Box2'])
   await part(page, 'Box3').click()
-  await expect(moves(page)).toHaveText('Lining up Box, Box2 and Box3.')
+  await expect(chosen(page)).toHaveText(['Box', 'Box2', 'Box3'])
   await part(page, 'Box3').click()
-  await expect(moves(page)).toHaveText('Lining up Box and Box2.')
+  await expect(chosen(page)).toHaveText(['Box', 'Box2'])
   await part(page, 'Box3').click()
   // Each chosen part is a chip, and its × leaves it out as a second click does.
-  const chips = panel(page).getByRole('list', { name: 'Chosen parts' }).getByRole('listitem')
-  await expect(chips).toHaveText(['Box', 'Box2', 'Box3'])
+  await expect(chosen(page)).toHaveText(['Box', 'Box2', 'Box3'])
   await panel(page).getByRole('button', { name: 'Leave Box3 out' }).click()
-  await expect(moves(page)).toHaveText('Lining up Box and Box2.')
-  await expect(chips).toHaveText(['Box', 'Box2'])
+  await expect(chosen(page)).toHaveText(['Box', 'Box2'])
+  await expect(chosen(page)).toHaveText(['Box', 'Box2'])
   await part(page, 'Box3').click()
   await button(page, 'Left').click()
   await expect(history(page)).toHaveCount(7)
@@ -226,7 +228,7 @@ test('with Align open, parts clicked in the view are added, and the lined-up par
   await command(page, 'Align')
   await expect(panel(page)).toBeVisible()
   for (const index of [1, 2]) await page.mouse.click(...await partAt(page, index))
-  await expect(moves(page)).toHaveText('Lining up Box2 and Box3.')
+  await expect(chosen(page)).toHaveText(['Box2', 'Box3'])
   await button(page, 'Left').click()
   await expect(history(page)).toHaveCount(6)
   // Box3's left side, at 90, comes to Box2's, at 60; nothing else about it changes.

@@ -1,6 +1,6 @@
 // Stack & Place: its settings, its panel, and the guides and drag drawn on the target face.
-import { useEffect, useState } from 'react'
-import type { FaceInfo, PlacementNote, StackSettings, Vec3 } from '@/shared/engine-protocol'
+import { useEffect, useState, type ReactNode } from 'react'
+import type { FaceInfo, Fit, PlacementNote, StackSettings, Vec3 } from '@/shared/engine-protocol'
 import { displayLength, type DisplayUnit } from '@/shared/preferences'
 import { AnchorGrid, Btn, inputCls, More, Segmented, type Anchor } from '../ui'
 import type { TransformView } from '../viewport/transform'
@@ -76,6 +76,40 @@ export function besideFace(faces: FaceInfo[], body: number, moving: number[]) {
   return best
 }
 
+/** One way the parts could go together. */
+export interface StackFit {
+  label: string
+  target: number
+  /** The face set down, when it matters which; otherwise it is chosen. */
+  contact?: number
+  settings: Partial<StackSettings>
+  /** They already touch, so nothing moves. */
+  stay?: 'flat' | 'round'
+}
+
+/** The ways `moving` could go onto part `onto`, the likeliest first: a shaft in its hole, where they touch already, then
+ * its top and its other flat faces, those nearest in size to what is set down first. `clicked`, a face of it, comes first
+ * unless a shaft was found. */
+export function stackFits(faces: FaceInfo[], found: Fit[], onto: number, moving: number[], clicked?: number): StackFit[] {
+  const flat = (face: number): StackFit => ({ label: `On its ${sideName(faces[face]).toLowerCase()} face`, target: face, settings: {} })
+  const round = found.flatMap((fit): StackFit[] => fit.kind !== 'round' ? [] : [{ label: 'Shaft in its hole', target: fit.target, contact: fit.moving,
+    settings: { operation: 'concentric', flip: fit.flip, offset: fit.offset } }])
+  const touching = found.flatMap((fit): StackFit[] => fit.kind !== 'touching' ? []
+    : [{ label: 'Where they are', target: fit.target, contact: fit.moving, settings: {}, stay: fit.round ? 'round' : 'flat' }])
+  const chosen: StackFit[] = clicked === undefined ? [] : faces[clicked].planar ? [flat(clicked)]
+    : [round.find((fit) => fit.target === clicked) ?? { label: 'On its axis', target: clicked, settings: { operation: 'concentric' } }]
+  // The largest flat face of the first moving part stands for what is set down.
+  const down = faces.reduce((most, face) => face.body === moving[0] && face.planar ? Math.max(most, face.area) : most, 1)
+  const top = stackFace(faces, onto, moving)
+  const others = faces.flatMap((face, i) => face.body === onto && face.planar && i !== top ? [i] : [])
+    .sort((a, b) => Math.abs(Math.log(faces[a].area / down)) - Math.abs(Math.log(faces[b].area / down)))
+  const flats = (top === undefined ? [] : [top]).concat(others).map(flat)
+  const all = clicked !== undefined && !faces[clicked].planar ? [...chosen, ...round, ...touching, ...flats] : [...round, ...chosen, ...touching, ...flats]
+  const key = ({ target, contact, stay }: StackFit) => `${target} ${contact} ${stay}`
+  // ponytail: the first eight; any other face is a click away.
+  return all.filter((fit, i) => all.findIndex((other) => key(other) === key(fit)) === i).slice(0, 8)
+}
+
 /** The moving parts' own sides: chosen, or the face's when not. */
 export const ownSides = (settings: StackSettings) =>
   ({ horizontal: settings.movingHorizontal ?? settings.horizontal, vertical: settings.movingVertical ?? settings.vertical })
@@ -126,7 +160,7 @@ const placements: { value: StackSettings['operation']; label: string; title: str
   { value: 'concentric', label: 'Concentric', title: 'Line up round faces on one axis' }
 ]
 
-export function StackPanel({ faces, names, moving, target, onTarget, contact, chosen, onAutomatic, settings, onSettings, busy, canPlace, onPlace, onCancel, lining, onLining }: {
+export function StackPanel({ faces, names, moving, target, onTarget, contact, chosen, onAutomatic, settings, onSettings, busy, canPlace, onPlace, onCancel, lining, onLining, fit, stay, onNextFit, join }: {
   faces: FaceInfo[]
   /** Part names by index. */
   names: string[]
@@ -148,6 +182,13 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
   /** Waiting for a click in the view to line up with; undefined while it can't (no placement shown yet). */
   lining?: boolean
   onLining: (on: boolean) => void
+  /** The suggestion shown, of how many. */
+  fit?: { label: string; at: number; of: number }
+  /** The parts already touch, and stay where they are. */
+  stay: boolean
+  onNextFit: () => void
+  /** The joints offered where they meet. */
+  join?: ReactNode
 }) {
   const onto = target === undefined ? undefined : faces[target]
   const sides = onto ? SIDES.map((entry) => ({ ...entry, face: faceFacing(faces, onto.body, entry.normal) })) : []
@@ -162,63 +203,70 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
     <section aria-label="Stack & Place" className="grid shrink-0 gap-2 text-xs">
       <p role="status" aria-label="What moves" className="break-words">{!moving.length
         ? 'Click the part to move (Ctrl-click for more), then where it goes.'
+        : stay && onto ? <><b>{listed(moving.map((body) => names[body]))}</b> already touches <b>{names[onto.body]}</b>. Choose a joint, or Next fit to move it.</>
         : <>Moving <b>{listed(moving.map((body) => names[body]))}</b>
           {onto ? <> onto <b>{named(onto)}</b></> : '. Click the face to stack onto, or a part in the list.'}</>}</p>
-      <div className="grid gap-1">Placement
-        <Segmented label="Placement" value={settings.operation} onChange={(operation) => onSettings({ ...settings, operation })}
-          options={placements} />
-      </div>
-      {onto && settings.operation !== 'concentric' && <div className="grid gap-1">Direction
-        <Segmented label="Stack direction" value={direction}
-          onChange={(next) => { const face = next === 'top' ? top : beside; if (face !== undefined && face !== target) onTarget(face) }}
-          options={[{ value: 'beside', label: 'Beside', title: 'Next to the part: its side facing the moving part (or click a side)' },
-            { value: 'top', label: 'On top', title: 'On the part\'s top face (or click another face)' }]} />
+      {fit && <div role="group" aria-label="Suggested fit" className="flex items-center gap-2 rounded-lg bg-accent-soft px-2 py-1.5 text-accent-ink">
+        <span className="min-w-0 flex-1 font-semibold">{fit.label}</span>
+        {fit.of > 1 && <Btn size="sm" disabled={busy} title="Show the next way they could go together" onClick={onNextFit}>Next fit</Btn>}
+        {fit.of > 1 && <span className="tabular-nums" aria-label={`Fit ${fit.at + 1} of ${fit.of}`}>{fit.at + 1}/{fit.of}</span>}
       </div>}
-      {onto && settings.operation !== 'concentric' && <div className="flex flex-wrap items-start gap-3">
-        <div className="grid gap-1">Side
-          {/* The target part's cube laid out flat, so all six sides show: a click on one stacks onto it. */}
-          <div role="radiogroup" aria-label="Side to stack onto" className="grid grid-cols-[repeat(4,2.6rem)] grid-rows-[repeat(3,1.6rem)] gap-0.5">
-            {sides.map(({ side, normal, face, at: [row, column] }) => {
-              const on = along(onto.normal, normal) > 0.99
-              return <button key={side} type="button" role="radio" aria-checked={on} aria-label={side} disabled={busy || face === undefined}
-                title={face === undefined ? `${names[onto.body]} has no flat face on that side` : side}
-                style={{ gridRow: row, gridColumn: column }}
-                onClick={() => { if (!on && face !== undefined) onTarget(face) }}
-                className={`rounded-[3px] border text-[10px] font-semibold leading-none disabled:opacity-30 ${on ? 'border-accent bg-accent text-accent-fg' : 'border-border-strong bg-panel text-text-2 hover:border-accent hover:bg-accent-soft hover:text-accent-ink'}`}>{side}</button>
-            })}
+      {join}
+      <More label="Adjust">
+        <div className="grid gap-1">Placement
+          <Segmented label="Placement" value={settings.operation} onChange={(operation) => onSettings({ ...settings, operation })}
+            options={placements} />
+        </div>
+        {onto && settings.operation !== 'concentric' && <div className="grid gap-1">Direction
+          <Segmented label="Stack direction" value={direction}
+            onChange={(next) => { const face = next === 'top' ? top : beside; if (face !== undefined && face !== target) onTarget(face) }}
+            options={[{ value: 'beside', label: 'Beside', title: 'Next to the part: its side facing the moving part (or click a side)' },
+              { value: 'top', label: 'On top', title: 'On the part\'s top face (or click another face)' }]} />
+        </div>}
+        {onto && settings.operation !== 'concentric' && <div className="flex flex-wrap items-start gap-3">
+          <div className="grid gap-1">Side
+            {/* The target part's cube laid out flat, so all six sides show: a click on one stacks onto it. */}
+            <div role="radiogroup" aria-label="Side to stack onto" className="grid grid-cols-[repeat(4,2.6rem)] grid-rows-[repeat(3,1.6rem)] gap-0.5">
+              {sides.map(({ side, normal, face, at: [row, column] }) => {
+                const on = along(onto.normal, normal) > 0.99
+                return <button key={side} type="button" role="radio" aria-checked={on} aria-label={side} disabled={busy || face === undefined}
+                  title={face === undefined ? `${names[onto.body]} has no flat face on that side` : side}
+                  style={{ gridRow: row, gridColumn: column }}
+                  onClick={() => { if (!on && face !== undefined) onTarget(face) }}
+                  className={`rounded-[3px] border text-[10px] font-semibold leading-none disabled:opacity-30 ${on ? 'border-accent bg-accent text-accent-fg' : 'border-border-strong bg-panel text-text-2 hover:border-accent hover:bg-accent-soft hover:text-accent-ink'}`}>{side}</button>
+              })}
+            </div>
           </div>
-        </div>
-        <div className="grid gap-1">Where on it
-          <AnchorGrid label="Where on the face" value={anchorOf(settings)} disabled={busy}
-            onChange={(anchor) => onSettings({ ...settings, ...sidesOf(anchor), horizontalGap: 0, verticalGap: 0 })} />
-        </div>
-        <div className="grid gap-1">
-          <span className="flex items-baseline gap-1.5">Moving part's point
-            {!linked && <button type="button" className="text-[11px] text-accent-ink underline" disabled={busy}
-              onClick={() => onSettings({ ...settings, movingHorizontal: undefined, movingVertical: undefined, horizontalGap: 0, verticalGap: 0 })}>Same</button>}
-          </span>
-          {/* Which of the moving part's edges (or its middle) goes on the place chosen on the face; until chosen,
-              the same as the face's. */}
-          <AnchorGrid label="Moving part's point" value={anchorOf(own)} disabled={busy}
-            onChange={(anchor) => {
-              const sides = sidesOf(anchor)
-              onSettings({ ...settings, movingHorizontal: sides.horizontal, movingVertical: sides.vertical, horizontalGap: 0, verticalGap: 0 })
-            }} />
-        </div>
-      </div>}
-      {onto && settings.operation !== 'concentric' && <div className="grid grid-cols-2 gap-2">
-        {number(settings, onSettings, 'horizontalGap', gapName(settings.horizontal))}
-        {number(settings, onSettings, 'verticalGap', gapName(settings.vertical, true))}
-      </div>}
-      {onto && settings.operation !== 'concentric' && <div className="flex items-center gap-2">
-        <Btn size="sm" variant={lining ? 'primary' : 'secondary'} disabled={busy || lining === undefined} aria-pressed={!!lining}
-          onClick={() => onLining(!lining)}>Line up with a click</Btn>
-        {lining && <span className="text-text-2">Click a face of another part: the moving part's point lines up with it.</span>}
-      </div>}
-      {down && <p className="text-text-2">Setting down {named(down)}{chosen ? '' : ' (chosen for you)'}.
-        {chosen && <> <button type="button" className="underline" disabled={busy} onClick={onAutomatic}>Choose for me</button></>}
-        {!chosen && ' Click another face of a moving part to use it instead.'}</p>}
-      <More>
+          <div className="grid gap-1">Where on it
+            <AnchorGrid label="Where on the face" value={anchorOf(settings)} disabled={busy}
+              onChange={(anchor) => onSettings({ ...settings, ...sidesOf(anchor), horizontalGap: 0, verticalGap: 0 })} />
+          </div>
+          <div className="grid gap-1">
+            <span className="flex items-baseline gap-1.5">Moving part's point
+              {!linked && <button type="button" className="text-[11px] text-accent-ink underline" disabled={busy}
+                onClick={() => onSettings({ ...settings, movingHorizontal: undefined, movingVertical: undefined, horizontalGap: 0, verticalGap: 0 })}>Same</button>}
+            </span>
+            {/* Which of the moving part's edges (or its middle) goes on the place chosen on the face; until chosen,
+                the same as the face's. */}
+            <AnchorGrid label="Moving part's point" value={anchorOf(own)} disabled={busy}
+              onChange={(anchor) => {
+                const sides = sidesOf(anchor)
+                onSettings({ ...settings, movingHorizontal: sides.horizontal, movingVertical: sides.vertical, horizontalGap: 0, verticalGap: 0 })
+              }} />
+          </div>
+        </div>}
+        {onto && settings.operation !== 'concentric' && <div className="grid grid-cols-2 gap-2">
+          {number(settings, onSettings, 'horizontalGap', gapName(settings.horizontal))}
+          {number(settings, onSettings, 'verticalGap', gapName(settings.vertical, true))}
+        </div>}
+        {onto && settings.operation !== 'concentric' && <div className="flex items-center gap-2">
+          <Btn size="sm" variant={lining ? 'primary' : 'secondary'} disabled={busy || lining === undefined} aria-pressed={!!lining}
+            onClick={() => onLining(!lining)}>Line up with a click</Btn>
+          {lining && <span className="text-text-2">Click a face of another part: the moving part's point lines up with it.</span>}
+        </div>}
+        {down && <p className="text-text-2">Setting down {named(down)}{chosen ? '' : ' (chosen for you)'}.
+          {chosen && <> <button type="button" className="underline" disabled={busy} onClick={onAutomatic}>Choose for me</button></>}
+          {!chosen && ' Click another face of a moving part to use it instead.'}</p>}
         <div className="grid grid-cols-2 gap-2">{number(settings, onSettings, 'offset', 'Offset (mm)')}{number(settings, onSettings, 'rotation', 'Rotation (°)')}</div>
         <label className="flex items-center gap-2"><input type="checkbox" checked={settings.flip}
           onChange={(e) => onSettings({ ...settings, flip: e.target.checked })} />Flip</label>

@@ -1,6 +1,6 @@
 // Stack (brief §5): choose the parts, then click where they go. The face to set down is chosen for you.
 import type { Page } from '@playwright/test'
-import { addBox, clearSelection, command, errors, expect, extents, launch, partAt, stackOnto, test } from './helpers'
+import { addBox, clearSelection, command, errors, expect, extents, launch, more, partAt, stackOnto, test } from './helpers'
 
 const history = (page: Page) => page.getByRole('list', { name: 'Model history' }).locator('li')
 const bodies = (page: Page) => page.getByRole('list', { name: 'Bodies', exact: true })
@@ -40,6 +40,7 @@ test('choose a part, Stack, click where it goes: the face to set down is chosen,
   await expect(moves(page)).toHaveText('Moving Box2 onto Box · Top')
   await expect(panel(page)).toContainText('Setting down Box2 · Bottom (chosen for you).')
   await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
+  await more(panel(page))
   await expect(panel(page).getByRole('radio', { name: 'Top', exact: true })).toHaveAttribute('aria-checked', 'true')
   if (process.env.STACK_SHOTS) await page.screenshot({ path: `${process.env.STACK_SHOTS}/onto-top.png` })
 
@@ -50,6 +51,7 @@ test('choose a part, Stack, click where it goes: the face to set down is chosen,
   await expect(panel(page)).toContainText('Setting down Box2 · Bottom (chosen for you).')
 
   // Beside it instead: the side facing that way is set down.
+  await more(panel(page))
   await panel(page).getByRole('radio', { name: 'Right', exact: true }).click()
   await expect(moves(page)).toHaveText('Moving Box2 onto Box · Right')
   await expect(panel(page)).toContainText('Setting down Box2 · Left (chosen for you).')
@@ -214,6 +216,7 @@ test('Beside or On top, and which point of the moving part lines up: its far sid
   await command(page, 'Stack & Place')
   await page.mouse.click(...onTop)
   await expect(moves(page)).toHaveText('Moving Box2 onto Box · Top')
+  await more(panel(page))
   const direction = panel(page).getByRole('radiogroup', { name: 'Stack direction' })
   await expect(direction.getByRole('radio', { name: 'On top' })).toHaveAttribute('aria-checked', 'true')
   // Beside: Box's side that faces Box2 (Box2 is along +X).
@@ -255,6 +258,7 @@ test('line up with a click: the moving part\'s middle goes to the face of anothe
   await page.mouse.click(...onTop)
   await expect(moves(page)).toHaveText('Moving Box2 onto Box · Top')
   await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
+  await more(panel(page))
   const lineUp = panel(page).getByRole('button', { name: 'Line up with a click' })
   await lineUp.click()
   await expect(lineUp).toHaveAttribute('aria-pressed', 'true')

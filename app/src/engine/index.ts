@@ -150,12 +150,15 @@ async function onRenderer(channel: PortLike, data: unknown) {
       case 'previewConstruction':
       case 'previewSketchSolid':
       case 'previewStack':
+      case 'previewJoin':
       case 'previewLineUp': result = document.preview(req, req.revision); break
       case 'connectFaces': result = document.connectFaces(req.revision, req.bodies, req.threaded); break
+      case 'suggestFits': result = document.suggestFits(req.revision, req.bodies, req.target); break
       case 'copyParts': result = document.copyParts(req.revision, req.bodies); break
       case 'apply':
       case 'applyFace':
       case 'applyStack':
+      case 'applyJoin':
       case 'applyLineUp':
       case 'applyTransform':
       case 'applyBodyOperation':

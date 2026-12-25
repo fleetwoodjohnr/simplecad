@@ -61,3 +61,21 @@ it('takes a History edit of many hand-placed joints, and never saves what only a
   expect(() => checkRendererRequest(edit('editSavedStep', { spots: 'true' }))).toThrow()
   expect(() => checkRendererRequest(edit('editSavedStep', { apart: 'true' }))).toThrow()
 })
+
+it('takes a joint made with a placement, only between two parts and only what a joint saves', () => {
+  const inputs = { style: 'peg', male: 'a', size: 'small', retention: 'standard', material: 'petg', clearance: '0.15',
+    clearance_preset: 'snug', depth_clearance: '0.3', min_wall: '0.8', lead_in: '0.4', count: 0, spacing: '80', edge_offset: '1', seat: false }
+  const place = { lineUp: { items: [[0], [1]], reference: 'first', ops: [{ axis: 0, side: 'min' }] } }
+  const join = (join: object, rest: object = {}, op = 'applyJoin') => ({ id: 1, revision: 1, op, join, ...rest })
+  expect(() => checkRendererRequest(join({ bodies: [0, 1], clip: inputs }))).not.toThrow()
+  expect(() => checkRendererRequest(join({ bodies: [0, 1], clip: inputs }, { place, apart: true }, 'previewJoin'))).not.toThrow()
+  for (const [bad, rest] of [[{ bodies: [0], clip: inputs }], [{ bodies: [0, 0], clip: inputs }], [{ bodies: [0, 1] }], [{ bodies: [0, 1], clip: { ...inputs, apart: true } }],
+    [{ bodies: [0, 1], clip: { ...inputs, anchors: [[0, 0]] } }], [{ bodies: [0, 1], clip: null }], [{ bodies: [0, 1], clip: inputs }, { place: null }],
+    [{ bodies: [0, 1], clip: inputs }, { place: {} }], [{ bodies: [0, 1], clip: inputs }, { apart: 'yes' }]] as [object, object?][]) {
+    expect(() => checkRendererRequest(join(bad, rest)), JSON.stringify([bad, rest])).toThrow()
+  }
+  const fits = (bodies: number[], target: number) => ({ id: 1, revision: 1, op: 'suggestFits', bodies, target })
+  expect(() => checkRendererRequest(fits([0, 2], 1))).not.toThrow()
+  expect(() => checkRendererRequest(fits([0, 1], 1))).toThrow()
+  expect(() => checkRendererRequest(fits([], 1))).toThrow()
+})

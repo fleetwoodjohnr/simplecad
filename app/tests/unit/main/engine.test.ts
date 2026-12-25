@@ -92,6 +92,7 @@ class FakeProject implements Project {
   }
   addStack(): never { throw new Error('Stacks of several parts are covered in the engine and the packaged app.') }
   connectFaces(_first: Shape, _second: Shape, _threaded: boolean) { return null }
+  roundFits() { return [] }
   copyParts() { return { data: new Uint8Array(), solid: [] } }
   steps() {
     return this.made.map((name, index) => ({ id: String(index), name, kind: 'push_pull', state: 'ok' }))

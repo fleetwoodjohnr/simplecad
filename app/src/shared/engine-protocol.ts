@@ -40,6 +40,8 @@ export interface DisplayShape extends MeshData {
   contact?: number
   /** The parts an Align preview moves. */
   moved?: number[]
+  /** Two parts that touch once an Align preview has lined them up; `round`, as a shaft in a hole. */
+  meets?: { bodies: [number, number]; round: boolean }
   /** A joint preview's spots on the second part's face, each rated, for placing joints by hand. */
   joints?: JointNote
   /** A preview of a hole in a round side: where it goes, and how that rates. */
@@ -339,6 +341,12 @@ export interface LineUpEdit { lineUp: { items: number[][]; ops: LineUpOp[]; refe
 export interface LineMovesStep { lineMoves: { body: number; offset: Vec3 }[] }
 /** Stack `bodies` onto display face `target`. `moving` is the display face to set down; without one it is chosen. */
 export interface StackEdit { moving?: number; bodies: number[]; target: number; settings: StackSettings }
+/** A joint made where two parts meet, wherever that is: `bodies` as they are numbered, the one that gets the peg or tab first. */
+export type JoinWith = { bodies: [number, number] } & ({ clip: ClipJointEdit['clipJoint']['inputs'] } | { thread: ThreadedConnectionEdit['threadedConnection']['inputs'] })
+/** The joint made once `place` has put the parts together, or where they are without it: one Undo, and a step for each. */
+export interface JoinEdit { join: JoinWith; place?: StackEdit | LineUpEdit; /** A preview's look at the two parts pulled apart; never applied. */ apart?: boolean }
+/** How the parts chosen could go together, by display faces: a shaft in a hole, or where they already touch. */
+export type Fit = { moving: number; target: number } & ({ kind: 'round'; flip: boolean; offset: number } | { kind: 'touching'; round: boolean })
 export interface TextSettings {
   text: string
   font_family: 'sans-serif' | 'serif' | 'monospace'
@@ -430,9 +438,10 @@ export const isExportFormat = (format: unknown): format is ExportFormat =>
   format === 'step' || isMeshFormat(format)
 /** A recorded Stack; `also` are the other parts that move with `moving`'s (none before 0.7.0). */
 export type StackStep = { moving: FacePick; target: FacePick; settings: StackSettings; also?: number[] }
+export type JoinStep = { join: JoinWith; place?: StackStep | LineMovesStep }
 /** `hidden`: the bodies hidden when the step was made, by index. Faces and edges picked by their number on screen
  * are numbered over the bodies shown then. */
-export type Step = { hidden?: number[]; made?: string[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | AppearanceEdit | RenameEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | LineMovesStep | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
+export type Step = { hidden?: number[]; made?: string[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | JoinStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | AppearanceEdit | RenameEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | LineMovesStep | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
 
 export interface Checkpoint {
   /** The opened document's own ID: a kept base is only used for the session that wrote it. */
@@ -504,6 +513,8 @@ export type RendererCommand =
   | ({ op: 'previewLineUp' | 'applyLineUp'; revision: number } & LineUpEdit)
   /** The faces Connect would join two parts on: touching flat faces, or a shaft in a hole. */
   | { op: 'connectFaces'; revision: number; bodies: [number, number]; threaded: boolean }
+  | { op: 'suggestFits'; revision: number; bodies: number[]; target: number }
+  | ({ op: 'previewJoin' | 'applyJoin'; revision: number } & JoinEdit)
   | { op: 'copyParts'; revision: number; bodies: number[] }
   | ({ op: 'previewFace' | 'applyFace'; revision: number } & FaceEdit)
   | { op: 'measure'; revision: number; picks: MeasurePick[] }
@@ -562,7 +573,7 @@ export type RendererRequest = RendererCommand & { id: number }
 export interface EngineWarning { warning: 'autosave' | 'memory'; message: string }
 
 export type EngineResponse =
-  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | (number[] | null)[] | DeletePlan | SnapCandidate[] | HoleWall | Vec3 | [number, number] | number[] | SwitchFit | CopiedParts | null }
+  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | (number[] | null)[] | DeletePlan | SnapCandidate[] | Fit[] | HoleWall | Vec3 | [number, number] | number[] | SwitchFit | CopiedParts | null }
   | { id: number; ok: false; error: string }
 
 export const MAX_BODIES = 10_000
@@ -831,15 +842,39 @@ function isLineUp(value: unknown): value is LineUpEdit['lineUp'] {
     ['all', 'first', 'last'].includes(reference ?? '') && (gap === undefined || isSize(gap))
 }
 
+const isStackEdit = (value: unknown): value is StackEdit => {
+  const edit = value as Partial<StackEdit> | null
+  return !!edit && (edit.moving === undefined || isIndex(edit.moving)) && isBodyList(edit.bodies) && edit.bodies.length > 0 &&
+    isIndex(edit.target) && edit.moving !== edit.target && isStackSettings(edit.settings)
+}
+const isStackStep = (value: unknown): value is StackStep => {
+  const step = value as Partial<StackStep> | null
+  return !!step && isPick(step.moving) && isPick(step.target) && step.moving.body !== step.target.body && isStackSettings(step.settings) &&
+    (step.also === undefined || (isBodyList(step.also) && !step.also.includes(step.moving.body) && !step.also.includes(step.target.body)))
+}
+const isJoin = (value: unknown): value is JoinWith => {
+  const join = value as { bodies?: unknown; clip?: unknown; thread?: unknown } | null
+  if (!join || !isBodyList(join.bodies) || join.bodies.length !== 2 || (join.clip === undefined) === (join.thread === undefined)) return false
+  // Checked as the joint it becomes, once its faces are found.
+  return join.clip !== undefined ? typeof join.clip === 'object' && !!join.clip && !['apart', 'slid_apart', 'anchors'].some((key) => key in (join.clip as object)) &&
+    isClipJoint({ clipJoint: { faces: [0, 1], inputs: join.clip } })
+    : isThreadedConnection({ threadedConnection: { faces: [0, 1], align: false, inputs: join.thread } })
+}
+const isJoinEdit = (value: unknown): value is JoinEdit => {
+  const { join, place, apart } = (value ?? {}) as Partial<JoinEdit>
+  return isJoin(join) && (apart === undefined || typeof apart === 'boolean') && (place === undefined || isStackEdit(place) || isLineUp((place as Partial<LineUpEdit> | null)?.lineUp))
+}
+const isJoinStep = (value: unknown): value is JoinStep => {
+  const { join, place } = (value ?? {}) as Partial<JoinStep>
+  return isJoin(join) && (place === undefined || isStackStep(place) || isLineMoves(place))
+}
+
 const isSize = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1e9
 
 function isStep(value: unknown): value is Step {
   if (isLineMoves(value) || isShapeEdit(value) || isImportRef(value) || isReferenceRepair(value) || isKeep(value) || isSavedStep(value) || isTransformEdit(value) || isSketchDraft(value) || isSketchSolid(value) || isBodyOperation(value) || isEdgeFinish(value) || isGroup(value) || isPlate(value) || isThreadGauges(value) || isMoveBodies(value) || isHinge(value) || isClipJoint(value) || isThreadedConnection(value) || isUngroup(value) || isDelete(value) || isDeleteStep(value) || isConstruction(value) || isArrange(value) || isSectionReplace(value)) return true
   if (isEdit(value) || isFaceEdit(value)) return isPick(value)
-  if (!value || typeof value !== 'object') return false
-  const step = value as Partial<StackStep>
-  return isPick(step.moving) && isPick(step.target) && step.moving.body !== step.target.body && isStackSettings(step.settings) &&
-    (step.also === undefined || (isBodyList(step.also) && !step.also.includes(step.moving.body) && !step.also.includes(step.target.body)))
+  return isJoinStep(value) || isStackStep(value)
 }
 
 function isFaceEdit(value: unknown): value is FaceEdit {
@@ -1011,8 +1046,9 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         ((m.op === 'previewLineUp' || m.op === 'applyLineUp') && isLineUp(m.lineUp)) ||
         (m.op === 'connectFaces' && isBodyList(m.bodies) && m.bodies.length === 2 && typeof m.threaded === 'boolean') ||
         (m.op === 'copyParts' && isBodyList(m.bodies) && m.bodies.length > 0) ||
-        ((m.op === 'previewStack' || m.op === 'applyStack') && (m.moving === undefined || isIndex(m.moving)) &&
-          isBodyList(m.bodies) && m.bodies.length > 0 && isIndex(m.target) && m.moving !== m.target && isStackSettings(m.settings)) ||
+        ((m.op === 'previewStack' || m.op === 'applyStack') && isStackEdit(m)) ||
+        ((m.op === 'previewJoin' || m.op === 'applyJoin') && isJoinEdit(m)) ||
+        (m.op === 'suggestFits' && isBodyList(m.bodies) && m.bodies.length > 0 && isIndex(m.target) && !m.bodies.includes(m.target)) ||
         ((m.op === 'applyTransform' || m.op === 'previewTransform') && isTransformEdit(m)) ||
         ((m.op === 'applyBodyOperation' || m.op === 'previewBodyOperation') && isBodyOperation(m)) ||
         ((m.op === 'applyEdgeFinish' || m.op === 'previewEdgeFinish') && isEdgeFinish(m)) ||

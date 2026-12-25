@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, PanelRightClose, PanelRightOpen, Search, SquareSplitHorizontal, Trash2, Ungroup, X } from 'lucide-react'
-import type { HoleWall, SwitchFit, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, ConstructionEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, TextNote, TextSettings, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
+import type { Fit, JoinEdit, HoleWall, SwitchFit, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, ConstructionEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, TextNote, TextSettings, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { cleanColour, displayLength, MOST_RECENT_COLOURS } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
 import { readTextFrame } from '../state/engine'
-import { deletePlan, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, readExtents, previewSectionReplace, applyArrange, previewArrange, applyConstruction, previewConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSwitchFit, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
+import { deletePlan, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, readExtents, previewSectionReplace, applyArrange, previewArrange, applyConstruction, previewConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSwitchFit, readSketch, applyFace, applyPull, applyStack, suggestFits, previewJoin, applyJoin, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls, previewPace } from '../ui'
 import { ToolRail, UndoRedo } from './ToolRail'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
 import { DeleteDialog } from './DeleteDialog'
 import { PreviewBar, ProjectView, SectionBar, ViewCorner, ViewMenu, type Section } from './ViewBar'
-import type { SnapPoint } from '../viewport/snapping'
+import { faceBeside, type SnapPoint } from '../viewport/snapping'
 import { defaultMode, effectiveModes, initialViews, viewLabels, viewMenuLabels, withParts } from '../viewport/display'
 import { SelectionMenu, isMenuKey, type MenuEntry } from './SelectionMenu'
 import { ContextBar, barLabel, selectionTools, type BarActions, type BarTool, type SelectionKind } from './ContextBar'
@@ -19,6 +19,7 @@ import { EdgeFinishPanel } from './EdgeFinishPanel'
 import { ArrangePanel, type ArrangeRole } from './ArrangePanel'
 import { SectionReplacePanel } from './SectionReplacePanel'
 import { StepSettingsPanel } from './StepSettingsPanel'
+import type { Box as LineUpBox } from '@/shared/lineUp'
 import { LineUpPanel } from './LineUpPanel'
 import { ConnectPanel, type Joint } from './ConnectPanel'
 import { PrintCheckPanel } from './PrintCheckPanel'
@@ -50,7 +51,8 @@ import { StartScreen } from './StartScreen'
 import { usePreferences, useTheme } from './preferences'
 import { blocksPull, keptOnRestart, keptOnSelect, leavesIdle, makesNothing, toolOf, type ActiveTool, type ProfileTool, type ToolOf, type ToolType } from './activeTool'
 import { faceLabel, format, pickKey, pointReadings, sketchPlane, facesMeet } from './describe'
-import { defaultStack, lineUpTo, StackPanel, stackDragOf, stackFace, stackGuidesOf } from './StackTool'
+import { defaultStack, lineUpTo, StackPanel, stackDragOf, stackFits, stackGuidesOf, type StackFit } from './StackTool'
+import { JoinRow, joinsFor, joinWith } from './JoinRow'
 import { useNudge, usePlaceNudge } from './useNudge'
 import { toolForm, useShortcuts } from './useShortcuts'
 import { useProjectFiles } from './useProjectFiles'
@@ -84,6 +86,8 @@ export function App() {
   const [inspectorShown, setInspectorShown] = useState(true)
   /** The model revision a sketch just saved made: until anything else changes or is chosen, the bar offers Extrude. */
   const [sketchedAt, setSketchedAt] = useState<number>()
+  /** The revision a drag of the chosen parts made. */
+  const [droppedAt, setDroppedAt] = useState<number>()
   /** Section view: not saved, and it changes no part. */
   const [sectionView, setSectionView] = useState<Section>()
   /** A delete waiting for the user to choose what happens to the steps that use what goes. */
@@ -193,7 +197,15 @@ export function App() {
   const [targetView, setTargetView] = useState<ViewFrame>()
   const readViewFrame = useRef<() => ViewFrame>(undefined)
   const [stackSettings, setStackSettings] = useState(defaultStack)
-  const [stackPrepared, setStackPrepared] = useState<{ edit: StackEdit; revision: number }>()
+  const [stackPrepared, setStackPrepared] = useState<{ edit: StackEdit | JoinEdit; revision: number }>()
+  /** How the parts could go together, the likeliest first, and which is shown. */
+  const [fits, setFits] = useState<{ list: StackFit[]; at: number }>()
+  /** Counts what Stack was last asked for, so suggestions that come after something else was picked are dropped. */
+  const asked = useRef(0)
+  /** The two parts of a joint, shown pulled apart. */
+  const [apart, setApart] = useState(false)
+  /** The joint Stack makes with the placement, the one pointed at, and why that can't be made. */
+  const [joining, setJoining] = useState<{ chosen?: Joint; pointed?: Joint; refused?: string }>({})
   const [distance, setDistance] = useState('')
   /** How parts are drawn: view settings only, kept while the project is open. */
   const [views, setViews] = useState(initialViews)
@@ -271,9 +283,43 @@ export function App() {
     setTargetView(undefined)
     setStackPrepared(undefined)
     setPreview(undefined)
+    setFits(undefined)
+    setJoining({})
+    asked.current++
     cancelQueuedStackPreview()
   }
+  /** Shows suggestion `at` of `list`. */
+  const showFit = (list: StackFit[], at: number) => {
+    const { target, contact, settings, stay } = list[at]
+    setPreview(undefined)
+    setError('')
+    setFits({ list, at })
+    setStackSettings({ ...defaultStack, ...settings })
+    setTarget(target)
+    setTargetView(readViewFrame.current?.())
+    setTool((open) => open?.type === 'stack' ? { type: 'stack', bodies: open.bodies, contact, stay } : open)
+  }
+  /** The joint made last, which is likely to be wanted again. */
+  const lastJoint = useRef<string>(undefined)
+  /** Shows how `moving` could go onto part `onto`: the likeliest first, with `clicked` the face of it that was clicked.
+   * To `join` them, parts that touch already start with the joint made last. */
+  const suggest = (moving: number[], onto: number, clicked?: number, join = false) => {
+    if (!model || revision === undefined) return
+    const mine = ++asked.current
+    const show = (found: Fit[]) => {
+      if (asked.current !== mine) return
+      const list = stackFits(model.shape.faces, found, onto, moving, clicked)
+      if (!list.length) return setError(`${model.bodies[onto].name} has no face to go on.`)
+      showFit(list, 0)
+      const joints = joinsFor(list[0].stay === 'round')
+      if (join && list[0].stay) setJoining({ chosen: joints.find(({ id }) => id === lastJoint.current) ?? joints[0] })
+    }
+    // Without suggestions its faces are still offered.
+    suggestFits(revision, moving, onto).then(show, () => show([]))
+  }
   const pickTarget = (face?: number) => {
+    asked.current++
+    setFits(undefined)
     setPreview(undefined)
     // The gaps a drag set were measured on the old face.
     setStackSettings((settings) => ({ ...settings, horizontalGap: 0, verticalGap: 0 }))
@@ -314,11 +360,20 @@ export function App() {
   const revision = model?.revision
   const asking = deleteAsk && deleteAsk.revision === revision ? deleteAsk : undefined
   const placement = useMemo<StackEdit | undefined>(() =>
-    stackTool && stackTool.bodies.length && target !== undefined
+    stackTool && stackTool.bodies.length && target !== undefined && !stackTool.stay
       ? { bodies: stackTool.bodies, ...(stackTool.contact === undefined ? {} : { moving: stackTool.contact }), target,
           settings: { ...stackSettings, view: targetView } }
       : undefined,
   [stackTool, target, stackSettings, targetView])
+  /** How the parts meet as placed, which says what joints go there. */
+  const meeting = stackTool?.stay ?? (!placement ? undefined : stackSettings.operation === 'concentric' ? 'round' : stackSettings.offset === 0 ? 'flat' : undefined)
+  const stackJoint = joining.pointed ?? joining.chosen
+  /** What Stack previews and Place applies: the placement, the joint, or both as one step. */
+  const stackEdit = useMemo<StackEdit | JoinEdit | undefined>(() => {
+    if (!stackTool || target === undefined || !stackJoint || (stackJoint.tool === 'thread') !== (meeting === 'round') || !meeting) return placement
+    const own = stackTool.contact === undefined ? stackTool.bodies[0] : model!.shape.faces[stackTool.contact].body
+    return { join: joinWith(stackJoint, [own, model!.shape.faces[target].body], clipFits), ...(placement ? { place: placement } : {}), ...(apart ? { apart } : {}) }
+  }, [placement, stackJoint, meeting, stackTool, target, clipFits, apart])
   useEffect(() => {
     if (toolEngaged) return
     setPreview(undefined)
@@ -361,22 +416,30 @@ export function App() {
   useEffect(() => {
     if (!stack) return
     setStackPrepared(undefined)
-    if (!placement || busy || revision === undefined) return
+    setJoining((now) => now.refused ? { ...now, refused: undefined } : now)
+    if (busy || revision === undefined) return
+    if (!stackEdit) {
+      setPreview(undefined)
+      return
+    }
     setError('')
     let active = true
-    const timer = window.setTimeout(() => {
-      void previewStack(revision, placement).then((next) => {
-        if (!active || !next) return
-        setPreview(next)
-        setStackPrepared({ edit: placement, revision })
-      }, (failure: Error) => {
-        if (!active) return
-        setPreview(undefined)
-        setError(failure.message)
-      })
-    }, 48)
+    const show = (edit: StackEdit | JoinEdit) => previewStack(revision, edit).then((next) => {
+      if (!active || !next) return
+      setPreview(next)
+      if (edit === stackEdit) setStackPrepared({ edit, revision })
+    }, (failure: Error) => {
+      if (!active) return
+      setPreview(undefined)
+      if (!('join' in edit)) return setError(failure.message)
+      // A joint that can't be made here says why, over the parts as placed.
+      setJoining((now) => ({ ...now, refused: failure.message }))
+      if (edit.place && 'target' in edit.place) void show(edit.place)
+    })
+    const timer = window.setTimeout(() => void show(stackEdit), 48)
     return () => { active = false; window.clearTimeout(timer); cancelQueuedStackPreview() }
-  }, [stack, placement, busy, revision])
+  }, [stack, stackEdit, busy, revision])
+  useEffect(() => { if (stack || lineUp) readFits() }, [stack || lineUp])
 
   useEffect(() => {
     setHealth(undefined)
@@ -444,8 +507,6 @@ export function App() {
 
   /** The preview shown is of settings since changed: the exact one is on its way. */
   const [building, setBuilding] = useState(false)
-  /** The two parts of a joint, shown pulled apart. */
-  const [apart, setApart] = useState(false)
   useEffect(() => { if (!tool) setApart(false) }, [!tool])
   const showApart = (on: boolean) => { setApart(on); keepPreview() }
   const clearPreview = () => { live.current.token++; live.current.next = undefined; setPreview(undefined); setBuilding(false); setError('') }
@@ -734,7 +795,7 @@ export function App() {
   const shownParts = new Set(model?.shape.faces.map((face) => face.body))
   /** What the open tool has made and not yet applied: its exact preview, one still being built, or an error in its way. */
   const made = !tool || makesNothing(tool) || !model ? undefined : error ? 'error'
-    : stackTool ? placement && (stackPrepared?.edit === placement && stackPrepared.revision === revision ? 'ready' : 'building')
+    : stackTool ? stackEdit && (joining.refused ? 'error' : stackPrepared?.edit === stackEdit && stackPrepared.revision === revision ? 'ready' : 'building')
     : tool.type === 'appearance' ? Object.keys(lookDraft).length ? 'ready' : undefined
     : building && (preview || live.current.running) ? 'building' : preview ? 'ready' : undefined
   /** Only an error keeps the next tool waiting: otherwise starting one finishes the one before. */
@@ -918,9 +979,13 @@ export function App() {
     return body && step ? { body, step } : undefined
   })()
   /** The chosen parts moved (or the one chosen turned) as a drag let go of says. */
-  const movePartsBy = (at: number, transform: Transform) => chosenBodies.length > 1 && transform.kind === 'move'
-    ? moveBodies(at, chosenBodies, transform.values.map(Number) as Vec3)
-    : applyTransform(at, { body: chosenBodies[0], transform })
+  const movePartsBy = async (at: number, transform: Transform) => {
+    const next = await (chosenBodies.length > 1 && transform.kind === 'move'
+      ? moveBodies(at, chosenBodies, transform.values.map(Number) as Vec3)
+      : applyTransform(at, { body: chosenBodies[0], transform }))
+    if (transform.kind === 'move') setDroppedAt(next.revision)
+    return next
+  }
   // The chosen parts carry the arrows and rings while nothing else is open: letting go is one step. Several parts
   // move together (no rings: a turn is one part's).
   const partsDrag: TransformView | undefined = idle && ready && revision !== undefined && !preview && !blocked &&
@@ -958,6 +1023,21 @@ export function App() {
     }
     return items
   })()
+  const [lineUpBoxes, setLineUpBoxes] = useState<LineUpBox[]>()
+  useEffect(() => {
+    setLineUpBoxes(undefined)
+    const bodies = lineUpItems.flat()
+    if (!lineUp || revision === undefined || lineUpItems.length < 2) return
+    let live = true
+    // One box for each item, round all of its parts.
+    readExtents(revision, bodies).then((found) => {
+      if (!live) return
+      const of = (members: number[], corner: 0 | 3, most: (...values: number[]) => number) => [0, 1, 2].map((axis) =>
+        most(...members.flatMap((body) => found[bodies.indexOf(body)]?.[corner + axis] ?? []))) as Vec3
+      setLineUpBoxes(lineUpItems.map((members) => ({ low: of(members, 0, Math.min), high: of(members, 3, Math.max) })))
+    }, () => {})
+    return () => { live = false }
+  }, [lineUp, revision, JSON.stringify(lineUpItems)])
   const lineUpNames = model ? lineUpItems.map((members) => (members.length > 1
     ? model.groups.find(({ members: all }) => all.includes(members[0]))?.name : undefined) ?? model.bodies[members[0]].name) : []
   const closeLineUp = () => {
@@ -970,6 +1050,8 @@ export function App() {
     clearPreview()
     setTool(undefined)
   }
+  const readFits = () => void window.simplecad.readCalibration()
+    .then((calibration) => { setClipFits(calibration.fits); setFitsMeasured(calibration.calibrated) }, () => setClipFits(undefined))
   /** Opens the joint chosen in Connect on its two parts, with the faces already clicked, or found where the parts
    * touch (a shaft in a hole for Threaded). */
   const chooseJoint = (choice: Joint, bodies: [number, number], picked?: [number, number]) => {
@@ -989,7 +1071,7 @@ export function App() {
         // on the second.
         const met = faces.length === 2 && !!model && facesMeet(model.shape.faces[faces[0]], model.shape.faces[faces[1]])
         setTool({ type: 'clip', entry: bodies, connect: bodies, preset: { ...choice.inputs, ...(met ? { seat: false } : {}) } })
-        void window.simplecad.readCalibration().then((calibration) => { setClipFits(calibration.fits); setFitsMeasured(calibration.calibrated) }, () => setClipFits(undefined))
+        readFits()
       }
     }
     clearPreview()
@@ -1019,7 +1101,7 @@ export function App() {
     setSelected(undefined)
     setTool({ type: 'connect', bodies })
   }
-  const startStack = () => {
+  const startStack = (join = false) => {
     if (!model) return
     // A group moves whole, its hidden members too (left behind, it would come apart); other hidden parts stay put.
     let moving = stackPick.filter((body) => partOf(body).some((b) => shownParts.has(b) && stackPick.includes(b)))
@@ -1030,16 +1112,27 @@ export function App() {
     const onto = last && moving.some((body) => !last.includes(body)) ? lastShown : undefined
     if (onto !== undefined) moving = moving.filter((body) => !last!.includes(body))
     else if (moving.filter((body) => shownParts.has(body)).length === shownParts.size) moving = []
+    openStack(moving, onto, undefined, join)
+  }
+  /** Stack, showing how `moving` go onto part `onto` (its face `face` first), or waiting for a click on where. */
+  const openStack = (moving: number[], onto?: number, face?: number, join = false) => {
     setStackSettings(defaultStack)
     setDistance('')
     setPreview(undefined)
     setTarget(undefined)
     setTargetView(undefined)
+    setFits(undefined)
+    setJoining({})
     setTool({ type: 'stack', bodies: moving })
-    if (onto !== undefined) {
-      const face = stackFace(model.shape.faces, onto, moving)
-      if (face !== undefined) pickTarget(face)
-    }
+    if (onto !== undefined) suggest(moving, onto, face, join)
+  }
+  /** Puts them on face `face`, clicked or chosen: the first click on a part may mean a hole in it. */
+  const aimAt = (face: number) => {
+    if (!stackTool || !model) return
+    const { body, planar } = model.shape.faces[face]
+    if (target === undefined || planar === (stackSettings.operation === 'concentric')) return suggest(stackTool.bodies, body, face)
+    pickTarget(face)
+    if (stackTool.stay) setTool({ type: 'stack', bodies: stackTool.bodies })
   }
   /** While Stack is open, a face of a moving part is the one to set down; any other is where to put them. Opened with
    * nothing chosen, the first part clicked is the one that moves; Ctrl or Shift adds a part to those moving, or takes it
@@ -1062,8 +1155,9 @@ export function App() {
     }
     if (stackTool.bodies.includes(body)) {
       setPreview(undefined)
-      setTool({ ...stackTool, contact: face })
-    } else if (face !== target) pickTarget(face)
+      setFits(undefined)
+      setTool({ ...stackTool, contact: face, stay: undefined })
+    } else if (face !== target) aimAt(face)
   }
   /** Adds parts to those Stack moves, or takes them away (`toggle`) when they already are. */
   const toggleMoving = (part: number[], toggle: boolean) => {
@@ -1217,9 +1311,7 @@ export function App() {
         return
       }
       if (stackTool.bodies.includes(body)) return
-      const face = stackFace(model.shape.faces, body, stackTool.bodies)
-      if (face !== undefined) pickTarget(face)
-      else setError(`${model.bodies[body].name} has no flat face. Click a round face of it and choose Concentric under More.`)
+      suggest(stackTool.bodies, body)
       return
     }
     if (tool?.type === 'connect' && tool.bodies.length < 2) {
@@ -1313,7 +1405,7 @@ export function App() {
     return { low, high }
   }, [model, transformBody])
   const bodyCentre = bodyBounds && bodyBounds.low.map((value, axis) => (value + bodyBounds.high[axis]) / 2) as Vec3
-  const canPlace = !!placement && revision !== undefined && stackPrepared?.edit === placement && stackPrepared.revision === revision && ready
+  const canPlace = !!stackEdit && revision !== undefined && stackPrepared?.edit === stackEdit && stackPrepared.revision === revision && ready
   /** What Delete, Copy, Cut and Duplicate act on: the chosen parts, else the selected face's part. */
   const targets = chosenBodies.length ? chosenBodies : selectedFace ? [selectedFace.body] : []
   const chosenGroup = chosenBodies.length > 1 ? model?.groups.find(({ members }) =>
@@ -1384,7 +1476,7 @@ export function App() {
     pushPull: { enabled: canPullFace, hint: 'Select a face', run: () => requestAnimationFrame(() => distanceField.current?.focus()) },
     arrange: { enabled: canTransform && model.bodies.filter((body) => body.visible && !body.empty).length > 1,
       hint: 'Show two or more bodies first', run: () => openArrange() },
-    stack: { enabled: canStack && !stack, hint: arrangeHint, run: startStack },
+    stack: { enabled: canStack && !stack, hint: arrangeHint, run: () => startStack() },
     // The two parts found from the selection; else the one chosen first, and the rest are clicked.
     connect: { enabled: ready && !toolStuck && (!!connectBodies || shownParts.size > 1), hint: arrangeHint,
       run: () => {
@@ -1463,7 +1555,7 @@ export function App() {
         select()
         setClipPicks([])
         setTool({ type: 'clip', entry: chosenBodies })
-        void window.simplecad.readCalibration().then((calibration) => { setClipFits(calibration.fits); setFitsMeasured(calibration.calibrated) }, () => setClipFits(undefined))
+        readFits()
       } },
     chamfer: { enabled: canTransform, hint: showHint, run: () => { select(); setEdgePicks([]); setTool({ type: 'edgeFinish', kind: 'chamfer' }) } },
     draft: { enabled: canTransform, hint: showHint, run: () => { select(); setTool({ type: 'draft', picks: [] }) } },
@@ -1513,6 +1605,14 @@ export function App() {
 
   // What is selected, for the bar: a clicked face (while one part or none is chosen), then the parts.
   const justSketched = sketchedAt !== undefined && sketchedAt === revision && !selectedFace && !selectedEdge && !chosenBodies.length
+  /** What the chosen parts were just dropped beside, or the last of two chosen parts that touch: offered first. */
+  const seat = useMemo(() => {
+    if (!model || !chosenBodies.length) return
+    const dropped = droppedAt === revision
+    if (!dropped && chosenBodies.length !== 2) return
+    const beside = dropped ? faceBeside(model.shape, chosenBodies, shownParts) : faceBeside(model.shape, [chosenBodies[0]], new Set([chosenBodies[1]]), 0.01)
+    return beside && { ...beside, dropped, onto: model.shape.faces[beside.face].body }
+  }, [model, droppedAt, revision, chosenBodies])
   const selectionKinds: SelectionKind[] = [
     ...(roundPair && threadable === roundPair ? ['threadPair' as const] : []),
     ...(selectedEdge ? ['edge' as const] : []),
@@ -2229,13 +2329,25 @@ export function App() {
   }
 
   // Align, in the inspector beside the view, so the parts it lines up stay in sight.
-  const alignPanel = lineUp && model ? <LineUpPanel items={lineUpItems} names={lineUpNames} moved={preview?.moved} orderKnown={orderKnown} busy={busy}
+  const alignPanel = lineUp && model ? <LineUpPanel items={lineUpItems} boxes={lineUpBoxes} names={lineUpNames} moved={preview?.moved} meets={preview?.meets} refused={joining.refused}
+    orderKnown={orderKnown} busy={busy}
     onRemove={(index) => { clearPreview(); setChosenBodies((chosen) => chosen.filter((body) => !lineUpItems[index].includes(body))) }}
-    onPreview={(edit) => { if (edit && revision !== undefined) livePreview(() => previewLineUp(revision, edit)); else clearPreview() }}
-    onApply={(edit) => {
+    onPreview={(edit, joint) => {
+      setJoining({})
+      if (!edit || revision === undefined) return clearPreview()
+      const meets = preview?.meets
+      if (!joint || !meets) return livePreview(() => previewLineUp(revision, edit))
+      // A joint that can't be made there says why, over the parts as lined up.
+      livePreview(() => previewJoin(revision, { join: joinWith(joint, meets.bodies, clipFits), place: edit }).catch((failure: Error) => {
+        setJoining({ refused: failure.message })
+        return previewLineUp(revision, edit)
+      }))
+    }}
+    onApply={(edit, joint) => {
       if (revision === undefined) return
+      const meets = preview?.meets
       clearPreview()
-      mutate(() => applyLineUp(revision, edit).catch((failure: Error) => {
+      mutate(() => (joint && meets ? applyJoin(revision, { join: joinWith(joint, meets.bodies, clipFits), place: edit }) : applyLineUp(revision, edit)).catch((failure: Error) => {
         if (!failure.message.includes('Already lined up')) throw failure
         setNotice('Already lined up.')
         return undefined
@@ -2272,10 +2384,14 @@ export function App() {
                 : setMeasurePicks((picks) => picks.filter((pick) => pickKey(pick) !== key))}
               onClose={closeMeasure} />}
             {stackTool && model && <StackPanel faces={model.shape.faces} names={model.bodies.map((body) => body.name)} moving={stackTool.bodies}
-              target={target} onTarget={pickTarget} contact={preview?.contact ?? stackTool.contact} chosen={stackTool.contact !== undefined}
+              target={target} onTarget={aimAt} contact={preview?.contact ?? stackTool.contact} chosen={stackTool.contact !== undefined}
               onAutomatic={() => { setPreview(undefined); setTool({ type: 'stack', bodies: stackTool.bodies }) }}
               settings={stackSettings} onSettings={setStackSettings} busy={busy} canPlace={canPlace}
-              onPlace={() => { if (canPlace) mutate(() => applyStack(revision, placement)) }}
+              onPlace={() => { if (canPlace) mutate(() => 'join' in stackEdit ? applyJoin(revision, stackEdit) : applyStack(revision, stackEdit)) }}
+              fit={fits && { label: fits.list[fits.at].label, at: fits.at, of: fits.list.length }} stay={!!stackTool.stay}
+              onNextFit={() => { if (fits) showFit(fits.list, (fits.at + 1) % fits.list.length) }}
+              join={meeting && <JoinRow joints={joinsFor(meeting === 'round')} chosen={joining.chosen?.id} refused={joining.refused} busy={busy}
+                onPoint={(pointed) => setJoining((now) => ({ ...now, pointed }))} onChoose={(chosen) => { lastJoint.current = chosen?.id; setJoining({ chosen }) }} onEnter={() => setFinishing({})} />}
               lining={placeNote ? !!stackTool.lining : undefined} onLining={(lining) => setTool({ ...stackTool, lining })}
               onCancel={() => { cancelPlacement(); setError('') }} />}
             {model && transformKind && revision !== undefined && <TransformPanel key={transformKind}
@@ -2551,7 +2667,7 @@ export function App() {
             hint={model && !model.bodies.length && !preview ? 'Add a shape, draw a sketch or import a model to begin.' : undefined}
             welcome={model && !model.bodies.length && !preview && fileName === 'Untitled' && idle && !toolOpen && !sketchEditor
               ? <StartScreen ready={ready} onShape={actions.shape.run} onOpen={open} onImport={importSolid} onRecent={openRecent} /> : undefined}
-            shape={model?.shape} shown={lettersAhead ? undefined : preview} letters={letters} dimensions={dimensions} selected={stackTool ? preview?.contact ?? stackTool.contact : lettersAhead ? undefined : selected} frame={frame}
+            shape={model?.shape} shown={lettersAhead ? undefined : preview} letters={letters} dimensions={dimensions} selected={stackTool ? stackJoint ? undefined : preview?.contact ?? stackTool.contact : lettersAhead ? undefined : selected} frame={frame}
             modes={modes} looks={looks} look={look} parallel={preferences.parallel} showGrid={preferences.grid} mouse={effectiveMouse(preferences.mouse)}
             fitBodies={fitting && fitting.frame === frame ? fitting.bodies : undefined} xrayOpacity={views.opacity}
             corner={made || modes.includes('xray') || jointView || sectionView ? <div className="flex flex-wrap items-end gap-2 *:pointer-events-auto">
@@ -2561,7 +2677,7 @@ export function App() {
               {(modes.includes('xray') || jointView) && <ViewCorner views={views} onChange={setViews} xray={modes.includes('xray')}
                 joint={jointView && joint ? { mode: jointView.mode, onChange: (view) => updateTool(joint.type, () => ({ view })) } : undefined} />}
               {made && <PreviewBar state={made === 'ready' && joints && spotting?.noun === 'joint' && anyUnfit(joints, spotting.spots) ? 'error' : made} name={openToolName} busy={busy} onApply={() => setFinishing({})} onCancel={escapeTool}
-                apart={(clip && clipPicks.length === 2) || spotting?.history ? apart : undefined} onApart={showApart}
+                apart={(clip && clipPicks.length === 2) || spotting?.history || (stackEdit && 'join' in stackEdit && 'clip' in stackEdit.join) ? apart : undefined} onApart={showApart}
                 xray={(jointView?.mode ?? views.all) === 'xray'}
                 onXray={() => joint && jointView ? updateTool(joint.type, () => ({ view: jointView.mode === 'xray' ? 'solid' : 'xray' })) : actions.toggleXray.run()} />}
             </div> : undefined}
@@ -2606,6 +2722,8 @@ export function App() {
                 </div>
               </section>}
               {selectionKinds.length > 0 && !blocked && <ContextBar actions={barActions} kinds={selectionKinds}
+                seat={seat && ready ? { label: `${seat.touching ? 'Join to' : 'Seat on'} ${model.bodies[seat.onto].name}`,
+                  run: () => { if (seat.dropped) openStack(chosenBodies, seat.onto, seat.touching ? undefined : seat.face, true); else startStack(true) } } : undefined}
                 pull={selectedFace && chosenBodies.length <= 1 ? { distance, canPull: canPullFace, distanceRef: distanceField, onPull: () => pull(value),
                   onDistance: (next) => { setDistance(next); setError('') } } : undefined}
                 edge={selectedEdge ? { kind: edgeFinish.kind, size: edgeFinish.size, count: selectedEdge.edges.length, canApply: ready && edgeSize > 0,

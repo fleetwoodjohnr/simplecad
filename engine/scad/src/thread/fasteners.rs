@@ -34,6 +34,7 @@ fn hex_prism(across: f64, height: f64) -> Result<UniquePtr<Solid>, StepError> {
 fn nominal_axis(radius: f64, length: f64, internal: bool) -> CylinderData {
     CylinderData {
         cylindrical: true,
+        around: std::f64::consts::TAU,
         internal,
         radius,
         length,

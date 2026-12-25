@@ -250,6 +250,18 @@ export async function partAt(page: Page, index: number): Promise<[number, number
   return [x + 20, y]
 }
 
+/** Saves the project as `name` in a scratch folder, and says where. */
+export async function saveAs(app: ElectronApplication, page: Page, name: string) {
+  const target = path.join(scratchDir('simplecad-saves-'), name)
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ filePath, canceled: false })
+  }, target)
+  await page.getByRole('button', { name: 'File', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^Save As/ }).click()
+  await expect(page.getByText(name, { exact: true })).toBeVisible()
+  return target
+}
+
 /** A 20 × 20 × 10 box beside the first, `x` mm along, made with the Shape and Move tools. */
 export async function addBox(page: Page, x: string) {
   await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Shape', exact: true }).click()

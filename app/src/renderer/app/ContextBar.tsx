@@ -81,10 +81,12 @@ interface Props {
   pull?: Pull
   /** Clicked edges' finish, which leads the bar. */
   edge?: EdgeFinishBar
+  /** The part the chosen ones were just dropped beside, to put them face to face with it. */
+  seat?: { label: string; run: () => void }
 }
 
 /** The tools for what is selected, beside it in the view: the pull distance first, then each selection's tools. */
-export function ContextBar({ actions, kinds, pull, edge }: Props) {
+export function ContextBar({ actions, kinds, pull, edge, seat }: Props) {
   const shown = new Set<BarTool>()
   const sections = kinds.map((kind) => lists[kind][0].filter((id) => !shown.has(id) && shown.add(id)))
   const more = kinds.flatMap((kind) => lists[kind][1]).filter((id) => !shown.has(id) && shown.add(id))
@@ -108,6 +110,7 @@ export function ContextBar({ actions, kinds, pull, edge }: Props) {
         <span className="text-text-2">mm{edge.count > 1 ? ` · ${edge.count} edges` : ''}</span>
         <Btn type="submit" variant="primary" size="sm" disabled={!edge.canApply}>Apply</Btn>
       </form>}
+      {seat && <Btn size="sm" variant="primary" onClick={seat.run}><Magnet className="size-4" aria-hidden />{seat.label}</Btn>}
       {sections.map((ids, k) => <Fragment key={kinds[k]}>
         {k > 0 && <span aria-hidden className="mx-0.5 h-5 w-px bg-border" />}
         {ids.map((id) => {

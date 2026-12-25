@@ -1,12 +1,16 @@
-// Align: line the chosen parts up, or space them out. Pointing at a button previews it; a click applies it.
-import { useRef, useState } from 'react'
+// Align: line the chosen parts up, or space them out. It opens showing the smallest move that lines them up, which Enter
+// makes; pointing at another button previews that, and a click applies it.
+import { useEffect, useRef, useState } from 'react'
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceAround, AlignStartHorizontal,
   AlignStartVertical, AlignVerticalDistributeCenter, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
   AlignVerticalSpaceAround, Crosshair, X, type LucideIcon
 } from 'lucide-react'
-import type { LineUpEdit, LineUpOp, LineUpReference } from '@/shared/engine-protocol'
+import type { DisplayShape, LineUpEdit, LineUpOp, LineUpReference } from '@/shared/engine-protocol'
+import { smallestLineUp, type Box } from '@/shared/lineUp'
 import { Btn, IconBtn, inputCls, Segmented } from '../ui'
+import type { Joint } from './ConnectPanel'
+import { JoinRow, joinsFor } from './JoinRow'
 
 /** Each axis with its three sides, named as faces are, and a picture of each and of spacing along it. The axis colours
  * are the move arrows'. */
@@ -19,19 +23,25 @@ const SIDES = ['min', 'centre', 'max'] as const
 
 const listed = (names: string[]) => names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 
-export function LineUpPanel({ items, names, moved, orderKnown, busy, onPreview, onApply, onRemove, onStack, onClose }: {
+export function LineUpPanel({ items, boxes, names, moved, meets, refused, orderKnown, busy, onPreview, onApply, onRemove, onStack, onClose }: {
   /** The parts to line up, in the order chosen; a group is one item. */
   items: number[][]
+  /** Each item's exact box, once read. */
+  boxes?: Box[]
   /** Each item's name. */
   names: string[]
   /** The parts the shown preview moves. */
   moved?: number[]
+  /** Two parts that touch in the shown preview, so a joint can be made there. */
+  meets?: DisplayShape['meets']
+  /** Why the joint shown can't be made there. */
+  refused?: string
   /** The parts were chosen one by one, so there is a first and a last. */
   orderKnown: boolean
   busy: boolean
-  /** Undefined takes the preview down. */
-  onPreview: (edit?: LineUpEdit) => void
-  onApply: (edit: LineUpEdit) => void
+  /** Undefined takes the preview down; `joint` is made where the parts then meet. */
+  onPreview: (edit?: LineUpEdit, joint?: Joint) => void
+  onApply: (edit: LineUpEdit, joint?: Joint) => void
   /** Leaves item `index` out, as clicking it again does. */
   onRemove: (index: number) => void
   onStack: () => void
@@ -44,13 +54,21 @@ export function LineUpPanel({ items, names, moved, orderKnown, busy, onPreview, 
   const enough = items.length >= 2
   const edit = (ops: LineUpOp[]): LineUpEdit => ({ lineUp: { items, ops, reference: chosen, ...(fixed === undefined ? {} : { gap: fixed }) } })
   const pointed = useRef<string>(undefined)
+  const smallest = boxes?.length === items.length && enough ? smallestLineUp(boxes, chosen) : undefined
+  const [joint, setJoint] = useState<Joint>()
+  const suggestion = useRef<HTMLFormElement>(null)
+  const suggested = smallest && AXES[smallest.op.axis]
+  const said = suggested && (smallest.op.side === 'centre' ? `Centres in ${suggested.name}` : `${suggested.sides[SIDES.indexOf(smallest.op.side as 'min')]} sides`)
+  /** What shows while nothing is pointed at: the smallest move, with the joint chosen for it. */
+  const rest = (shown = joint) => { if (smallest) onPreview(edit([smallest.op]), shown); else onPreview() }
+  useEffect(() => { if (!pointed.current && !busy) rest() }, [JSON.stringify([smallest?.op, items, chosen]), busy])
   /** A picture over its caption; `label` names it for tooltips and screen readers. */
   const button = (label: string, text: string, Picture: LucideIcon, ops: LineUpOp[], unavailable?: string) => (
     <button key={label} type="button" aria-label={label} title={unavailable ?? label} disabled={busy || !enough || !!unavailable}
       className="flex h-11 flex-col items-center justify-center gap-0.5 rounded-md border border-border bg-panel px-1 text-[11px] font-medium text-text-2 hover:border-accent hover:bg-accent-soft hover:text-accent-ink disabled:opacity-40 disabled:hover:border-border disabled:hover:bg-panel"
       // On a move, not on entering: the panel can open under a resting pointer, which previews nothing.
       onMouseMove={() => { if (pointed.current !== label) { pointed.current = label; onPreview(edit(ops)) } }} onFocus={() => onPreview(edit(ops))}
-      onMouseLeave={() => { pointed.current = undefined; onPreview() }} onBlur={() => onPreview()} onClick={() => onApply(edit(ops))}>
+      onMouseLeave={() => { pointed.current = undefined; rest() }} onBlur={() => rest()} onClick={() => onApply(edit(ops))}>
       <Picture className="size-5" strokeWidth={1.75} aria-hidden />{text}</button>
   )
   const staying = moved ? names.filter((_, i) => !items[i].some((body) => moved.includes(body))) : []
@@ -69,6 +87,14 @@ export function LineUpPanel({ items, names, moved, orderKnown, busy, onPreview, 
         </li>)}
       </ul>}
       <p className="text-text-2">Click a part to add it, or again to leave it out.</p>
+      {smallest && <form ref={suggestion} aria-label="Suggested alignment" className="flex items-center gap-2 rounded-lg bg-accent-soft px-2 py-1.5 text-accent-ink"
+        onSubmit={(event) => { event.preventDefault(); if (!busy) onApply(edit([smallest.op]), joint) }}>
+        <span className="min-w-0 flex-1 font-semibold">{said}</span>
+        <Btn type="submit" size="sm" variant="primary" disabled={busy || !!(joint && refused)}>Line up</Btn>
+      </form>}
+      {smallest && meets && <JoinRow joints={joinsFor(meets.round)} chosen={joint?.id} refused={refused} busy={busy}
+        onPoint={(shown) => rest(shown ?? joint)} onChoose={(next) => { setJoint(next); rest(next) }}
+        onEnter={() => suggestion.current?.requestSubmit()} />}
       {orderKnown && <div className="grid gap-1">Line up with
         <Segmented label="Line up with" value={chosen} onChange={setReference} options={[
           { value: 'all', label: 'All', title: 'The outermost side, or the middle, of all of them' },

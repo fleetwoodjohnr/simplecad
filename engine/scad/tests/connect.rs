@@ -1,6 +1,6 @@
 //! Connect (brief §6) finds where two parts could join: touching flat faces, or a shaft in a hole.
 
-use scad::connect::{contact_faces, threaded_faces};
+use scad::connect::{contact_faces, round_fits, threaded_faces};
 use scad::document::Model;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -954,4 +954,68 @@ fn a_threaded_pair_made_through_connect_screws_together() {
         meeting(0.0, pitch / 2.0) > 1.0,
         "the threads don't hold it along the axis"
     );
+}
+
+/// A shoulder goes against the hole's mouth and a plain shaft to a blind hole's floor, whichever part moves and however
+/// the two are turned, without the parts running into each other.
+#[test]
+fn a_shaft_is_put_in_its_hole_up_to_its_shoulder() {
+    let cut = |shape: &occt::Shape, tool: &occt::Shape| {
+        let mut tools = occt::shapes_new();
+        occt::shapes_push(tools.pin_mut(), tool);
+        occt::combine(1, shape, &tools, 0.0).unwrap()
+    };
+    let rod = |z: f64, radius: f64, height: f64| {
+        occt::make_cylinder_on(&[20.0, 20.0, z], &[0.0, 0.0, 1.0], radius, height).unwrap()
+    };
+    let plate = occt::make_box(40.0, 40.0, 10.0).unwrap();
+    let through = cut(&plate, &rod(-1.0, 5.1, 12.0));
+    let blind = cut(&plate, &rod(4.0, 5.1, 7.0));
+    let headed = occt::fuse(&rod(0.0, 5.0, 25.0), &rod(25.0, 9.0, 4.0)).unwrap();
+    let boss = occt::fuse(&plate, &rod(10.0, 5.0, 8.0)).unwrap();
+    let plain = rod(0.0, 5.0, 20.0);
+    let over =
+        occt::trsf_displacement(&[70.0, 5.0, 30.0], &[0.0, 0.6, -0.8], &[1.0, 0.0, 0.0]).unwrap();
+    for (what, moving, target) in [
+        ("a bolt through a plate", &headed, &through),
+        ("a boss up through a plate", &boss, &through),
+        ("a plate over a boss", &through, &boss),
+        ("a rod in a blind hole", &plain, &blind),
+        ("a bolt longer than its hole", &headed, &blind),
+    ] {
+        for turned in [false, true] {
+            let moving = if turned {
+                occt::transform_shape(moving, &over, true).unwrap()
+            } else {
+                moved(moving, [70.0, 0.0, 3.0])
+            };
+            let fit = round_fits(&moving, target).unwrap()[0];
+            let (mut model, _, names) = two_boxes(json!({}), json!({}));
+            let picked = |name: usize, shape, index| scad::align::PickedFace {
+                name: &names[name],
+                shape,
+                index,
+            };
+            let (placed, _) = scad::align::place(
+                &mut model,
+                picked(0, &moving, fit.moving),
+                picked(1, target, fit.target),
+                json!({ "operation": "concentric", "flip": fit.flip, "offset": fit.offset }),
+            )
+            .unwrap();
+            assert!(
+                occt::common_volume(&placed, target).unwrap() < 1e-3,
+                "{what} runs into it"
+            );
+            assert!(
+                !threaded_faces(&placed, target).unwrap().is_empty(),
+                "{what} isn't in it"
+            );
+            assert!(
+                !contact_faces(&placed, target).unwrap().is_empty(),
+                "{what} doesn't seat"
+            );
+        }
+    }
+    assert!(round_fits(&plate, &through).unwrap().is_empty());
 }

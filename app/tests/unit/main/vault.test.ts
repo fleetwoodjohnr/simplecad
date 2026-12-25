@@ -23,7 +23,8 @@ describe.skipIf(process.platform === 'win32')('sending a file to Simple Vault', 
       if (saved.APPIMAGE === undefined) delete process.env.APPIMAGE
       else process.env.APPIMAGE = saved.APPIMAGE
     }
-    for (let i = 0; i < 100 && !existsSync(log); i++) await new Promise((r) => setTimeout(r, 20))
+    // The shell makes the file before it writes to it.
+    for (let i = 0; i < 100 && !(existsSync(log) && readFileSync(log, 'utf8')); i++) await new Promise((r) => setTimeout(r, 20))
     expect(readFileSync(log, 'utf8')).toBe('2|--to-vault|/home/me/Bracket.scad3|')
   })
 

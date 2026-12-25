@@ -9,7 +9,8 @@ test('opening a tool closes whichever tool was open, so their panels never stack
   const panel = page.getByRole('region', { name: 'Tool' })
   const only = async (name: string, role: 'form' | 'region' = 'form') => {
     await expect(panel.getByRole(role, { name, exact: true })).toBeVisible()
-    await expect(panel.locator('form, section')).toHaveCount(1)
+    // Stack's form is inside its section.
+    await expect(panel.locator('form:not(section form), section')).toHaveCount(1)
   }
 
   // Draft, then Shape from the toolbar.

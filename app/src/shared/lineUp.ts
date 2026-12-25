@@ -1,7 +1,7 @@
 // Align: line parts up along X, Y or Z, or space them out, as 0.2.0's Align did (kernel/align.py `align_offsets` and
 // `distribute_offsets`). A group is one item.
-import type { Vec3 } from '../shared/engine-protocol'
-import type { LineUpOp, LineUpReference } from '../shared/engine-protocol'
+import type { Vec3 } from './engine-protocol'
+import type { LineUpOp, LineUpReference } from './engine-protocol'
 
 /** An item's low and high corner. */
 export type Box = { low: Vec3; high: Vec3 }
@@ -57,4 +57,15 @@ export function lineUpOffsets(boxes: Box[], ops: LineUpOp[], reference: LineUpRe
   }
   // Rounded to a millionth, past the extents' own tolerance, so a Move's settings read -60 rather than -59.9999999.
   return offsets.map((offset) => offset.map((v) => Math.abs(v) < 1e-4 ? 0 : Math.round(v * 1e6) / 1e6) as Vec3)
+}
+
+/** The single side or centre that lines the boxes up with the least movement; undefined when every one already does. */
+export function smallestLineUp(boxes: Box[], reference: LineUpReference): { op: LineUpOp; distance: number } | undefined {
+  let best: { op: LineUpOp; distance: number } | undefined
+  for (const axis of [0, 1, 2] as const) for (const which of ['centre', 'min', 'max'] as const) {
+    const op = { axis, side: which }
+    const distance = lineUpOffsets(boxes, [op], reference).reduce((sum, offset) => sum + Math.hypot(...offset), 0)
+    if (distance > 0 && (!best || distance < best.distance - 1e-6)) best = { op, distance }
+  }
+  return best
 }

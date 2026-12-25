@@ -4,17 +4,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
-import { addBox, edgePoints, expect, handleAt, launch, partAt, scratchDir, test, stackOnto, pickShape } from './helpers'
-
-async function saveAs(app: ElectronApplication, page: Page, name: string) {
-  const target = path.join(scratchDir('simplecad-saves-'), name)
-  await app.evaluate(({ dialog }, filePath) => {
-    dialog.showSaveDialog = async () => ({ filePath, canceled: false })
-  }, target)
-  await page.getByRole('button', { name: 'File', exact: true }).click()
-  await page.getByRole('menuitem', { name: /^Save As/ }).click()
-  await expect(page.getByText(name, { exact: true })).toBeVisible()
-}
+import { addBox, edgePoints, expect, handleAt, launch, partAt, pickShape, saveAs, scratchDir, stackOnto, test } from './helpers'
 
 async function drag(page: Page, from: [number, number], by: [number, number], button: 'left' | 'right' = 'left') {
   await page.mouse.move(...from)

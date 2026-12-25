@@ -40,6 +40,29 @@ export function bodyBox(shape: DisplayShape, body: number): { low: Vec3; high: V
   return Number.isFinite(low[0]) ? { low, high } : undefined
 }
 
+/** The face of a shown part that `moving` was dropped beside: within `reach` mm of it along one axis and level with it
+ * along the other two. The nearest such part's largest flat face on that side, and whether they touch already. */
+export function faceBeside(shape: DisplayShape, moving: number[], shown: Set<number>, reach = 5): { face: number; touching: boolean } | undefined {
+  const boxes = moving.flatMap((body) => bodyBox(shape, body) ?? [])
+  if (!boxes.length) return
+  const mine = [0, 1, 2].map((axis) => [Math.min(...boxes.map(({ low }) => low[axis])), Math.max(...boxes.map(({ high }) => high[axis]))])
+  let nearest: { gap: number; body: number; axis: number; side: number } | undefined
+  for (const body of shown) {
+    const box = moving.includes(body) ? undefined : bodyBox(shape, body)
+    if (!box) continue
+    const gaps = mine.map(([low, high], axis) => Math.max(low - box.high[axis], box.low[axis] - high))
+    const gap = Math.max(...gaps)
+    const axis = gaps.indexOf(gap)
+    if (Math.abs(gap) > reach || gaps.some((other, i) => i !== axis && other > -0.01) || (nearest && Math.abs(gap) >= Math.abs(nearest.gap))) continue
+    nearest = { gap, body, axis, side: mine[axis][0] - box.high[axis] === gap ? 1 : -1 }
+  }
+  if (!nearest) return
+  const { gap, body, axis, side } = nearest
+  const facing = shape.faces.flatMap((face, i) => face.body === body && face.planar && face.normal[axis] * side > 0.99 ? [i] : [])
+  facing.sort((a, b) => shape.faces[b].area - shape.faces[a].area)
+  return facing.length ? { face: facing[0], touching: Math.abs(gap) < 0.01 } : undefined
+}
+
 const distance = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 
 /** Part `body`'s snaps from the engine's `candidates` (numbered within the part) and its flat faces' centres,

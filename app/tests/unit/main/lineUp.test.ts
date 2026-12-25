@@ -1,6 +1,6 @@
 // 0.2.0's alignment arithmetic (tests/test_align_arrange_v030.py), on the same boxes.
 import { describe, expect, it } from 'vitest'
-import { alignOffsets, distributeOffsets, lineUpOffsets, type Box } from '@/engine/lineUp'
+import { alignOffsets, distributeOffsets, lineUpOffsets, type Box } from '@/shared/lineUp'
 
 const box = (low: [number, number, number], high: [number, number, number]): Box => ({ low, high })
 const BOXES = [box([0, 0, 0], [10, 10, 10]), box([20, 5, 0], [25, 15, 4]), box([50, 0, 0], [60, 2, 2])]

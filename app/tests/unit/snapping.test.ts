@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { axisTargets, bodyBox, crossings, moveCapture, nearRay, nearestSnap, onAxis, onGrid, partSnaps, snapAngle, snapAxis, type Segment } from '@/renderer/viewport/snapping'
+import { axisTargets, bodyBox, crossings, faceBeside, moveCapture, nearRay, nearestSnap, onAxis, onGrid, partSnaps, snapAngle, snapAxis, type Segment } from '@/renderer/viewport/snapping'
 import type { DisplayShape } from '@/shared/engine-protocol'
 
 // Two parts' worth of numbering: part 1's faces start at 2 and its edges at 3.
@@ -39,6 +39,27 @@ describe('a part\'s snaps', () => {
   })
   it('measures the box', () => {
     expect(bodyBox(shape, 1)).toEqual({ low: [0, 0, 0], high: [10, 10, 0] })
+  })
+})
+
+describe('a part dropped beside another', () => {
+  /** A 10 mm cube with its low corner at x, y, 0, as a mesh of its corners alone; its faces are -x, +x, -z, +z. */
+  const cubes = (...at: [number, number][]) => ({
+    positions: new Float32Array(at.flatMap(([x, y]) => [x, y, 0, x + 10, y + 10, 10])),
+    indices: new Uint32Array(at.flatMap((_, i) => [i * 2, i * 2 + 1, i * 2])),
+    faces: at.flatMap((_, body) => [[-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]].map((normal) => ({ planar: true, normal, area: 100, body }))),
+    ranges: at.map((_, body) => ({ body, indices: [body * 3, body * 3 + 3], edges: [0, 0] }))
+  }) as unknown as DisplayShape
+  const beside = (...at: [number, number][]) => faceBeside(cubes(...at), [0], new Set(at.keys()))
+  it('is offered the side that faces it, of the nearest part within 5 mm', () => {
+    expect(beside([13, 0], [0, 0])).toEqual({ face: 5, touching: false })
+    expect(beside([-10, 2], [0, 0])).toEqual({ face: 4, touching: true })
+    expect(beside([13, 0], [0, 0], [25, 0])).toEqual({ face: 8, touching: false })
+  })
+  it('is offered nothing by parts too far away, or only past a corner', () => {
+    expect(beside([16, 0], [0, 0])).toBeUndefined()
+    expect(beside([12, 12], [0, 0])).toBeUndefined()
+    expect(beside([12, 0])).toBeUndefined()
   })
 })
 

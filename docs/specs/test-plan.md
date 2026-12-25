@@ -1919,3 +1919,14 @@ the app. Added with the installed 0.9.0 engine, so 0.9.0 opens and edits it:
 - A thread takes seconds to build: check that typing in its panel after a quick tool doesn't start one at every key
   (`matching-part.spec.ts`; the wait before a preview is each tool's own).
 - By eye, in light and dark: the preview bar under the model, and the first shape in an empty project.
+
+## UX overhaul, phase 5: Stack and Align that suggest the fit
+
+- Run `fits.spec.ts`, `stack.spec.ts`, `align.spec.ts`, `tools.spec.ts` and `connect.spec.ts` at the three sizes: Stack
+  opens on the best fit, Next fit steps through the rest, a joint chosen there is one Undo with the placement and two
+  steps in History, and choosing none leaves both parts uncut.
+- `clicks.spec.ts`: a stack with a joint takes 5 actions, and joining two touching parts 4.
+- Suggesting a fit measures only the faces beside a contact. On the largest project here (Atlas Box (Copy), 94 MB) it
+  went from 25 s to 0.4 s; time it again after any change to `round_fits` or `contact_faces` in `connect.rs`.
+- A joint that can't go where the parts meet says why, and Place stays off until another is chosen.
+- By eye, in light and dark: the suggestion and the joints in Stack, and the smallest move in Align.
