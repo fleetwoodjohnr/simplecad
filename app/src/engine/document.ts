@@ -3,7 +3,7 @@ import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, type AppearanceEdit, type RenameEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type SwitchFit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, TextNote, type AppearanceEdit, type RenameEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type SwitchFit, type Source, type StackEdit, type StackSettings, type StackStep, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
 import { lineUpOffsets } from './lineUp'
 
 /** How many session states either side of the shown one are kept whole, so Undo and Redo near it are immediate.
@@ -407,10 +407,11 @@ export class EngineDocument {
     const shown = this.show(state.bodies)
     const shape = 'moving' in step ? { ...shown, contact: this.displayFace(step.moving, state.bodies) } : shown
     if (!state.stepNote) return shape
-    const parsed = JSON.parse(state.stepNote) as Omit<ArrangementNote, 'marked'> | { placement: PlacementNote } | { joints: JointNote } | { round: RoundNote }
+    const parsed = JSON.parse(state.stepNote) as Omit<ArrangementNote, 'marked'> | { placement: PlacementNote } | { joints: JointNote } | { round: RoundNote } | { text: TextNote }
     if ('placement' in parsed) return { ...shape, placement: parsed.placement }
     if ('joints' in parsed) return { ...shape, joints: parsed.joints }
     if ('round' in parsed) return { ...shape, round: parsed.round }
+    if ('text' in parsed) return { ...shape, text: parsed.text }
     const note = parsed
     const problems = new Set(note.problems.map((problem) => problem.name))
     const marked = this.shown(state.bodies).flatMap(({ body }) => problems.has(state.bodies[body].name) ? [body] : [])
@@ -1028,16 +1029,16 @@ export class EngineDocument {
     return this.placesJoints(edit.editStepId) ? { ...edit, changes: { ...edit.changes, spots: 'true' } } : edit
   }
 
-  /** A hole's preview asks how each of its places rates. */
+  /** A hole's preview asks how each of its places rates, and text's where its letters are. */
   private ratedHole(step: ReturnType<EngineDocument['resolve']>): ReturnType<EngineDocument['resolve']> {
-    return 'faceOperation' in step && step.faceOperation === 'hole'
-      ? { ...step, settings: { ...step.settings, spots: 'true' } as unknown as typeof step.settings } : step
+    return 'faceOperation' in step && (step.faceOperation === 'hole' || step.faceOperation === 'text')
+      ? { ...step, settings: { ...step.settings, spots: 'true' } } as unknown as typeof step : step
   }
 
-  /** Whether the step places things by spots: a joint's (rails have none), or a hole's. */
+  /** Whether the step places things on a face by hand: a joint's spots (rails have none), a hole's, or text. */
   private placesJoints(stepId: string): boolean {
     const step = this.current.project.steps().find((step) => step.id === stepId)
-    return step?.kind === 'hole' || (step?.kind === 'clip_joint' && step.faceSettings?.rails === undefined)
+    return step?.kind === 'hole' || step?.kind === 'text' || (step?.kind === 'clip_joint' && step.faceSettings?.rails === undefined)
   }
 
   private resolveStepSettings({ editStepId, changes }: SavedStepEdit): SavedStepEdit {

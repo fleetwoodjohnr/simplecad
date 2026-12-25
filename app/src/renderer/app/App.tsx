@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, PanelRightClose, PanelRightOpen, Search, SquareSplitHorizontal, Trash2, Ungroup, X } from 'lucide-react'
-import type { HoleWall, SwitchFit, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
+import type { HoleWall, SwitchFit, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, TextNote, TextSettings, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { cleanColour, displayLength, MOST_RECENT_COLOURS } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
 import { readTextFrame } from '../state/engine'
@@ -25,8 +25,9 @@ import { PrintCheckPanel } from './PrintCheckPanel'
 import { FitPanel } from './FitPanel'
 import { HingePanel } from './HingePanel'
 import { ClipJointPanel } from './ClipJointPanel'
-import { anyUnfit, JointPositions } from './JointPositions'
-import { faceTargets, moveTogether, sameSpot, snapSpot, type Spots } from './jointSpots'
+import { anyUnfit, Coordinate, JointPositions, type Placing } from './JointPositions'
+import { directions, halfBox, halfSize, middleAt, movedTo, onFace, placeOf, sameText, settingsAt, sizedTo, turnedTo, type TextPlace } from './textPlacing'
+import { distances, faceTargets, moveTogether, originsOf, placeAt, sameSpot, sidesSeen, snapSpot, type Spots } from './jointSpots'
 import { ColourPanel, type LookDraft } from './ColourPanel'
 import { DraftPanel, type DraftInputs } from './DraftPanel'
 import { ThreadedConnectionPanel } from './ThreadedConnectionPanel'
@@ -50,7 +51,7 @@ import { usePreferences, useTheme } from './preferences'
 import { blocksPull, blocksStack, keptOnRestart, keptOnSelect, leavesIdle, toolOf, type ActiveTool, type ProfileTool, type ToolOf, type ToolType } from './activeTool'
 import { faceLabel, format, pickKey, pointReadings, sketchPlane, facesMeet } from './describe'
 import { defaultStack, lineUpTo, StackPanel, stackDragOf, stackFace, stackGuidesOf } from './StackTool'
-import { useNudge } from './useNudge'
+import { useNudge, usePlaceNudge } from './useNudge'
 import { useShortcuts } from './useShortcuts'
 import { useProjectFiles } from './useProjectFiles'
 import { TransformPanel } from './TransformPanel'
@@ -101,8 +102,13 @@ export function App() {
   // Text on the clicked face: where its offsets are measured from (the engine's own frame), the offsets as they
   // stand, and where a drag of its handle started.
   const [textFrame, setTextFrame] = useState<{ face: number; center: Vec3; x: Vec3; y: Vec3 }>()
-  const [textOffset, setTextOffset] = useState<[string, string]>()
-  const textDrag = useRef<[number, number]>(undefined)
+  /** Text's settings as changed in its panel or on the model, and what its last preview said of where it is. */
+  const [textDraft, setTextDraft] = useState<TextSettings>()
+  const [textNote, setTextNote] = useState<TextNote>()
+  const textDrag = useRef<{ place: TextPlace; settings: TextSettings }>(undefined)
+  /** The joint or hole whose numbers show, and what they count from. */
+  const [spotChosen, setSpotChosen] = useState(0)
+  const [measureFrom, setMeasureFrom] = useState('sides')
   const textOpenedAt = useRef<Vec3>(undefined)
   const transformKind = toolOf(tool, 'transform')?.kind
   const bodyTool = toolOf(tool, 'body')
@@ -464,8 +470,8 @@ export function App() {
     if (revision === undefined) return
     const saved = savedFaceRequest(operation)
     if (saved) {
-      // A hole's edit is previewed even unchanged: that rates its places, whose dots it shows.
-      if (Object.keys(saved.changes).length || faceStep?.kind === 'hole') livePreview(() => previewSavedStep(revision, saved))
+      // A hole's or text's edit is previewed even unchanged: that says where its handles go.
+      if (Object.keys(saved.changes).length || faceStep?.kind === 'hole' || faceStep?.kind === 'text') livePreview(() => previewSavedStep(revision, saved))
     } else if (selected !== undefined) {
       livePreview(() => previewFace(revision, { face: selected, ...operation }))
     }
@@ -1565,7 +1571,8 @@ export function App() {
   const joints = spotting ? preview?.joints : undefined
   // The parts' named points, for a dragged hole or joint to snap onto and a hole's numbers to be measured from.
   const [placeCandidates, setPlaceCandidates] = useState<SnapCandidate[]>([])
-  const placing = !!joints
+  useEffect(() => { if (preview?.text) setTextNote(preview.text) }, [preview])
+  const placing = !!joints || !!textNote
   useEffect(() => {
     setPlaceCandidates([])
     if (!placing || revision === undefined || !model) return
@@ -1582,12 +1589,40 @@ export function App() {
   if (spotting && editingSaved && joints && !spotting.spots && savedSpots.current?.key !== spotting.key) {
     savedSpots.current = { key: spotting.key, spots: joints.spots.map((spot) => spot.uv) }
   }
-  const onFace = useMemo(() => joints ? faceTargets(joints, placeCandidates) : [],
-    [placeCandidates, JSON.stringify(joints && [joints.origin, joints.u, joints.v, joints.normal, joints.extent])])
+  const placedOn = joints ?? textNote
+  const pointsOnFace = useMemo(() => placedOn ? faceTargets(placedOn, placeCandidates) : [],
+    [placeCandidates, JSON.stringify(placedOn && [placedOn.origin, placedOn.u, placedOn.v, placedOn.normal, placedOn.extent])])
   const ownSpots = editingSaved && savedSpots.current?.key === spotting?.key ? savedSpots.current?.spots ?? [] : []
-  const spotTargets = onFace.filter(({ kind, uv }) => !preferences.snapOff.includes(kind) &&
+  const spotTargets = pointsOnFace.filter(({ kind, uv }) => !preferences.snapOff.includes(kind) &&
     ownSpots.every((spot) => Math.hypot(uv[0] - spot[0], uv[1] - spot[1]) > Math.max(...joints?.footprint ?? [0]) / 2 + 0.05))
   const shownSpots: Spots = !joints ? [] : spotting?.spots?.length ? spotting.spots : joints.spots.map((spot) => spot.uv)
+  // Left and up on the face as it looked when placing began: turning the view later doesn't swap the numbers about.
+  const sides = useMemo(() => placedOn && sidesSeen(placedOn.u, placedOn.v, readViewFrame.current?.()),
+    [spotting?.key, editingFace, JSON.stringify(placedOn && [placedOn.u, placedOn.v])])
+  const origins = !placedOn || !sides ? [] : originsOf({ extent: placedOn.extent, middle: joints ? joints.middle : [0, 0] }, sides,
+    spotting?.noun ?? 'text', spotting?.noun === 'hole' ? spotTargets : [])
+  const origin = origins.find(({ id }) => id === measureFrom) ?? origins[0]
+  const chosenSpot = Math.min(spotChosen, shownSpots.length - 1)
+  const placingView: Placing | undefined = sides && origin
+    ? { sides, origin, origins, onOrigin: setMeasureFrom, chosen: chosenSpot, onChosen: setSpotChosen } : undefined
+  useEffect(() => { setSpotChosen(0); setMeasureFrom('sides') }, [spotting?.key])
+  const textSettings: TextSettings = textDraft ?? { ...defaultTextSettings, ...(faceTool === 'text' ? faceStep?.faceSettings : undefined) }
+  const setText = (next: TextSettings) => { setTextDraft(next); keepPreview() }
+  const textPlace = faceTool === 'text' && textNote && textSettings.text.trim() ? placeOf(textSettings, textNote) : undefined
+  /** Until the exact shape is built where the text now is, its flat letters stand in for it. */
+  const lettersAhead = !!textPlace && !sameText(preview?.text, textPlace)
+  const letters = useMemo(() => {
+    if (!lettersAhead || !textNote || !textPlace) return undefined
+    const [x, y] = directions(textNote, textPlace, textPlace.height / textNote.height)
+    return { at: onFace(textNote, middleAt(textPlace, textNote)), x, y, points: textNote.points, indices: textNote.indices }
+  }, [lettersAhead, textNote, JSON.stringify(textPlace)])
+  /** Once something is placed by hand, the arrow keys nudge it and Enter applies: a field being typed in would keep both. */
+  const freeKeys = () => {
+    const field = document.activeElement
+    if (!(field instanceof HTMLElement) || !field.matches('[data-tool-panel] :is(input, select, textarea)')) return
+    field.blur()
+    field.closest('form')?.querySelector<HTMLElement>('button[type=submit]')?.focus()
+  }
   /** A dropped dot whose rating says it won't fit goes back where it was, and says why. */
   const settleDrop = () => {
     const drop = spotDrop.current
@@ -1616,7 +1651,7 @@ export function App() {
       return Math.hypot(...from.map((value, i) => value - along * axis[i]))
     }
     const near = joints.spots.flatMap((spot, i) => off(spot.at) < 0.05 ? [i] : [])
-    if (near.length) setHoleTicked(near)
+    if (near.length) { setHoleTicked(near); setSpotChosen(near[0]) }
   }, [joints])
   const roundHole = spotting?.noun === 'hole' ? preview?.round : undefined
 
@@ -1722,34 +1757,71 @@ export function App() {
   // A click on the face while Text is open puts the text there (the click that chose the face doesn't).
   useEffect(() => {
     textOpenedAt.current = holePosition
-    if (faceTool !== 'text') setTextOffset(undefined)
-  }, [faceTool])
+    setTextDraft(undefined)
+    setTextNote(undefined)
+  }, [faceTool, editingFace])
+  useEffect(() => { if (!editingFace) setTextNote(undefined) }, [selected])
   useEffect(() => {
     if (faceTool !== 'text' || !textFrame || textFrame.face !== selected || !holePosition || holePosition === textOpenedAt.current) return
     const at = holePosition.map((v, i) => v - textFrame.center[i])
     const along = (axis: Vec3) => Math.round((at[0] * axis[0] + at[1] * axis[1] + at[2] * axis[2]) * 100) / 100
-    setTextOffset([`${along(textFrame.x)} mm`, `${along(textFrame.y)} mm`])
+    setText({ ...textSettings, offset_x: `${along(textFrame.x)} mm`, offset_y: `${along(textFrame.y)} mm` })
   }, [holePosition, textFrame])
-  // Its handle: on the text's middle, dragged across the face; its offsets follow.
-  if (faceTool === 'text' && textFrame && textFrame.face === selected && !busy) {
-    // ponytail: offsets typed in another unit or as a formula are read as their number in mm; the handle starts there.
-    const [ox, oy] = (textOffset ?? ['0', '0']).map((v) => parseFloat(v) || 0)
-    const { center, x, y } = textFrame
+  // Its handles, on new text and on a saved step's alike: the letters (or the dot in their middle) dragged across the
+  // face, a dot above them to turn them and one at their corner to size them.
+  if (textNote && textPlace && !busy) {
+    const { u, v } = textNote
+    const middle = middleAt(textPlace, textNote)
+    const [wide, high] = halfSize(textPlace, textNote)
+    const [right, up] = directions(textNote, textPlace)
+    const reach = (way: Vec3, size: number) => way.map((c) => c * size) as Vec3
+    const from = (corner: Vec3): [number, number] => [0, 1].map((k) => corner.reduce((sum, c, i) => sum + c * [u, v][k][i], 0)) as [number, number]
+    const start = () => textDrag.current ??= { place: textPlace, settings: textSettings }
+    const move = (place: TextPlace, commit: boolean) => {
+      setText(settingsAt(textDrag.current!.settings, place))
+      if (commit) { textDrag.current = undefined; freeKeys() }
+    }
+    const onCancel = () => {
+      const drag = textDrag.current
+      textDrag.current = undefined
+      if (drag) setText(drag.settings)
+    }
+    const [halfU, halfV] = halfBox(textPlace, textNote)
+    const { extent } = textNote
     modelHandles.push({
-      key: 'text', label: 'Drag the text', at: [center.map((c, k) => c + ox * x[k] + oy * y[k]) as Vec3], across: [x, y],
-      reading: (moved) => `Text moved ${lengthText(moved)}`,
-      onAcross: (du, dv, commit) => {
-        textDrag.current ??= [ox, oy]
-        const [sx, sy] = textDrag.current
-        const round = (v: number) => Math.round(v * 1000) / 1000
-        setTextOffset([`${round(sx + du)} mm`, `${round(sy + dv)} mm`])
-        if (commit) textDrag.current = undefined
+      key: 'text', label: 'Drag the text', icon: 'move', at: [onFace(textNote, middle)], across: [u, v],
+      grab: [reach(right, wide + 1), reach(up, high + 1)], reading: (moved) => `Text moved ${lengthText(moved)}`,
+      onAcross: (du, dv, commit, near) => {
+        const { place } = start()
+        const [a, b] = middleAt(place, textNote)
+        // Its middle catches on the face's middle and the parts' points; its sides, on the face's.
+        const to = snapSpot([a + du, b + dv], [], near, { extent, middle: [0, 0] }, spotTargets.map((target) => target.uv),
+          [[extent[0] + halfU, extent[2] - halfU], [extent[1] + halfV, extent[3] - halfV]])
+        move(movedTo(place, textNote, to), commit)
       },
-      onCancel: () => {
-        const from = textDrag.current
-        textDrag.current = undefined
-        if (from) setTextOffset([`${from[0]} mm`, `${from[1]} mm`])
-      }
+      onCancel
+    }, {
+      key: 'text-turn', label: 'Turn the text', icon: 'turn', at: [onFace(textNote, middle).map((c, i) => c + up[i] * high) as Vec3], lift: up, across: [u, v],
+      reading: () => `Turned ${format.format(textPlace.rotation)}°`,
+      onAcross: (du, dv, commit, near, pressed) => {
+        const { place } = start()
+        const arm = from(reach(directions(textNote, place)[1], halfSize(place, textNote)[1]))
+        const was: [number, number] = [arm[0] + pressed[0], arm[1] + pressed[1]]
+        move(movedTo({ ...place, rotation: turnedTo(place.rotation, was, [was[0] + du, was[1] + dv], near[0] === 0) }, textNote, middleAt(place, textNote)), commit)
+      },
+      onCancel
+    }, {
+      key: 'text-size', label: 'Size the text', icon: 'size', at: [onFace(textNote, middle).map((c, i) => c + right[i] * wide - up[i] * high) as Vec3],
+      lift: right.map((c, i) => c - up[i]) as Vec3, across: [u, v], reading: () => `${lengthText(textPlace.height)} high`,
+      onAcross: (du, dv, commit, _, pressed) => {
+        const { place } = start()
+        const [w, h] = halfSize(place, textNote)
+        const [r, t] = directions(textNote, place)
+        const arm = from(r.map((c, i) => c * w - t[i] * h) as Vec3)
+        const was: [number, number] = [arm[0] + pressed[0], arm[1] + pressed[1]]
+        move(movedTo({ ...place, height: sizedTo(place.height, was, [was[0] + du, was[1] + dv]) }, textNote, middleAt(place, textNote)), commit)
+      },
+      onCancel
     })
   }
 
@@ -1762,10 +1834,13 @@ export function App() {
         at: [joints.origin.map((c, k) => c + uv[0] * joints.u[k] + uv[1] * joints.v[k]) as Vec3],
         across: [joints.u, joints.v],
         tone: rated && sameSpot(rated.uv, uv) ? rated.status : undefined,
-        ticked: spotting.noun === 'hole' && holeTicked.includes(i),
+        ticked: spotting.noun === 'hole' && holeTicked.includes(i), chosen: shownSpots.length > 1 && i === chosenSpot,
         onTick: spotting.noun === 'hole' ? () => setHoleTicked((now) => now.includes(i) ? now.filter((k) => k !== i) : [...now, i].sort((a, b) => a - b)) : undefined,
         reading: (moved) => `${spotting.noun === 'hole' ? 'Hole' : 'Joint'} ${i + 1} moved ${lengthText(moved)}`,
         onAcross: (du, dv, commit, reach) => {
+          // A press that goes nowhere only chooses it.
+          if (i !== chosenSpot) setSpotChosen(i)
+          if (!spotDrag.current && !du && !dv) return
           // The first move places every joint where the automatic layout had it, so only this one moves.
           spotDrag.current ??= { before: spotting.spots, from: shownSpots }
           const { before, from } = spotDrag.current
@@ -1781,6 +1856,7 @@ export function App() {
             spotDrag.current = undefined
             spotDrop.current = { indices: group, spots: next, before }
             settleDrop()
+            freeKeys()
           }
         },
         onCancel: () => {
@@ -1791,6 +1867,36 @@ export function App() {
       })
     })
   }
+
+  // The chosen one's distances (or the text's), drawn on the face from what they are measured from, and typed there.
+  const measured = textNote && textPlace ? middleAt(textPlace, textNote) : spotting && joints ? shownSpots[chosenSpot] : undefined
+  const setMeasured = (to: [number, number]) => {
+    if (textNote && textPlace) setText(settingsAt(textSettings, movedTo(textPlace, textNote, to)))
+    else spotting?.set(shownSpots.map((spot, i) => i === chosenSpot ? to : spot))
+  }
+  const measuredName = textPlace ? 'Text' : `${spotting?.noun === 'hole' ? 'Hole' : 'Joint'} ${chosenSpot + 1}`
+  const dimensionLines = useMemo(() => {
+    if (!measured || !placedOn || !origin || !sides) return undefined
+    return ([0, 1] as const).map((which) => {
+      const start: [number, number] = [...measured]
+      start[sides[which].axis] = origin.at[sides[which].axis]
+      return [onFace(placedOn, start), onFace(placedOn, measured)]
+    })
+  }, [JSON.stringify([measured, origin, sides, placedOn?.origin])])
+  const dimensions = !measured || !dimensionLines || !origin || !sides || busy ? undefined : dimensionLines.flatMap(([a, b], which) => {
+    const value = distances(measured, origin, sides)[which]
+    // Lined up with it already: a number there would sit on the dot.
+    return Math.abs(value) < 0.005 ? [] : [{ key: origin.words[which], at: a.map((c, i) => (c + b[i]) / 2) as Vec3,
+      field: <Coordinate label={`${measuredName} ${origin.words[which]}, on the model`} value={value} disabled={false} className="h-7! w-14! px-1! text-center text-xs! tabular-nums shadow-md"
+        onCommit={(typed) => setMeasured(placeAt(measured, which as 0 | 1, typed, origin, sides))} /> }]
+  })
+  // The arrow keys nudge what is being placed, the way it looks on screen.
+  usePlaceNudge(measured && placedOn && !busy && !searchOpen && !settingsOpen && !sheetOpen && !asking ? (which, by) => {
+    const { axis, sign } = sidesSeen(placedOn.u, placedOn.v, readViewFrame.current?.())[which]
+    const to: [number, number] = [...measured]
+    to[axis] = Math.round((to[axis] + sign * by) * 1000) / 1000
+    setMeasured(to)
+  } : undefined)
 
   // SimpleCAD 0.4.4's right-click menu: the actions valid for what was clicked, then what can be done to its part.
   const barEntry = (id: BarTool): MenuEntry[] => barActions[id].enabled ? [{ label: barLabel(id), run: barActions[id].run }] : []
@@ -2122,7 +2228,7 @@ export function App() {
                 onCancel={() => { closeTool('stepSettings'); clearPreview() }}
                 joint={spotting?.history ? {
                   anchors: stepSpots, unfit: !!joints && anyUnfit(joints, stepSpots), onPreview: (changes) => livePreview(() => previewSavedStep(revision, { editStepId: step.id, changes })),
-                  positions: joints && <JointPositions note={joints} spots={shownSpots} byHand={stepSpots ? stepSpots.length > 0 : joints.byHand} busy={busy}
+                  positions: joints && placingView && <JointPositions placing={placingView} note={joints} spots={shownSpots} byHand={stepSpots ? stepSpots.length > 0 : joints.byHand} busy={busy}
                     onChange={(next) => { setStepSpots(next ?? []); keepPreview() }} />
                 } : undefined}
                 onEdit={(changes) => mutate(() => editSavedStep(revision, { editStepId: step.id, changes }))} />
@@ -2187,7 +2293,7 @@ export function App() {
               const request = (inputs: ClipJointEdit['clipJoint']['inputs']) => ({ clipJoint: { faces: [clipPicks[0], clipPicks[1]] as [number, number], inputs } })
               const open = toolOf(tool, 'clip')
               return <ClipJointPanel key={JSON.stringify(open?.preset ?? null)} preset={open?.preset} busy={busy} fits={clipFits} measured={fitsMeasured}
-                spots={clipSpots} note={joints} onSpots={setClipSpots}
+                spots={clipSpots} note={joints} placing={placingView} onSpots={setClipSpots}
                 picked={clipPicks.map((face) => model.shape.faces[face] ? faceLabel(model.shape.faces[face], model.bodies, unit) : 'Face')}
                 onClear={() => { setClipPicks([]); setSelected(undefined); clearPreview() }} onChange={keepPreview} onCancel={closeClip}
                 onPreview={(inputs) => livePreview(() => previewClipJoint(revision, request(inputs)))}
@@ -2271,8 +2377,8 @@ export function App() {
               onApply={(edit) => mutate(() => createShape(revision, edit), true)} />}
             {faceTool && <FaceToolPanels tool={faceTool} editing={editingFace} busy={busy} model={model} selected={selected}
               holePosition={holePosition} body={movingBody} preset={faceStep?.faceSettings} saved={!!faceStep} holeInitial={holeInitial}
-              textOffset={textOffset} onTextOffset={setTextOffset}
-              holeSpots={holeSpots} holeNote={spotting?.noun === 'hole' ? joints : undefined} holeTargets={spotTargets} onHoleSpots={setHoleSpots}
+              text={textSettings} onText={setText} textOver={!!preview?.text?.over}
+              holeSpots={holeSpots} holeNote={spotting?.noun === 'hole' ? joints : undefined} placing={placingView} onHoleSpots={setHoleSpots}
               holeRound={roundHole} holePlace={holePlace} onHolePlace={setHolePlace} onCylinder={onCylinder}
               holeTicked={holeTicked} onHoleTicked={setHoleTicked} textureFaces={textureFaces}
               onChange={keepPreview} onCancel={cancelFaceTool} onPreview={showFacePreview} onApply={commitFace} />}
@@ -2348,7 +2454,7 @@ export function App() {
             hint={model && !model.bodies.length && !preview ? 'Add a shape, draw a sketch or import a model to begin.' : undefined}
             welcome={model && !model.bodies.length && !preview && fileName === 'Untitled' && idle && !toolOpen && !sketchEditor
               ? <StartScreen ready={ready} onShape={actions.shape.run} onOpen={open} onImport={importSolid} onRecent={openRecent} /> : undefined}
-            shape={model?.shape} shown={preview} selected={stackTool ? preview?.contact ?? stackTool.contact : selected} frame={frame}
+            shape={model?.shape} shown={lettersAhead ? undefined : preview} letters={letters} dimensions={dimensions} selected={stackTool ? preview?.contact ?? stackTool.contact : lettersAhead ? undefined : selected} frame={frame}
             modes={modes} looks={looks} look={look} parallel={preferences.parallel} showGrid={preferences.grid} mouse={effectiveMouse(preferences.mouse)}
             fitBodies={fitting && fitting.frame === frame ? fitting.bodies : undefined} xrayOpacity={views.opacity}
             corner={modes.includes('xray') || jointView || sectionView ? <div className="flex flex-wrap gap-2">
@@ -2367,7 +2473,7 @@ export function App() {
               toMm: (value) => value / displayLength(1, unit),
               onCommit: (transform) => mutate(() => applyTransform(revision, { body: transformBody, transform }))
             } : arrangeDrag ?? stackDrag ?? partsDrag}
-            outline={arrange ? preview?.arrangement?.boundary : stackGuides?.lines}
+            outline={arrange ? preview?.arrangement?.boundary : stackGuides?.lines ?? dimensionLines}
             labels={stackGuides?.labels}
             marked={arrange ? preview?.arrangement?.marked : undefined}
             canPull={canPullFace}

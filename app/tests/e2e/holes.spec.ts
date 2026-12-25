@@ -1,7 +1,7 @@
 // Making holes: a picked face drills at its middle unless the hole is placed elsewhere.
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import { command, errors, expect, launch, partAt, test, pickShape } from './helpers'
+import { command, errors, expect, launch, partAt, test, pickShape, distanceField, placeSpot } from './helpers'
 
 const status = (page: Page) => page.getByTestId('engine-status')
 
@@ -59,21 +59,13 @@ test('holes are placed by dragging or typing, several in one step, and moved aga
   await expect(dot(0)).toHaveAttribute('data-tone', 'ok')
 
   const positions = hole.getByRole('group', { name: 'Hole positions' })
-  await positions.getByText('Positions', { exact: true }).click()
-  await positions.getByRole('button', { name: 'Add' }).click()
+  await positions.getByRole('button', { name: 'One hole more' }).click()
   await expect(ratings).toContainText('2 holes, placed by you.')
-  const type = async (label: string, value: string) => {
-    const field = positions.getByLabel(label)
-    await field.fill(value)
-    await field.press('Enter')
-    await expect(field).toHaveValue(value)
-  }
   // Off the face: it says so, and Apply waits.
-  await type('Hole 2 U (mm)', '100')
+  await placeSpot(positions, 'Hole', 2, '120', '15')
   await expect(ratings).toContainText('Hole 2 is off the face')
   await expect(hole.getByRole('button', { name: 'Apply' })).toBeDisabled()
-  await type('Hole 2 U (mm)', '10')
-  await type('Hole 2 V (mm)', '0')
+  await placeSpot(positions, 'Hole', 2, '30', '15')
   await expect(dot(1)).toHaveAttribute('data-tone', 'ok')
 
   // Dragged with Shift, it goes where it is dropped: its typed numbers follow.
@@ -89,10 +81,10 @@ test('holes are placed by dragging or typing, several in one step, and moved aga
   await page.mouse.move(from.x - 30, from.y, { steps: 6 })
   await page.mouse.up()
   await page.keyboard.up('Shift')
-  await expect.poll(async () => [await positions.getByLabel('Hole 1 U (mm)').inputValue(), await positions.getByLabel('Hole 1 V (mm)').inputValue()].join())
-    .not.toBe('0,0')
-  await type('Hole 1 U (mm)', '-10')
-  await type('Hole 1 V (mm)', '0')
+  // The one dragged is the one whose numbers show.
+  await expect.poll(async () => [await positions.getByLabel('Hole 1 from left (mm)').inputValue(), await positions.getByLabel('Hole 1 from bottom (mm)').inputValue()].join())
+    .not.toBe('20,15')
+  await placeSpot(positions, 'Hole', 1, '10', '15')
   await hole.getByRole('button', { name: 'Apply' }).click()
   await expect(hole).toHaveCount(0)
   // Two 6 mm holes through 20 mm.
@@ -101,7 +93,7 @@ test('holes are placed by dragging or typing, several in one step, and moved aga
   await page.getByRole('button', { name: 'Edit Hole' }).click()
   await expect(ratings).toContainText('2 holes, placed by you.')
   await expect(dot(1)).toBeVisible()
-  await hole.getByRole('group', { name: 'Hole positions' }).getByText('Positions', { exact: true }).click()
+  await hole.getByRole('button', { name: 'Hole 2', exact: true }).click()
   await hole.getByRole('button', { name: 'Remove hole 2' }).click()
   await expect(ratings).toContainText('1 hole')
   await hole.getByRole('button', { name: 'Apply' }).click()
@@ -183,17 +175,16 @@ test('a dragged hole snaps onto the part’s own points, and its numbers can be 
   const hole = page.getByRole('form', { name: 'Hole' })
   await hole.getByLabel('Diameter').fill('4 mm')
   const positions = hole.getByRole('group', { name: 'Hole positions' })
-  await positions.getByText('Positions', { exact: true }).click()
-  const u = positions.getByLabel('Hole 1 U (mm)')
-  const v = positions.getByLabel('Hole 1 V (mm)')
+  const u = positions.getByLabel('Hole 1 from left (mm)')
+  const v = positions.getByLabel('Hole 1 from bottom (mm)')
   const type = async (field: typeof u, value: string) => {
     await field.fill(value)
     await field.press('Enter')
     await expect(field).toHaveValue(value)
   }
-  // The top is 40 × 30 about its middle. A little off the middle of its +U edge, then nudged 2 px: it lands on it.
-  await type(u, '19.8')
-  await type(v, '0.2')
+  // The top is 40 × 30. A little off the middle of its right edge, then nudged: it lands on it.
+  await type(u, '39.8')
+  await type(v, '15.2')
   await expect(page.getByRole('status', { name: 'Hole ratings' })).toContainText('breaks out')
   await page.getByRole('button', { name: 'Fit view' }).click()
   await page.waitForTimeout(500)
@@ -201,27 +192,26 @@ test('a dragged hole snaps onto the part’s own points, and its numbers can be 
   const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
   await page.mouse.move(from.x, from.y)
   await page.mouse.down()
-  await page.mouse.move(from.x + 1, from.y, { steps: 2 })
+  await page.mouse.move(from.x + 3, from.y, { steps: 2 })
   await page.mouse.up()
-  await expect.poll(async () => [await u.inputValue(), await v.inputValue()].join()).toBe('20,0')
+  await expect.poll(async () => [await u.inputValue(), await v.inputValue()].join()).toBe('40,15')
 
-  // From the face's lower sides: on a rectangle, the distances from two edges.
+  // The numbers are the distances from the face's left and bottom edges, unless measured from elsewhere.
+  await positions.getByText('Lay out', { exact: true }).click()
   const measured = positions.getByLabel('Measure from')
-  await measured.selectOption({ label: 'The face’s lower sides' })
-  await expect(u).toHaveValue('40')
-  await expect(v).toHaveValue('15')
   await type(u, '10')
   await type(v, '8')
   await measured.selectOption({ label: 'The middle of the face' })
-  await expect(u).toHaveValue('-10')
-  await expect(v).toHaveValue('-7')
+  const across = positions.getByLabel('Hole 1 right of the middle (mm)')
+  await expect(across).toHaveValue('-10')
+  await expect(positions.getByLabel('Hole 1 above the middle (mm)')).toHaveValue('-7')
   // From a corner of the part.
-  await measured.selectOption({ label: 'Corner at U -20, V -15' })
-  await expect(u).toHaveValue('10')
-  await expect(positions).toContainText('U and V are in mm from the corner at U -20, V -15.')
-  await type(u, '12')
+  await measured.selectOption({ label: 'Corner, 40 from left, 0 from bottom' })
+  const fromCorner = positions.getByLabel('Hole 1 right of it (mm)')
+  await expect(fromCorner).toHaveValue('-30')
+  await type(fromCorner, '-28')
   await measured.selectOption({ label: 'The middle of the face' })
-  await expect(u).toHaveValue('-8')
+  await expect(across).toHaveValue('-8')
   await hole.getByRole('button', { name: 'Apply' }).click()
   await expect(hole).toHaveCount(0)
   // One 4 mm hole through 20 mm: 24000 − π·4·20.
@@ -236,8 +226,7 @@ test('a dragged hole snaps onto the part’s own points, and its numbers can be 
   // Editing it, its own rim in the model is no target: a 3 px nudge moves it rather than springing back.
   await page.getByRole('button', { name: 'Edit Hole' }).click()
   await expect(page.getByRole('status', { name: 'Hole ratings' })).toContainText('1 hole')
-  await positions.getByText('Positions', { exact: true }).click()
-  await expect(u).toHaveValue('-8')
+  await expect(u).toHaveValue('12')
   await expect(page.locator('[data-model-handle="hole-0"]')).toBeVisible()
   await page.waitForTimeout(800)
   const saved = (await page.locator('[data-model-handle="hole-0"]').boundingBox())!
@@ -245,7 +234,7 @@ test('a dragged hole snaps onto the part’s own points, and its numbers can be 
   await page.mouse.down()
   await page.mouse.move(saved.x + saved.width / 2 + 3, saved.y + saved.height / 2, { steps: 3 })
   await page.mouse.up()
-  await expect.poll(async () => [await u.inputValue(), await v.inputValue()].join()).not.toBe('-8,-7')
+  await expect.poll(async () => [await u.inputValue(), await v.inputValue()].join()).not.toBe('12,8')
   await hole.getByRole('button', { name: 'Cancel' }).click()
   await expect(errors(page)).toHaveCount(0)
 })
@@ -293,36 +282,32 @@ async function topHole() {
   const hole = page.getByRole('form', { name: 'Hole' })
   await hole.getByLabel('Diameter').fill('6 mm')
   const positions = hole.getByRole('group', { name: 'Hole positions' })
-  await positions.getByText('Positions', { exact: true }).click()
   return { page, hole, positions }
 }
 
 test('holes can be ticked, centred, lined up, moved together and removed as a group', { tag: '@viewport' }, async () => {
   const { page, hole, positions } = await topHole()
   const ratings = page.getByRole('status', { name: 'Hole ratings' })
-  await positions.getByRole('button', { name: 'Add' }).click()
-  await positions.getByRole('button', { name: 'Add' }).click()
+  await positions.getByRole('button', { name: 'One hole more' }).click()
+  await positions.getByRole('button', { name: 'One hole more' }).click()
   await expect(ratings).toContainText('3 holes')
-  const field = (n: number, axis: 'U' | 'V') => positions.getByLabel(`Hole ${n} ${axis} (mm)`)
-  const type = async (n: number, axis: 'U' | 'V', value: string) => {
-    await field(n, axis).fill(value)
-    await field(n, axis).press('Enter')
-    await expect(field(n, axis)).toHaveValue(value)
+  const field = (n: number, words: string) => distanceField(positions, 'Hole', n, words)
+  const place = async () => {
+    const all: number[][] = []
+    for (const n of [1, 2, 3]) all.push([Number(await (await field(n, 'from left')).inputValue()), Number(await (await field(n, 'from bottom')).inputValue())])
+    return all
   }
-  const place = async () => Promise.all([1, 2, 3].map(async (n) => [Number(await field(n, 'U').inputValue()), Number(await field(n, 'V').inputValue())]))
-  for (const [n, u, v] of [[1, '-12', '5'], [2, '0', '5.5'], [3, '12', '5']] as const) {
-    await type(n, 'U', u)
-    await type(n, 'V', v)
-  }
+  for (const [n, left, bottom] of [[1, '8', '20'], [2, '20', '20.5'], [3, '32', '20']] as const) await placeSpot(positions, 'Hole', n, left, bottom)
+  await positions.getByText('Lay out', { exact: true }).click()
 
   // Centre keeps all three and their spacing: their box (24 × 0.5) goes to the middle. None ticked: all of them.
   await positions.getByRole('button', { name: 'Centre' }).click()
   await expect(ratings).toContainText('3 holes')
-  await expect(field(1, 'V')).toHaveValue('-0.25')
-  await expect(field(2, 'V')).toHaveValue('0.25')
-  await expect(field(3, 'U')).toHaveValue('12')
-  await positions.getByRole('button', { name: 'Line up V' }).click()
-  for (const n of [1, 2, 3]) await expect(field(n, 'V')).toHaveValue('-0.08')
+  await expect(await field(1, 'from bottom')).toHaveValue('14.75')
+  await expect(await field(2, 'from bottom')).toHaveValue('15.25')
+  await expect(await field(3, 'from left')).toHaveValue('32')
+  await positions.getByRole('button', { name: 'Line up in a row' }).click()
+  for (const n of [1, 2, 3]) await expect(await field(n, 'from bottom')).toHaveValue('14.92')
 
   // Ticked holes move together when one of them is dragged: the same step each, the other stays.
   await positions.getByLabel('Select hole 1').check()
@@ -381,14 +366,14 @@ test('a hole saved by an older version shows where it is, and moves without chan
   await expect(ratings).toContainText('1 hole, placed by you')
   await expect(page.locator('[data-model-handle="hole-0"]')).toBeVisible()
   const positions = hole.getByRole('group', { name: 'Hole positions' })
-  await positions.getByText('Positions', { exact: true }).click()
   // 6 mm either side of the top's middle.
-  expect(Math.abs(Number(await positions.getByLabel('Hole 1 U (mm)').inputValue()))).toBe(6)
-  expect(Math.abs(Number(await positions.getByLabel('Hole 1 V (mm)').inputValue()))).toBe(6)
+  expect(Math.abs(Number(await positions.getByLabel('Hole 1 from left (mm)').inputValue()) - 20)).toBe(6)
+  expect(Math.abs(Number(await positions.getByLabel('Hole 1 from bottom (mm)').inputValue()) - 15)).toBe(6)
+  await positions.getByText('Lay out', { exact: true }).click()
   // Sized again without moving it, it stays as saved; moved, it is saved on the face.
   await hole.getByLabel('Diameter').fill('7 mm')
   await positions.getByRole('button', { name: 'Centre' }).click()
-  await expect(positions.getByLabel('Hole 1 U (mm)')).toHaveValue('0')
+  await expect(positions.getByLabel('Hole 1 from left (mm)')).toHaveValue('20')
   await expect(ratings).toContainText('in the middle of the face')
   await hole.getByRole('button', { name: 'Apply' }).click()
   await expect(hole).toHaveCount(0)
@@ -409,11 +394,7 @@ async function drillTop(page: Page, size: string, u?: string, v?: string) {
   await hole.getByLabel('Diameter').fill(size)
   if (u !== undefined) {
     const positions = hole.getByRole('group', { name: 'Hole positions' })
-    await positions.getByText('Positions', { exact: true }).click()
-    await positions.getByLabel('Hole 1 U (mm)').fill(u)
-    await positions.getByLabel('Hole 1 U (mm)').press('Enter')
-    await positions.getByLabel('Hole 1 V (mm)').fill(v ?? '0')
-    await positions.getByLabel('Hole 1 V (mm)').press('Enter')
+    await placeSpot(positions, 'Hole', 1, String(20 + Number(u)), String(15 + Number(v ?? 0)))
   }
   await hole.getByRole('button', { name: 'Apply' }).click()
   await expect(hole).toHaveCount(0)
@@ -458,8 +439,7 @@ test('clicking the wall of a hole offers to edit the Hole step that made it', { 
     await edit.click()
     await expect(hole.getByLabel('Diameter')).toHaveValue(size)
     // Its own dot is ticked.
-    await hole.getByRole('group', { name: 'Hole positions' }).getByText('Positions', { exact: true }).click()
-    await expect(hole.getByLabel('Select hole 1')).toBeChecked()
+    await expect(page.locator('[data-model-handle="hole-0"]')).toHaveAttribute('data-ticked', 'true')
     await hole.getByRole('button', { name: 'Cancel' }).click()
     await expect(hole).toHaveCount(0)
     await page.keyboard.press('Escape')

@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import { addSpot, centreSpots, copySpot, copySpots, lineUp, middleOf, mirrorSpots, removeSpot, removeSpots, sameSpot, spaceEvenly, spaceTicked, type FaceTarget, type Spots } from './jointSpots'
-import { kindLabel } from '../viewport/snapping'
+import { addSpot, centreSpots, copySpot, copySpots, distances, lengthMm, lineUp, mirrorSpots, placeAt, removeSpot, removeSpots, sameSpot, spaceEvenly, spaceTicked, type Origin, type Side, type Spots } from './jointSpots'
 import { MAX_SPOTS, type JointNote } from '@/shared/engine-protocol'
 import { Btn, inputCls } from '../ui'
 
@@ -11,6 +10,19 @@ const colours = { ok: 'text-text-2', thin: 'text-warn', invalid: 'text-danger' }
 export const anyUnfit = (note: JointNote, spots: Spots | undefined) => note.spots.some((rated, i) =>
   rated.status === 'invalid' && (!spots || (!!spots[i] && sameSpot(rated.uv, spots[i]))))
 
+/** How the places are being worked on, shared by the panel and the numbers on the model. */
+export interface Placing {
+  /** Which way is left and up on the face, as it looked when the tool opened. */
+  sides: [Side, Side]
+  /** What the numbers count from. */
+  origin: Origin
+  origins: Origin[]
+  onOrigin: (id: string) => void
+  /** The one whose numbers show. */
+  chosen: number
+  onChosen: (index: number) => void
+}
+
 interface Props {
   /** The preview's rating of the joints as they are. */
   note: JointNote
@@ -18,31 +30,31 @@ interface Props {
   spots: Spots
   byHand: boolean
   busy: boolean
+  placing: Placing
   /** The joints placed by hand; undefined goes back to the automatic layout. */
   onChange: (spots: Spots | undefined) => void
-  /** Holes are placed the same way: the words differ, and their numbers can be measured from elsewhere. */
+  /** Sets how many the automatic layout makes, while it places them. */
+  onCount?: (count: number) => void
+  /** Holes are placed the same way: the words differ. */
   noun?: 'joint' | 'hole'
-  /** The parts' named points on the face. */
-  targets?: FaceTarget[]
   /** Holes can be ticked, to be worked on together: the group buttons act on those ticked, or on all when none are. */
   ticked?: number[]
   onTicked?: (ticked: number[]) => void
 }
 
-/** The most points the "Measure from" list names. */
-const MOST_ORIGINS = 60
-const tidy = (value: number) => Math.round(value * 100) / 100 || 0
-
-/** One of a joint's two numbers, typed: it takes effect on Enter or on leaving the field; Escape drops the typing. */
-function Coordinate({ label, value, disabled, onCommit }: { label: string; value: number; disabled: boolean; onCommit: (value: number) => void }) {
+/** A length typed, with a unit or without (mm): it takes effect on Enter or on leaving the field; Escape drops it. */
+export function Coordinate({ label, value, disabled, onCommit, className = '' }: {
+  label: string; value: number; disabled: boolean; onCommit: (value: number) => void; className?: string
+}) {
   const [draft, setDraft] = useState<string>()
   const commit = () => {
-    const typed = Number(draft)
-    if (draft?.trim() && Number.isFinite(typed) && Math.abs(typed) <= 1e6) onCommit(typed)
+    const typed = lengthMm(draft ?? '')
+    if (typed !== undefined && Math.abs(typed) <= 1e6) onCommit(typed)
     setDraft(undefined)
   }
-  return <input aria-label={label} className={`${inputCls} min-w-0`} inputMode="decimal" disabled={disabled}
-    value={draft ?? String(Math.round(value * 100) / 100)} onChange={(event) => setDraft(event.target.value)} onBlur={commit}
+  return <input aria-label={label} title={label} className={`${inputCls} min-w-0 ${className}`} inputMode="decimal" disabled={disabled}
+    value={draft ?? String(Math.round(value * 100) / 100 || 0)} onChange={(event) => setDraft(event.target.value)} onBlur={commit}
+    onFocus={(event) => event.currentTarget.select()}
     onKeyDown={(event) => {
       if (event.key !== 'Enter' && (event.key !== 'Escape' || draft === undefined)) return
       // Enter would apply the tool, and Escape close it: here they finish the typing.
@@ -61,88 +73,78 @@ const words = {
     from: '' }
 } as const
 
-/** The joints' (or holes') places on the face: dragged as dots on the model, typed, or added, copied, mirrored and
- * spaced here. */
-export function JointPositions({ note, spots, byHand, busy, onChange, noun = 'joint', targets = [], ticked = [], onTicked }: Props) {
+/** The joints' (or holes') places on the face: how many, and the chosen one's distances; more ways to lay them out
+ * are folded away. The same places are dragged, and the same numbers typed, on the model. */
+export function JointPositions({ note, spots, byHand, busy, placing, onChange, onCount, noun = 'joint', ticked = [], onTicked }: Props) {
   const say = words[noun]
-  const [chosen, setChosen] = useState('middle')
+  const { sides, origin, origins } = placing
   // A rating belongs to a spot only while the preview is of that spot where it now is.
   const rated = spots.map((spot, i) => {
     const found = note.spots[i]
     return found && sameSpot(found.uv, spot) ? found : undefined
   })
   const worst = rated.find((spot) => spot?.status === 'invalid') ?? rated.find((spot) => spot?.status === 'thin')
-  const middle = middleOf(note)
-  // Where the shown and typed numbers count from. The saved places don't change with it.
-  const origins = [
-    { id: 'middle', label: noun === 'hole' ? 'The middle of the face' : 'The middle of where the parts meet', at: middle },
-    ...(noun !== 'hole' ? [] : [
-      // On a rectangle these are the distances from two of its edges.
-      { id: 'sides', label: 'The face’s lower sides', at: [note.extent[0], note.extent[1]] as [number, number] },
-      ...targets.slice(0, MOST_ORIGINS).map(({ kind, uv }) => {
-        const name = kindLabel[kind]
-        return { id: uv.join(), at: uv,
-          label: `${name[0].toUpperCase()}${name.slice(1)} at U ${tidy(uv[0] - middle[0])}, V ${tidy(uv[1] - middle[1])}` }
-      })
-    ])
-  ]
-  const origin = origins.find((each) => each.id === chosen) ?? origins[0]
-  const named = `${origin.label[0].toLowerCase()}${origin.label.slice(1)}`
-  const from = `U and V are in mm from ${origin.id === 'middle' || origin.id === 'sides' ? named : `the ${named}`}.`
+  const at = Math.min(placing.chosen, spots.length - 1)
   // A change in how many there are leaves the ticks pointing at the wrong holes.
   const change = (next: Spots | undefined) => {
     if (next?.length !== spots.length) onTicked?.([])
+    if (next && next.length > spots.length) placing.onChosen(next.length - 1)
     onChange(next)
   }
   const button = (label: string, run: () => Spots | undefined, off = false) =>
     <Btn type="button" size="sm" disabled={busy || off} onClick={() => change(run())}>{label}</Btn>
   const some = ticked.filter((i) => i < spots.length)
   const acting = some.length || spots.length
+  const count = (next: number) => onCount ? onCount(next) : change(next > spots.length ? addSpot(spots, note) : removeSpot(spots, spots.length - 1))
+  const status = rated[at]?.status
   return (
-    <div className="grid gap-1" role="group" aria-label={`${say.name} positions`}>
+    <div className="grid gap-1.5" role="group" aria-label={`${say.name} positions`}>
       <div role="status" aria-label={`${say.name} ratings`} className="text-text-2">
         {spots.length === 1 ? `1 ${noun}` : `${spots.length} ${noun}s`}, {byHand ? 'placed by you' : say.placed}. Drag a dot to move one; hold Shift to stop it snapping.
         {worst && <span className={`block ${colours[worst.status]}`}>{worst.why || say.thin}</span>}
       </div>
+      <div className="flex items-center gap-1.5">
+        <span className="min-w-0 flex-1">How many</span>
+        <Btn type="button" size="sm" aria-label={`One ${noun} fewer`} disabled={busy || spots.length <= 1} onClick={() => count(spots.length - 1)}>−</Btn>
+        <output aria-label="How many" className="min-w-6 text-center tabular-nums">{spots.length}</output>
+        <Btn type="button" size="sm" aria-label={`One ${noun} more`} disabled={busy || spots.length >= MAX_SPOTS} onClick={() => count(spots.length + 1)}>+</Btn>
+      </div>
+      {spots.length > 1 && <ol aria-label={`${say.name}s`} className="flex flex-wrap gap-1">
+        {spots.map((_, i) => <li key={i} className={`flex items-center gap-1 rounded-md border px-1 ${i === at ? 'border-accent bg-accent-soft' : 'border-border'}`}>
+          <button type="button" aria-label={`${say.name} ${i + 1}`} aria-pressed={i === at} disabled={busy} onClick={() => placing.onChosen(i)}
+            className={`min-w-5 py-0.5 tabular-nums ${rated[i] && rated[i].status !== 'ok' ? colours[rated[i].status] : ''}`}>{i + 1}</button>
+          {onTicked && <input type="checkbox" aria-label={`Select ${noun} ${i + 1}`} checked={some.includes(i)} disabled={busy}
+            onChange={(event) => onTicked(event.target.checked ? [...some, i].sort((a, b) => a - b) : some.filter((k) => k !== i))} />}
+        </li>)}
+      </ol>}
+      <div className="flex items-center gap-1">
+        <span className="min-w-0 flex-1">{say.name} {at + 1} · <span className={colours[status ?? 'ok']}>{!status ? 'Checking…' : status === 'thin' ? say.warned : ratings[status]}</span></span>
+        <Btn type="button" size="sm" disabled={busy || spots.length >= MAX_SPOTS} aria-label={`Copy ${noun} ${at + 1}`}
+          onClick={() => change(copySpot(spots, at, note))}>Copy</Btn>
+        <Btn type="button" size="sm" disabled={busy || spots.length <= 1} aria-label={`Remove ${noun} ${at + 1}`}
+          onClick={() => change(removeSpot(spots, at))}>Remove</Btn>
+      </div>
+      <div className="grid grid-cols-2 gap-1.5">
+        {origin.words.map((word, which) => <label key={word} className="grid min-w-0 gap-0.5 text-text-2">{word[0].toUpperCase() + word.slice(1)}
+          <Coordinate label={`${say.name} ${at + 1} ${word} (mm)`} value={distances(spots[at], origin, sides)[which]} disabled={busy}
+            onCommit={(typed) => change(spots.map((spot, k) => k === at ? placeAt(spot, which as 0 | 1, typed, origin, sides) : spot))} />
+        </label>)}
+      </div>
       <details>
-        <summary className="cursor-pointer">Positions</summary>
-        {noun === 'hole' && <label className="mt-1 grid gap-1">Measure from
-          <select className={inputCls} value={origin.id} onChange={(event) => setChosen(event.target.value)}>
+        <summary className="cursor-pointer">Lay out</summary>
+        <label className="mt-1 grid gap-1">Measure from
+          <select className={inputCls} value={origin.id} onChange={(event) => placing.onOrigin(event.target.value)}>
             {origins.map((each) => <option key={each.id} value={each.id}>{each.label}</option>)}
           </select>
-        </label>}
-        <ol className="mt-1 grid gap-1">
-          {spots.map((spot, i) => <li key={i} className="grid gap-1">
-            <div className="flex items-center gap-1">
-              <span className="min-w-0 flex-1">{say.name} {i + 1} · <span className={colours[rated[i]?.status ?? 'ok']}>{!rated[i] ? 'Checking…' : rated[i].status === 'thin' ? say.warned : ratings[rated[i].status]}</span></span>
-              {onTicked && <input type="checkbox" aria-label={`Select ${noun} ${i + 1}`} checked={some.includes(i)} disabled={busy}
-                onChange={(event) => onTicked(event.target.checked ? [...some, i].sort((a, b) => a - b) : some.filter((k) => k !== i))} />}
-              <Btn type="button" size="sm" disabled={busy || spots.length >= MAX_SPOTS} aria-label={`Copy ${noun} ${i + 1}`}
-                onClick={() => change(copySpot(spots, i, note))}>Copy</Btn>
-              <Btn type="button" size="sm" disabled={busy || spots.length <= 1} aria-label={`Remove ${noun} ${i + 1}`}
-                onClick={() => change(removeSpot(spots, i))}>Remove</Btn>
-            </div>
-            <div className="grid grid-cols-[auto_1fr_auto_1fr] items-center gap-1">
-              {(['U', 'V'] as const).flatMap((name, axis) => [
-                <span key={`${name}-name`} className="text-text-2">{name}</span>,
-                <Coordinate key={name} label={`${say.name} ${i + 1} ${name} (mm)`} value={spot[axis] - origin.at[axis]} disabled={busy}
-                  onCommit={(typed) => {
-                    const value = Math.round((typed + origin.at[axis]) * 1000) / 1000
-                    change(spots.map((each, k) => k !== i ? each : (axis ? [each[0], value] : [value, each[1]])))
-                  }} />
-              ])}
-            </div>
-          </li>)}
-        </ol>
+        </label>
         <div className="mt-1 flex flex-wrap gap-1">
-          {button('Add', () => addSpot(spots, note), spots.length >= MAX_SPOTS)}
-          {button('Mirror U', () => mirrorSpots(spots, 0, note))}
-          {button('Mirror V', () => mirrorSpots(spots, 1, note))}
+          {button('Mirror left–right', () => mirrorSpots(spots, sides[0].axis, note))}
+          {button('Mirror up–down', () => mirrorSpots(spots, sides[1].axis, note))}
           {noun === 'hole' ? <>
             {button('Space evenly', () => spaceTicked(spots, some), acting < 3)}
             {button('Centre', () => centreSpots(spots, some, note))}
-            {button('Line up U', () => lineUp(spots, some, 0), acting < 2)}
-            {button('Line up V', () => lineUp(spots, some, 1), acting < 2)}
+            {button('Line up in a row', () => lineUp(spots, some, sides[1].axis), acting < 2)}
+            {button('Line up in a column', () => lineUp(spots, some, sides[0].axis), acting < 2)}
             {some.length > 0 && button('Copy selected', () => copySpots(spots, some, note), spots.length + some.length > MAX_SPOTS)}
             {some.length > 0 && button('Remove selected', () => removeSpots(spots, some), some.length >= spots.length)}
           </> : <>
@@ -153,7 +155,7 @@ export function JointPositions({ note, spots, byHand, busy, onChange, noun = 'jo
         {noun === 'hole' && <p className="mt-1 text-text-2" title="Space evenly, Centre and Line up act on the ticked holes, and dragging a ticked dot moves them all. Ctrl or Cmd with a click on a dot ticks it.">
           Tick holes to work on some. {some.length ? `${some.length} selected.` : 'None selected: they act on all.'}
         </p>}
-        <p className="mt-1 text-text-2">{from} {say.from}</p>
+        {say.from && <p className="mt-1 text-text-2">{say.from}</p>}
       </details>
     </div>
   )

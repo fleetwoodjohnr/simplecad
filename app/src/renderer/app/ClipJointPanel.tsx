@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { HOOK_TURNS, SCREW_SIZES, SLIDE_STYLES, type ClipJointEdit, type JointNote, type SlideSettings } from '@/shared/engine-protocol'
-import { anyUnfit, JointPositions } from './JointPositions'
+import { anyUnfit, JointPositions, type Placing } from './JointPositions'
 import type { Spots } from './jointSpots'
 import { Btn, inputCls, useLivePreview, More } from '../ui'
 
@@ -47,6 +47,8 @@ interface Props {
   /** The joints placed by hand; undefined while the automatic layout places them. */
   spots?: Spots
   /** The preview's rating of the joints. */
+  /** How the places are shown, and which one is being worked on. */
+  placing?: Placing
   note?: JointNote
   onSpots: (spots: Spots | undefined) => void
   onClear: () => void
@@ -58,7 +60,7 @@ interface Props {
 
 /** Two parts held together where they meet: printed connectors in paired sockets, snap tabs or keys on one part in
  * pockets cut into the other, or rails on one part sliding in channels on the other. */
-export function ClipJointPanel({ preset, busy, picked, fits, measured, spots, note, onSpots, onClear, onChange, onPreview, onApply, onCancel }: Props) {
+export function ClipJointPanel({ preset, busy, picked, fits, measured, spots, note, placing, onSpots, onClear, onChange, onPreview, onApply, onCancel }: Props) {
   const [inputs, setInputs] = useState<Inputs>(() => ({ ...defaultClipJoint, ...preset }))
   const [slide, setSlide] = useState(defaultSlide)
   const [apart, setApart] = useState(false)
@@ -110,8 +112,8 @@ export function ClipJointPanel({ preset, busy, picked, fits, measured, spots, no
           : picked.length === 1 ? `${picked[0]}, then click the face it meets on the other part.` : picked.join(' meets ')}
       </div>
       {picked.length > 0 && <Btn type="button" size="sm" className="justify-self-start" disabled={busy} onClick={onClear}>Pick again</Btn>}
-      {!sliding && note && picked.length === 2 && <>
-        <JointPositions note={note} spots={spots ?? note.spots.map((spot) => spot.uv)} byHand={!!spots} busy={busy}
+      {!sliding && note && placing && picked.length === 2 && <>
+        <JointPositions placing={placing} onCount={spots ? undefined : (count) => set({ count })} note={note} spots={spots ?? note.spots.map((spot) => spot.uv)} byHand={!!spots} busy={busy}
           onChange={(next) => { onSpots(next); onChange() }} />
         <label className="flex items-center gap-1.5">
           <input type="checkbox" checked={apart} disabled={busy} onChange={(event) => { setApart(event.target.checked); onChange() }} />
@@ -188,10 +190,10 @@ export function ClipJointPanel({ preset, busy, picked, fits, measured, spots, no
         <label className="grid gap-1">Slides in
           <select className={inputCls} value={slide.insertion} disabled={busy} onChange={(event) => setRails({ insertion: event.target.value as SlideSettings['insertion'] })}>
             <option value="">Automatic</option>
-            <option value="+u">Along the face, +U</option>
-            <option value="-u">Along the face, −U</option>
-            <option value="+v">Along the face, +V</option>
-            <option value="-v">Along the face, −V</option>
+            <option value="+u">Along the face</option>
+            <option value="-u">Along the face, from the other end</option>
+            <option value="+v">Across the face</option>
+            <option value="-v">Across the face, from the other side</option>
           </select>
         </label>
         <label className="grid gap-1">Channel

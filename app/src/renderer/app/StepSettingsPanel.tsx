@@ -5,7 +5,7 @@ import type { Spots } from './jointSpots'
 const labels: Record<string, string> = {
   dx: 'Move X', dy: 'Move Y', dz: 'Move Z', rx: 'Turn about X (°)', ry: 'Turn about Y (°)', rz: 'Turn about Z (°)', angle: 'Turn (°)',
   distance: 'Distance', offset: 'Offset', rotation: 'Rotation (°)', flip: 'Flip', horizontal: 'Horizontal', vertical: 'Vertical',
-  horizontal_gap: 'Horizontal gap', vertical_gap: 'Vertical gap', moving_horizontal: 'Moving part, across', moving_vertical: 'Moving part, up and down', u: 'Offset U', v: 'Offset V',
+  horizontal_gap: 'Gap from that side', vertical_gap: 'Gap from top or bottom', moving_horizontal: 'Moving part, across', moving_vertical: 'Moving part, up and down', u: 'Shift sideways', v: 'Shift up or down',
   clearance: 'Clearance', knuckles: 'Knuckles', knuckle_od: 'Knuckle diameter', pin: 'Pin diameter', length: 'Length (0 = whole edge)',
   axial_clearance: 'Gap between knuckles', open_max: 'Opens to (°)', stop: 'Stop at the limit', flex: 'Strip thickness',
   flex_length: 'Bending length', size: 'Size', retention: 'Retention', material: 'Material', depth_clearance: 'Depth clearance',

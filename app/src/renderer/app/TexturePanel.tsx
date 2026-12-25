@@ -87,7 +87,7 @@ export function TexturePanel({ busy, selected, preset, at, others, onChange, onP
     <div className="grid grid-cols-2 gap-2">
       {([
         ['spacing', 'Spacing'], ['depth', 'Depth'], ['rotation', 'Rotation'],
-        ['offset_u', 'U offset'], ['offset_v', 'V offset'], ['edge_clearance', 'Edge clearance'],
+        ['offset_u', 'Shift sideways'], ['offset_v', 'Shift up or down'], ['edge_clearance', 'Edge clearance'],
         ['hole_clearance', 'Hole clearance'], ['text_clearance', 'Text clearance'], ['other_clearance', 'Other clearance']
       ] as const).map(([key, label]) => <label key={key} className="grid min-w-0 gap-1">{label}
         <input className={`${inputCls} w-full`} value={settings[key]} maxLength={256}

@@ -139,3 +139,20 @@ export function useNudge({ nudgeBlocked, busy, busyRef, revision, model, selecte
       : moveBodies(revision, done.bodies, done.offset))
   }, [nudgeCommit])
 }
+
+/** The arrow keys, for something being placed on a face: 0.25 mm across it (`which` 0) or up it (1) a press. */
+export function usePlaceNudge(nudge?: (which: 0 | 1, by: number) => void) {
+  const latest = useRef(nudge)
+  latest.current = nudge
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      const [which, sign] = ({ ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [1, 1], ArrowDown: [1, -1] } as const)[event.key as 'ArrowLeft'] ?? []
+      if (!latest.current || which === undefined || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable=true], [role=toolbar], [role=radiogroup], [role=menu], [role=dialog]')) return
+      event.preventDefault()
+      latest.current(which, sign * NUDGE_STEP)
+    }
+    window.addEventListener('keydown', down)
+    return () => window.removeEventListener('keydown', down)
+  }, [])
+}

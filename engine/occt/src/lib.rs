@@ -130,6 +130,8 @@ pub mod ffi {
         pub offset_y: f64,
         pub rotation: f64,
         pub raised: bool,
+        /// Turned about its own middle; saved text from before 0.13 turns about its first letter's foot.
+        pub about_middle: bool,
     }
 
     pub struct TextureSpec {
@@ -352,6 +354,8 @@ pub mod ffi {
     pub struct TextResult {
         pub shape: UniquePtr<Shape>,
         pub font: String,
+        /// The letters' middle, from the first one's foot.
+        pub middle: [f64; 2],
     }
 
     pub struct TextFont {
@@ -485,6 +489,13 @@ pub mod ffi {
         fn make_box(dx: f64, dy: f64, dz: f64) -> Result<UniquePtr<Shape>>;
         /// Text's own axes on `plane`, X then Y: offsets are measured along them from its centre.
         fn text_axes(plane: &PlaneFrame) -> Vec<f64>;
+        /// The flat letters alone, their middle at the origin.
+        fn text_letters(
+            text: &[TextCharacter],
+            fonts: &[TextFont],
+            family: &str,
+            height: f64,
+        ) -> Result<TextResult>;
         fn face_text(
             body: &Shape,
             plane: &PlaneFrame,

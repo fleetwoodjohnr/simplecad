@@ -1,10 +1,12 @@
 #include "shim.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 #include <vector>
 
+#include <BRep_Builder.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
@@ -15,6 +17,7 @@
 #include <GProp_GProps.hxx>
 #include <StdPrs_BRepFont.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopoDS_Compound.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Ax3.hxx>
 
@@ -159,11 +162,7 @@ rust::Vec<double> text_axes(const PlaneFrame &plane) {
   return out;
 }
 
-TextResult face_text(const Shape &body, const PlaneFrame &plane,
-                     rust::Slice<const TextCharacter> text,
-                     rust::Slice<const TextFont> fonts,
-                     rust::Str family, const TextSpec &settings) {
-  auto glyphs = choose_font(text, settings.height, fonts, std::string(family));
+static std::array<double, 2> middle_of(const Glyphs &glyphs) {
   auto extent = bounds(Shape(glyphs.shapes.front()));
   for (const auto &glyph : glyphs.shapes) {
     const auto box = bounds(Shape(glyph));
@@ -172,6 +171,28 @@ TextResult face_text(const Shape &body, const PlaneFrame &plane,
       extent[i + 3] = std::max(extent[i + 3], box[i + 3]);
     }
   }
+  return {(extent[0] + extent[3]) / 2.0, (extent[1] + extent[4]) / 2.0};
+}
+
+TextResult text_letters(rust::Slice<const TextCharacter> text, rust::Slice<const TextFont> fonts,
+                        rust::Str family, double height) {
+  const auto glyphs = choose_font(text, height, fonts, std::string(family));
+  const auto middle = middle_of(glyphs);
+  BRep_Builder builder;
+  TopoDS_Compound letters;
+  builder.MakeCompound(letters);
+  for (const auto &glyph : glyphs.shapes) {
+    builder.Add(letters, transformed(glyph, translation(gp_Vec(-middle[0], -middle[1], 0))));
+  }
+  return {std::make_unique<Shape>(letters), rust::String(glyphs.family), middle};
+}
+
+TextResult face_text(const Shape &body, const PlaneFrame &plane,
+                     rust::Slice<const TextCharacter> text,
+                     rust::Slice<const TextFont> fonts,
+                     rust::Str family, const TextSpec &settings) {
+  auto glyphs = choose_font(text, settings.height, fonts, std::string(family));
+  const auto middle = middle_of(glyphs);
 
   const gp_Dir normal(plane.normal[0], plane.normal[1], plane.normal[2]);
   const gp_Dir x = text_x(normal);
@@ -183,10 +204,13 @@ TextResult face_text(const Shape &body, const PlaneFrame &plane,
   if (std::abs(settings.rotation) > 1e-12) {
     rotation.SetRotation(gp_Ax1(gp::Origin(), gp::DZ()), settings.rotation * std::acos(-1) / 180.0);
   }
-  const auto local = translation(gp_Vec(
-      settings.offset_x - (extent[0] + extent[3]) / 2.0,
-      settings.offset_y - (extent[1] + extent[4]) / 2.0,
-      settings.raised ? -overlap : overlap)).Multiplied(rotation);
+  const double lift = settings.raised ? -overlap : overlap;
+  const auto local = settings.about_middle
+      ? translation(gp_Vec(settings.offset_x, settings.offset_y, lift))
+            .Multiplied(rotation)
+            .Multiplied(translation(gp_Vec(-middle[0], -middle[1], 0)))
+      : translation(gp_Vec(settings.offset_x - middle[0], settings.offset_y - middle[1], lift))
+            .Multiplied(rotation);
 
   const double signed_depth = settings.raised ? settings.depth + overlap : -(settings.depth + overlap);
   const gp_Vec direction = gp_Vec(normal) * signed_depth;
@@ -217,7 +241,7 @@ TextResult face_text(const Shape &body, const PlaneFrame &plane,
   if (settings.raised && solid_count(*tidy) > solid_count(body)) {
     throw std::runtime_error("Some raised letters are detached from the body. Move the text onto the face or reduce its size.");
   }
-  return {std::move(tidy), rust::String(glyphs.family)};
+  return {std::move(tidy), rust::String(glyphs.family), middle};
 }
 
 } // namespace simplecad

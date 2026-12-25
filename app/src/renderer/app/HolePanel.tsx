@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { BodyInfo, HoleSettings, JointNote, RoundNote, ThreadSettings } from '@/shared/engine-protocol'
-import { anyUnfit, JointPositions } from './JointPositions'
-import type { FaceTarget, Spots } from './jointSpots'
+import { anyUnfit, JointPositions, type Placing } from './JointPositions'
+import type { Spots } from './jointSpots'
 import fits from '../../../../data/fits.json'
 import metric from '../../../../data/threads/iso_metric.json'
 import printed from '../../../../data/threads/printed.json'
@@ -96,7 +96,7 @@ interface FacePanelProps {
 /** A round side's hole place, as typed or dragged; the clicked (or saved) one where absent. */
 export type RoundPlace = Partial<Pick<HoleSettings, 'around' | 'along'>>
 
-export function HolePanel({ bodies, body, preset, initial, selected, at, busy, spots, note, targets, onSpots, ticked, onTicked, curved, round, place, onPlace, onChange, onCancel, onPreview, onApply }: FacePanelProps & {
+export function HolePanel({ bodies, body, preset, initial, selected, at, busy, spots, note, placing, onSpots, ticked, onTicked, curved, round, place, onPlace, onChange, onCancel, onPreview, onApply }: FacePanelProps & {
   bodies: BodyInfo[]; body?: number
   /** The hole is in a round side: it has an angle and a distance along instead of places on a face. */
   curved: boolean
@@ -107,8 +107,8 @@ export function HolePanel({ bodies, body, preset, initial, selected, at, busy, s
   spots?: Spots
   /** The preview's rating of the places. */
   note?: JointNote
-  /** The parts' named points on the face, to measure from. */
-  targets?: FaceTarget[]
+  /** How the places are shown, and which one is being worked on. */
+  placing?: Placing
   /** The holes ticked to be worked on together. */
   ticked: number[]
   onTicked: (ticked: number[]) => void
@@ -154,7 +154,7 @@ export function HolePanel({ bodies, body, preset, initial, selected, at, busy, s
         </div>
         <p className="text-text-2">Distance is from the end that was lower when the hole was made. Both turn with the part.</p>
       </>}
-      {selected && !curved && note && <JointPositions noun="hole" targets={targets} ticked={ticked} onTicked={onTicked} note={note} spots={placed ?? note.spots.map((spot) => spot.uv)}
+      {selected && !curved && note && placing && <JointPositions noun="hole" placing={placing} ticked={ticked} onTicked={onTicked} note={note} spots={placed ?? note.spots.map((spot) => spot.uv)}
         byHand={placed ? placed.length > 1 || placed[0].some((value) => value !== 0) : !spots && note.byHand} busy={busy}
         onChange={(next) => { onSpots(next); onChange() }} />}
       <label className="grid gap-1">Depth mode

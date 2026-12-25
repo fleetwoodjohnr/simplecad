@@ -106,6 +106,74 @@ fn characters(text: &str) -> Result<Vec<TextCharacter>, StepError> {
     Ok(characters)
 }
 
+fn family_fonts(family: &str) -> Result<Vec<TextFont>, StepError> {
+    match family {
+        "sans-serif" => Ok(fonts(SANS)),
+        "serif" => Ok(fonts(SERIF)),
+        "monospace" => Ok(fonts(MONO)),
+        _ => Err(failed(format!(
+            "'{family}' is not an available text family."
+        ))),
+    }
+}
+
+/// What a preview needs to move, turn and size the text by hand: its place on the face, and the flat letters
+/// themselves, so they can follow the pointer before the exact shape is built again.
+fn placing_note(
+    face: &occt::Shape,
+    frame: &PlaneFrame,
+    text: &str,
+    family: &str,
+    settings: &TextSpec,
+) -> Result<serde_json::Value, StepError> {
+    let kernel = |error: occt::Exception| failed(error.what());
+    let axes = occt::text_axes(frame);
+    let (x, y) = ([axes[0], axes[1], axes[2]], [axes[3], axes[4], axes[5]]);
+    let letters = occt::text_letters(
+        &characters(text)?,
+        &family_fonts(family)?,
+        family,
+        settings.height,
+    )
+    .map_err(kernel)?;
+    let mesh = occt::mesh(&letters.shape, 0.02 * settings.height, 0.5).map_err(kernel)?;
+    let points: Vec<[f64; 2]> = mesh
+        .positions
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|at| [f64::from(at[0]), f64::from(at[1])])
+        .collect();
+    // Old text turns about its first letter's foot, so its middle swings round.
+    let pivot = if settings.about_middle {
+        [0.0, 0.0]
+    } else {
+        letters.middle
+    };
+    let (sin, cos) = settings.rotation.to_radians().sin_cos();
+    let place = |[u, v]: [f64; 2]| {
+        let (u, v) = (u + pivot[0], v + pivot[1]);
+        let on = [
+            u * cos - v * sin - pivot[0] + settings.offset_x,
+            u * sin + v * cos - pivot[1] + settings.offset_y,
+        ];
+        std::array::from_fn(|i| frame.center[i] + x[i] * on[0] + y[i] * on[1])
+    };
+    // ponytail: up to 240 points of the letters' outlines are looked at; a sliver between two could be missed.
+    let step = points.len().div_ceil(240).max(1);
+    let over = points
+        .iter()
+        .step_by(step)
+        .any(|&at| !crate::hole_places::on_face(face, place(at)));
+    let along = |axis| crate::align::projected_bounds(face, axis, frame.center);
+    let ((left, right), (bottom, top)) = (along(x)?, along(y)?);
+    Ok(serde_json::json!({ "text": {
+        "origin": frame.center, "u": x, "v": y, "normal": frame.normal,
+        "extent": [left, bottom, right, top], "offset": [settings.offset_x, settings.offset_y],
+        "rotation": settings.rotation, "height": settings.height, "pivot": pivot,
+        "points": points, "indices": mesh.indices, "over": over } }))
+}
+
 fn text_geometry(
     body: &occt::Shape,
     face: PlaneFrame,
@@ -120,16 +188,7 @@ fn text_geometry(
         ));
     }
     let characters = characters(text)?;
-    let names = match family {
-        "sans-serif" => SANS,
-        "serif" => SERIF,
-        "monospace" => MONO,
-        _ => {
-            return Err(failed(format!(
-                "'{family}' is not an available text family."
-            )));
-        }
-    };
+    let fonts = family_fonts(family)?;
     if !matches!(mode, "raised" | "engraved") {
         return Err(failed(format!("'{mode}' is not a text operation.")));
     }
@@ -139,7 +198,7 @@ fn text_geometry(
     if settings.depth <= 0.0 {
         return Err(failed("Text depth must be greater than zero."));
     }
-    occt::face_text(body, &face, &characters, &fonts(names), family, settings)
+    occt::face_text(body, &face, &characters, &fonts, family, settings)
         .map_err(|error| failed(error.what()))
 }
 
@@ -149,7 +208,7 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<Shape, StepError> {
     let (owner, index) = ctx.face("face")?;
     let kernel = |error: occt::Exception| failed(error.what());
     let face = occt::sub_face(&owner, index).map_err(kernel)?;
-    let face = occt::plane_frame(&face).map_err(kernel)?;
+    let frame = occt::plane_frame(&face).map_err(kernel)?;
     let text = string("text", "");
     let family = string("font_family", "sans-serif");
     let mode = string("mode", "raised");
@@ -161,8 +220,12 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<Shape, StepError> {
         offset_y: length("offset_y", 0.0)?,
         rotation: ctx.value("rotation", 0.0, Dimension::Angle)?,
         raised: mode == "raised",
+        about_middle: string("pivot", "") == "middle",
     };
-    let result = text_geometry(&body, face, text, family, mode, &settings)?;
+    if crate::align::truthy(ctx.input("spots")) && frame.planar && settings.height > 0.0 {
+        ctx.set_note(placing_note(&face, &frame, text, family, &settings)?);
+    }
+    let result = text_geometry(&body, frame, text, family, mode, &settings)?;
     let action = if settings.raised {
         "Raised"
     } else {
@@ -188,6 +251,7 @@ pub(crate) fn raised_label(
         offset_y: offset[1],
         rotation: 0.0,
         raised: true,
+        about_middle: true,
     };
     occt::face_text(
         body,
@@ -199,4 +263,57 @@ pub(crate) fn raised_label(
     )
     .map(|result| result.shape)
     .map_err(|error| error.what().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The middle of what raised text turned a quarter adds to a plate's top (at z 5).
+    fn middle(about_middle: bool) -> [f64; 2] {
+        let plate = occt::make_box(100.0, 100.0, 5.0).unwrap();
+        let top = (0..6)
+            .map(|index| occt::plane_frame(&occt::sub_face(&plate, index).unwrap()).unwrap())
+            .find(|face| face.normal[2] > 0.9)
+            .unwrap();
+        let settings = TextSpec {
+            height: 8.0,
+            depth: 1.0,
+            offset_x: 10.0,
+            offset_y: -5.0,
+            rotation: 90.0,
+            raised: true,
+            about_middle,
+        };
+        let made = text_geometry(&plate, top, "Atlas", "sans-serif", "raised", &settings)
+            .map_err(|error| error.message)
+            .unwrap();
+        let mesh = occt::mesh(&made.shape, 0.1, 0.5).unwrap();
+        let (mut low, mut high) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for at in mesh
+            .positions
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|at| at[2] > 5.5)
+        {
+            for axis in 0..2 {
+                low[axis] = low[axis].min(f64::from(at[axis]));
+                high[axis] = high[axis].max(f64::from(at[axis]));
+            }
+        }
+        [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0]
+    }
+
+    #[test]
+    fn new_text_turns_about_its_middle_and_saved_text_as_it_did() {
+        let [x, y] = middle(true);
+        assert!(
+            (x - 60.0).abs() < 0.05 && (y - 45.0).abs() < 0.05,
+            "{x} {y}"
+        );
+        // Saved before 0.13: about its first letter's foot, so its middle swings away.
+        let [x, y] = middle(false);
+        assert!((x - 60.0).hypot(y - 45.0) > 5.0, "{x} {y}");
+    }
 }

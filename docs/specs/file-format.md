@@ -47,6 +47,12 @@ These six steps use format 4. Lengths accept the usual expressions. Styles are p
 Thickness excludes the raised design. Relief controls the height of the curved profile before smoothing.
 Pillar height includes the base and capital.
 
+### Text placed in 0.13.0
+
+A `text` step made in 0.13.0 or later carries `pivot: "middle"`: `rotation` turns the letters about their own middle,
+which sits at the face's middle plus `offset_x` and `offset_y`. Without it, they turn about the start of the first letter's
+baseline, as before, so saved text rebuilds as it was. The format number stays 4.
+
 ## Rules
 
 - **Old projects must open.** Every earlier format opens and edits in the current version. Newer files need not open

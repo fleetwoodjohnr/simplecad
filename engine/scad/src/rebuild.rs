@@ -772,6 +772,10 @@ pub fn create_noted_face_feature(
         inputs["delta"] = json!((delta * 1000.0).round() / 1000.0);
     }
     let kernel = |error: occt::Exception| error.what().to_owned();
+    // New text turns about its own middle; text without this (saved before) turns as it always did.
+    if kind == "text" {
+        inputs["pivot"] = json!("middle");
+    }
     if kind == "hole"
         && let Some(fields) = inputs.as_object_mut()
     {

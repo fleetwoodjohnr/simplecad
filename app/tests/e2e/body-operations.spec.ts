@@ -814,7 +814,7 @@ test('Stack & Place shows its gaps on the face and drags the part, catching flus
   await stackOnto(page, /^Box · Top/)
   await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
   const labels = page.getByTestId('guide-labels').locator('span')
-  await expect(labels).toHaveText([/^Centre 0 mm$/, /^Centre 0 mm$/])
+  await expect(labels).toHaveText(['Right of centre 0 mm', 'Above centre 0 mm'])
 
   // Along the X arrow, a few pixels at a time, until the part catches on the box's edge.
   await expect(canvas).toHaveAttribute('data-handles', /"x"/)
@@ -854,7 +854,7 @@ test('Stack & Place shows its gaps on the face and drags the part, catching flus
   const moved = (await labels.allTextContents()).find((text) => !/ 0 mm$/.test(text))!
   const gap = Number(moved.match(/(-?[\d.]+) mm$/)![1])
   expect(Math.abs(gap)).toBeGreaterThan(1)
-  const fields = [await page.getByLabel('Horizontal gap').inputValue(), await page.getByLabel('Vertical gap').inputValue()].map(Number)
+  const fields = [await page.getByLabel(/^(From (left|right)|Right of centre)$/).inputValue(), await page.getByLabel(/^(From (top|bottom)|Above centre)$/).inputValue()].map(Number)
   expect(fields).toContain(gap)
   await page.getByRole('button', { name: 'Place', exact: true }).click()
   await expect(steps).toHaveText(['Box', 'Cylinder', 'Stack'])

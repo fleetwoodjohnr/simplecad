@@ -5,7 +5,7 @@ import {
   Vector2, Vector3, WebGLRenderer
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { ArrowUpDown } from 'lucide-react'
+import { ArrowUpDown, Move, RotateCw, Scaling } from 'lucide-react'
 import type { DisplayShape, SnapCandidate, Vec3, ViewFrame } from '@/shared/engine-protocol'
 import { DEFAULT_PART_COLOUR, SELECTION_COLOUR, defaultMode, pickThrough, rangesIn, seeThrough, selectionColour, type PartLook, type ViewMode } from './display'
 import { isMac } from '../app/commands'
@@ -27,9 +27,17 @@ export interface ModelHandle {
   onDrag?: (value: number, commit: boolean) => void
   /** Dragged across a plane instead: its two directions, each 1 mm long, and how far along each (`reading` gets the
    * distance). `reach` is how near, in mm along each, a snap may catch (the same on screen both ways): none with Shift
-   * held. */
+   * held. `pressed` is where it was pressed, from `at`. */
   across?: [Vec3, Vec3]
-  onAcross?: (first: number, second: number, commit: boolean, reach: [number, number]) => void
+  /** Half the width and half the height of what it moves, as directions in the model: a press anywhere in that box
+   * drags it too, not only one on its dot. */
+  grab?: [Vec3, Vec3]
+  icon?: 'move' | 'turn' | 'size'
+  /** Which way to stand clear of `at` on screen, so handles don't pile up on something small. */
+  lift?: Vec3
+  /** The one whose numbers show. */
+  chosen?: boolean
+  onAcross?: (first: number, second: number, commit: boolean, reach: [number, number], pressed: [number, number]) => void
   /** How a placed joint rates: its dot's colour. */
   tone?: 'ok' | 'thin' | 'invalid'
   /** Ticked, to be worked on with others (drawn ringed), and what Ctrl or Cmd with a click does to that. */
@@ -41,9 +49,21 @@ export interface ModelHandle {
 /** The camera's field of view, degrees: in perspective, and as narrow as makes a view parallel to the eye. */
 const PERSPECTIVE_FOV = 35
 const PARALLEL_FOV = 1
+/** How far a lifted handle stands clear, on screen. */
+const LIFT_PIXELS = 24
+const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+/** Where a ray meets the plane through `at` along two directions at right angles, in mm along each. */
+function alongPlane(at: Vec3, [first, second]: [Vec3, Vec3], origin: Vec3, direction: Vec3): [number, number] | undefined {
+  const normal = new Vector3(...first).cross(new Vector3(...second)).toArray()
+  const depth = dot(at.map((v, i) => v - origin[i]), normal) / dot(direction, normal)
+  if (!Number.isFinite(depth) || depth <= 0) return undefined
+  const from = origin.map((v, i) => v + direction[i] * depth - at[i])
+  return [dot(from, first), dot(from, second)]
+}
 
 /** How near, on screen, a dragged joint snaps. */
 const SNAP_PIXELS = 8
+const icons = { move: Move, turn: RotateCw, size: Scaling } as const
 const tones = { ok: 'bg-success', thin: 'bg-warn', invalid: 'bg-danger' } as const
 
 /** The step a drag snaps to: 0.25 mm, free with Shift, 0.05 mm with Ctrl. */
@@ -122,6 +142,11 @@ interface Props {
   marked?: number[]
   /** Handles dragged on the model: an edge's round, a split plane's. */
   handles?: ModelHandle[]
+  /** Text's flat letters where they are being put, over the model until the exact shape is built: their middle, their
+   * own two directions (as long as they are scaled), and their triangles from the middle. */
+  letters?: { at: Vec3; x: Vec3; y: Vec3; points: [number, number][]; indices: number[] }
+  /** Lengths typed on the model, each kept at its point as the view turns. */
+  dimensions?: { key: string; at: Vec3; field: ReactNode }[]
   /** A plane drawn through the model (Split's): its centre, normal and half-size. */
   plane?: { centre: Vec3; normal: Vec3; size: number }
   /** A click within a few pixels of an edge, while nothing is open: that edge, and whether to add. */
@@ -143,8 +168,11 @@ export function Viewport(props: Props) {
   const frameRef = useRef<HTMLDivElement>(null)
   const handleReading = useRef<HTMLSpanElement>(null)
   /** From model points to the view: where a point shows, and how many millimetres a pixel is at its depth. */
-  const view = useRef<{ screen(point: Vec3): Vector2; mmPerPx(point: Vec3): number }>(undefined)
-  const handleDrag = useRef<{ key: string; pointer: number; start: Vector2; perMm?: Vector2; plane?: [Vector2, Vector2]; mmPerPx: number; escape: (e: KeyboardEvent) => void; tick?: boolean } | null>(null)
+  const view = useRef<{ screen(point: Vec3): Vector2; mmPerPx(point: Vec3): number; ray(x: number, y: number): { origin: Vec3; direction: Vec3 } }>(undefined)
+  /** The handle being dragged: `at` and its directions as they were when pressed, where on them it was pressed, and how
+   * far it has come. */
+  const handleDrag = useRef<{ key: string; pointer: number; start: Vector2; at: Vec3; axis?: Vec3; across?: [Vec3, Vec3]; from: number[]; moved: number[]; mmPerPx: number; escape: (e: KeyboardEvent) => void; tick?: boolean } | null>(null)
+  const grab = useRef<(e: PointerEvent, key: string) => void>(() => {})
 
   useEffect(() => {
     const el = host.current!
@@ -280,6 +308,11 @@ export function Viewport(props: Props) {
     }
     const outline = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0x3b82f6, depthTest: false }))
     outline.renderOrder = 3
+    const letters = new Mesh(new BufferGeometry(), new MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.75, depthTest: false, side: DoubleSide }))
+    letters.renderOrder = 3
+    letters.matrixAutoUpdate = false
+    letters.visible = false
+    let lettersOf: [number, number][] | undefined
     let outlineRings: Vec3[][] | undefined
     const marked = new Mesh(new BufferGeometry(), new MeshBasicMaterial({
       color: 0xe5484d, transparent: true, opacity: 0.6, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
@@ -317,7 +350,7 @@ export function Viewport(props: Props) {
     for (const mesh of [body, solidParts, xrayParts, partEdges, wireEdges, highlight, hover, parts, insides]) cut(mesh.material)
     const cleared = (point: Vector3) => !sectionPlanes.length || sectionPlane.distanceToPoint(point) >= 0
     scene.add(insides)
-    scene.add(body, solidParts, xrayParts, partEdges, wireEdges, highlight, hover, edges, ghost, toolGhost, prism, chosen, edgeHover, outline, marked, parts, plane)
+    scene.add(body, solidParts, xrayParts, partEdges, wireEdges, highlight, hover, edges, ghost, toolGhost, prism, chosen, edgeHover, outline, letters, marked, parts, plane)
     // The selection box, drawn over the view while dragged from empty space.
     // Measure's snap indicator, rubber band and length, drawn over the view in window pixels.
     const measureLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -383,17 +416,42 @@ export function Viewport(props: Props) {
     }
     view.current = {
       screen: (point) => toScreen(new Vector3(...point)),
-      mmPerPx: (point) => 2 * camera.position.distanceTo(new Vector3(...point)) * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, height)
+      mmPerPx: (point) => 2 * camera.position.distanceTo(new Vector3(...point)) * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, height),
+      ray: (x, y) => {
+        const rect = canvas.getBoundingClientRect()
+        camera.updateMatrixWorld()
+        ray.setFromCamera(new Vector2((x - rect.left) / rect.width * 2 - 1, 1 - (y - rect.top) / rect.height * 2), camera)
+        return { origin: ray.ray.origin.toArray(), direction: ray.ray.direction.toArray() }
+      }
     }
+    /** The handle whose box is under a window point, seen from its front. */
+    const grabAt = (x: number, y: number) => current.current.handles?.find(({ at, across, grab: box }) => {
+      if (!box || !across) return false
+      const { origin, direction } = view.current!.ray(x, y)
+      if (new Vector3(...across[0]).cross(new Vector3(...across[1])).dot(new Vector3(...direction)) >= 0) return false
+      const on = alongPlane(at[0], across, origin, direction)
+      const from = on && across[0].map((v, i) => v * on[0] + across[1][i] * on[1])
+      return !!from && box.every((half) => Math.abs(dot(from, half)) <= dot(half, half))
+    })
     /** Each model handle's buttons at their points; hidden off screen. */
     const placeHandles = () => {
       for (const button of frameRef.current?.querySelectorAll<HTMLButtonElement>('button[data-model-handle]') ?? []) {
-        const point = current.current.handles?.find((h) => h.key === button.dataset.modelHandle)?.at[Number(button.dataset.index)]
+        const handle = current.current.handles?.find((h) => h.key === button.dataset.modelHandle)
+        const point = handle?.at[Number(button.dataset.index)]
         if (!point) continue
         const at = toScreen(new Vector3(...point))
+        if (handle.lift) at.add(toScreen(new Vector3(...point).add(new Vector3(...handle.lift))).sub(at).normalize().multiplyScalar(LIFT_PIXELS))
         button.hidden = at.x < 0 || at.x > width || at.y < 0 || at.y > height
         button.style.left = `${at.x}px`
         button.style.top = `${at.y}px`
+      }
+      for (const label of frameRef.current?.querySelectorAll<HTMLElement>('[data-dimension]') ?? []) {
+        const point = current.current.dimensions?.find((each) => each.key === label.dataset.dimension)?.at
+        if (!point) continue
+        const at = toScreen(new Vector3(...point))
+        label.style.visibility = at.x < 0 || at.x > width || at.y < 0 || at.y > height ? 'hidden' : ''
+        label.style.left = `${at.x}px`
+        label.style.top = `${at.y}px`
       }
     }
     /** Handles that appear outside the view (it had been turned or moved away, then a hole or joint is edited) are
@@ -801,6 +859,21 @@ export function Viewport(props: Props) {
       if (!canvas.dataset.ghost || canvas.dataset.ghost === 'preview') {
         canvas.dataset.ghost = ghostRanges.length ? 'preview' : ''
       }
+      const text = current.current.letters
+      letters.visible = !!text
+      canvas.dataset.letters = text ? text.at.map((v) => Math.round(v * 1000) / 1000).join() : ''
+      if (text) {
+        if (text.points !== lettersOf) {
+          lettersOf = text.points
+          letters.geometry.dispose()
+          letters.geometry = new BufferGeometry()
+          letters.geometry.setAttribute('position', new Float32BufferAttribute(text.points.flatMap(([u, v]) => [u, v, 0]), 3))
+          letters.geometry.setIndex(text.indices)
+        }
+        const [x, y] = [new Vector3(...text.x), new Vector3(...text.y)]
+        letters.matrix.makeBasis(x, y, x.clone().cross(y).normalize()).setPosition(...text.at)
+        letters.matrixWorldNeedsUpdate = true
+      }
       if (current.current.outline !== outlineRings) {
         outlineRings = current.current.outline
         const points: number[] = []
@@ -1006,6 +1079,12 @@ export function Viewport(props: Props) {
       area.classList.add('hidden')
     }
     const press = (e: PointerEvent) => {
+      const held = e.button === 0 ? grabAt(e.clientX, e.clientY) : undefined
+      if (held) {
+        e.stopImmediatePropagation()
+        grab.current(e, held.key)
+        return
+      }
       down.set(e.clientX, e.clientY)
       const { onBoxSelect, onPickEdge, shape } = current.current
       const binding = mouseBindingOf(e, isMac)
@@ -1178,6 +1257,12 @@ export function Viewport(props: Props) {
           canvas.dataset.hoverMs = (performance.now() - started).toFixed(2)
           return
         }
+        const held = !!grabAt(pointer.x, pointer.y)
+        canvas.style.cursor = held ? 'grab' : ''
+        if (held) {
+          showEdgeHover(undefined)
+          return showHover(undefined)
+        }
         // The edge a click would take lights up instead of its face.
         const face = faceAt(pointer.x, pointer.y)
         const edge = edgeOver(pointer.x, pointer.y, face)
@@ -1231,7 +1316,7 @@ export function Viewport(props: Props) {
       canvas.removeEventListener('pointerleave', leave)
       cancelAnimationFrame(hoverFrame)
       sweep.current = undefined
-      for (const object of [body, edges, highlight, hover, grid, ghost, toolGhost, prism, chosen, edgeHover, outline, marked, parts, plane]) {
+      for (const object of [body, edges, highlight, hover, grid, ghost, toolGhost, prism, chosen, edgeHover, outline, letters, marked, parts, plane]) {
         object.geometry.dispose()
         object.material.dispose()
       }
@@ -1244,7 +1329,7 @@ export function Viewport(props: Props) {
     }
   }, [])
 
-  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, String(props.placingBodies), props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, JSON.stringify(props.looks ?? null), props.look?.key, props.parallel, props.showGrid, String(props.fitBodies), JSON.stringify(props.section ?? null)])
+  useEffect(() => sync.current(), [props.shape, props.shown, props.selected, String(props.modes), props.xrayOpacity, props.frame, props.canPull, String(props.placingBodies), props.transform, !props.overlay, !props.onPickEdge, !props.onSelectEdge, props.pickedEdges, props.outline, props.marked, String(props.chosen), JSON.stringify(props.roles), JSON.stringify(props.measurePoints?.points ?? null), JSON.stringify(props.labels ?? null), props.plane, props.handles, props.letters, props.dimensions, JSON.stringify(props.looks ?? null), props.look?.key, props.parallel, props.showGrid, String(props.fitBodies), JSON.stringify(props.section ?? null)])
 
   /** The handle rides along the face normal with the drag, carrying the distance beside it. */
   const follow = (distance?: number) => {
@@ -1280,17 +1365,16 @@ export function Viewport(props: Props) {
     handleDrag.current = null
     if (handleReading.current) handleReading.current.hidden = true
   }
-  const startHandle = (e: ReactPointerEvent<HTMLButtonElement>, key: string, index: number) => {
+  const startHandle = (e: Pick<PointerEvent, 'button' | 'pointerId' | 'clientX' | 'clientY' | 'ctrlKey' | 'metaKey'>, button: HTMLButtonElement, key: string, index: number) => {
     const handle = props.handles?.find((h) => h.key === key)
     const at = handle?.at[index]
     if (e.button !== 0 || !handle || !at || !view.current) return
     const perMmAlong = (axis: Vec3) => view.current!.screen(at.map((v, i) => v + axis[i]) as Vec3).sub(view.current!.screen(at))
-    const perMm = handle.axis ? perMmAlong(handle.axis) : undefined
-    if (perMm && perMm.lengthSq() < 0.01) return
-    const plane = handle.across?.map(perMmAlong) as [Vector2, Vector2] | undefined
+    if (handle.axis && perMmAlong(handle.axis).lengthSq() < 0.01) return
     // Seen edge on, a plane has no two directions to drag along.
-    if (plane && Math.abs(plane[0].cross(plane[1])) < 0.05) return
-    const button = e.currentTarget
+    if (handle.across && Math.abs(perMmAlong(handle.across[0]).cross(perMmAlong(handle.across[1]))) < 0.05) return
+    const from = onHandle({ at, axis: handle.axis, across: handle.across }, e.clientX, e.clientY)
+    if (!from) return
     const pointer = e.pointerId
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
@@ -1303,8 +1387,22 @@ export function Viewport(props: Props) {
     window.addEventListener('keydown', escape, true)
     // Ctrl or Cmd with a click that doesn't move ticks the dot (or unticks it); moved, it is the drag it always was.
     const tick = (e.ctrlKey || e.metaKey) && !!handle.onTick
-    handleDrag.current = { key, pointer, start: new Vector2(e.clientX, e.clientY), perMm, plane, mmPerPx: view.current.mmPerPx(at), escape, tick }
+    handleDrag.current = { key, pointer, start: new Vector2(e.clientX, e.clientY), at, axis: handle.axis, across: handle.across, from, moved: from.map(() => 0), mmPerPx: view.current.mmPerPx(at), escape, tick }
     button.setPointerCapture(pointer)
+  }
+  grab.current = (e, key) => {
+    const button = frameRef.current?.querySelector<HTMLButtonElement>(`button[data-model-handle="${key}"][data-index="0"]`)
+    if (button) startHandle(e, button, key, 0)
+  }
+  /** Where a window point falls on a handle's line or plane, in mm from the handle; nothing past the plane's horizon. */
+  const onHandle = ({ at, axis: line, across }: { at: Vec3; axis?: Vec3; across?: [Vec3, Vec3] }, x: number, y: number): number[] | undefined => {
+    const { origin, direction } = view.current!.ray(x, y)
+    if (across) return alongPlane(at, across, origin, direction)
+    if (!line) return [0]
+    // The nearest point of the line to the pointer's ray.
+    const from = at.map((v, i) => v - origin[i])
+    const facing = dot(line, direction)
+    return [(facing * dot(direction, from) - dot(line, from)) / Math.max(1e-9, 1 - facing * facing)]
   }
   const moveHandle = (e: ReactPointerEvent<HTMLButtonElement>, commit: boolean) => {
     const active = handleDrag.current
@@ -1321,12 +1419,16 @@ export function Viewport(props: Props) {
         return
       }
     }
-    const across = active.plane && [
-      delta.cross(active.plane[1]) / active.plane[0].cross(active.plane[1]),
-      active.plane[0].cross(delta) / active.plane[0].cross(active.plane[1])
-    ].map((v) => snapped(v, snapStep(e)))
+    const now = onHandle(active, e.clientX, e.clientY)
+    if (now) active.moved = now.map((v, i) => v - active.from[i])
+    const across = active.across && active.moved.map((v) => snapped(v, snapStep(e)))
     const value = across ? snapped(Math.hypot(across[0], across[1]), 0.01)
-      : snapped(active.perMm ? delta.dot(active.perMm) / active.perMm.lengthSq() : delta.length() * active.mmPerPx, snapStep(e))
+      : snapped(active.axis ? active.moved[0] : delta.length() * active.mmPerPx, snapStep(e))
+    // How many pixels a millimetre along each direction is, where the pointer has got to.
+    const perMm = active.across?.map((way) => {
+      const here = active.at.map((v, i) => v + active.across![0][i] * active.moved[0] + active.across![1][i] * active.moved[1]) as Vec3
+      return view.current!.screen(here.map((v, i) => v + way[i]) as Vec3).sub(view.current!.screen(here)).length()
+    })
     const label = handleReading.current
     const box = frameRef.current?.getBoundingClientRect()
     if (label && box && handle) {
@@ -1336,7 +1438,7 @@ export function Viewport(props: Props) {
       label.style.top = `${e.clientY - box.top + 16}px`
     }
     if (commit) endHandle()
-    if (across) handle?.onAcross?.(across[0], across[1], commit, active.plane!.map((perMm) => e.shiftKey ? 0 : SNAP_PIXELS / perMm.length()) as [number, number])
+    if (across) handle?.onAcross?.(across[0], across[1], commit, perMm!.map((px) => e.shiftKey ? 0 : SNAP_PIXELS / px) as [number, number], active.from as [number, number])
     else handle?.onDrag?.(value, commit)
   }
 
@@ -1350,18 +1452,20 @@ export function Viewport(props: Props) {
         // Hidden until the view places it on its next frame: until then it would sit in the view's corner.
         <button key={`${h.key}:${index}`} type="button" data-model-handle={h.key} data-index={index} hidden
           aria-label={index ? undefined : h.label} aria-hidden={index ? true : undefined} tabIndex={index ? -1 : undefined} title={h.label}
-          data-tone={h.tone} data-ticked={h.ticked ? 'true' : undefined} className={`absolute z-10 grid size-6 data-[ticked=true]:outline data-[ticked=true]:outline-[3px] data-[ticked=true]:outline-offset-2 data-[ticked=true]:outline-accent -translate-x-1/2 -translate-y-1/2 touch-none place-items-center rounded-full border-2 border-white ${h.tone ? tones[h.tone] : 'bg-accent'} shadow-md [cursor:grab] active:[cursor:grabbing] [&[hidden]]:hidden`}
+          data-tone={h.tone} data-ticked={h.ticked ? 'true' : undefined} data-chosen={h.chosen ? 'true' : undefined} className={`absolute z-10 grid size-6 data-[chosen=true]:size-7 data-[chosen=true]:ring-2 data-[chosen=true]:ring-accent data-[ticked=true]:outline data-[ticked=true]:outline-[3px] data-[ticked=true]:outline-offset-2 data-[ticked=true]:outline-accent -translate-x-1/2 -translate-y-1/2 touch-none place-items-center rounded-full border-2 border-white ${h.tone ? tones[h.tone] : 'bg-accent'} shadow-md [cursor:grab] active:[cursor:grabbing] [&[hidden]]:hidden`}
           // A handle takes no focus: Enter after a drag still applies the tool.
           onMouseDown={(e) => e.preventDefault()}
-          onPointerDown={(e) => startHandle(e, h.key, index)}
+          onPointerDown={(e) => startHandle(e, e.currentTarget, h.key, index)}
           onPointerMove={(e) => moveHandle(e, false)}
           onPointerUp={(e) => moveHandle(e, true)}
           onLostPointerCapture={() => {
             if (handleDrag.current?.key !== h.key) return
             endHandle()
             h.onCancel()
-          }} />
+          }}>{h.icon && !index && (() => { const Icon = icons[h.icon]; return <Icon className="size-3.5 text-accent-fg" /> })()}</button>
       )))}
+      {props.dimensions?.map(({ key, field }) => <div key={key} data-dimension={key} style={{ visibility: 'hidden' }}
+        className="absolute z-[5] -translate-x-1/2 -translate-y-1/2">{field}</div>)}
       <span ref={handleReading} hidden role="status" aria-label="Handle reading"
         className="pointer-events-none absolute z-20 whitespace-nowrap rounded-md bg-tip/90 px-2 py-1 text-[11.5px] font-medium tabular-nums text-tip-fg shadow-lg" />
       <button

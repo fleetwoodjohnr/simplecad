@@ -44,6 +44,21 @@ export interface DisplayShape extends MeshData {
   joints?: JointNote
   /** A preview of a hole in a round side: where it goes, and how that rates. */
   round?: RoundNote
+  /** A preview of text: where it goes and its flat letters. */
+  text?: TextNote
+}
+
+/** Text on a face, from the face's centre along its two directions `u` and `v`: how far the text is, how far the face
+ * goes (lowest u and v, then highest), and the letters as triangles about their own middle, untouched by the turn. */
+export interface TextNote {
+  origin: Vec3; u: Vec3; v: Vec3; normal: Vec3
+  extent: [number, number, number, number]
+  offset: [number, number]; rotation: number; height: number
+  /** What it turns about, from the letters' middle: 0, 0, except in text saved before 0.13. */
+  pivot: [number, number]
+  points: [number, number][]; indices: number[]
+  /** Some of it is off the face. */
+  over: boolean
 }
 
 /** A hole aimed at a cylinder's axis: `around` degrees about it and `along` mm up it from the face's lower end (the

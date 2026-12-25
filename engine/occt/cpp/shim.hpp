@@ -97,6 +97,8 @@ rust::Vec<double> sketch_path_offsets(const SketchProfile &path, uint32_t count)
 std::unique_ptr<Shape> ornament(rust::Str kind, const Ornament &settings);
 std::unique_ptr<Shape> make_box(double dx, double dy, double dz);
 rust::Vec<double> text_axes(const PlaneFrame &plane);
+TextResult text_letters(rust::Slice<const TextCharacter> text, rust::Slice<const TextFont> fonts,
+                        rust::Str family, double height);
 TextResult face_text(const Shape &body, const PlaneFrame &plane,
                      rust::Slice<const TextCharacter> text,
                      rust::Slice<const TextFont> fonts,

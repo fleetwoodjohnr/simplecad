@@ -307,3 +307,19 @@ export function viewAll(page: Page) {
       : inMenu(name, (item) => item.getAttribute('aria-checked'))).toBe('true')
   }
 }
+
+/** A hole's or joint's distance field ("from left"). Only the chosen one's numbers show, so it is chosen first. */
+export async function distanceField(positions: Locator, name: string, n: number, words = 'from left'): Promise<Locator> {
+  const pick = positions.getByRole('button', { name: `${name} ${n}`, exact: true })
+  if (await pick.count()) await pick.click()
+  return positions.getByLabel(`${name} ${n} ${words} (mm)`)
+}
+/** Both its distances, typed. */
+export async function placeSpot(positions: Locator, name: string, n: number, left: string, bottom: string) {
+  for (const [words, value] of [['from left', left], ['from bottom', bottom]]) {
+    const field = await distanceField(positions, name, n, words)
+    await field.fill(value)
+    await field.press('Enter')
+    await expect(field).toHaveValue(value)
+  }
+}

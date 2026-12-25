@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react'
 import type { TextSettings } from '@/shared/engine-protocol'
 import { Btn, inputCls, useLivePreview, More, firstField } from '../ui'
 
@@ -10,33 +9,20 @@ export const defaultTextSettings: TextSettings = {
 interface Props {
   busy: boolean
   planar: boolean
-  preset?: Record<string, string>
-  onChange: () => void
+  settings: TextSettings
+  onSettings: (settings: TextSettings) => void
+  /** Some of the letters are off the face. */
+  over: boolean
   onPreview: (settings: TextSettings) => void
-  /** Where it goes (the picked face and point): a new place previews again. */
+  /** Where it goes (the picked face): a new place previews again. */
   at?: string
   onApply: (settings: TextSettings) => void
   onCancel: () => void
-  /** X and Y offsets set from outside: the text's handle dragged, or the face clicked where it goes. */
-  offset?: [string, string]
-  /** The offsets as they stand, so the handle sits on the text. */
-  onOffset?: (offset: [string, string]) => void
 }
 
-export function TextPanel({ busy, planar, preset, at, onChange, onPreview, onApply, onCancel, offset, onOffset }: Props) {
-  const [settings, setSettings] = useState<TextSettings>(() => ({ ...defaultTextSettings, ...preset }))
-  useEffect(() => {
-    if (offset && (offset[0] !== settings.offset_x || offset[1] !== settings.offset_y)) {
-      setSettings((previous) => ({ ...previous, offset_x: offset[0], offset_y: offset[1] }))
-      onChange()
-    }
-  }, [offset?.[0], offset?.[1]])
-  useEffect(() => onOffset?.([settings.offset_x, settings.offset_y]), [settings.offset_x, settings.offset_y])
+export function TextPanel({ busy, planar, settings, onSettings, over, at, onPreview, onApply, onCancel }: Props) {
   const enabled = !busy && planar && settings.text.trim().length > 0
-  const field = <K extends keyof TextSettings>(key: K, value: TextSettings[K]) => {
-    setSettings((previous) => ({ ...previous, [key]: value }))
-    onChange()
-  }
+  const field = <K extends keyof TextSettings>(key: K, value: TextSettings[K]) => onSettings({ ...settings, [key]: value })
   useLivePreview(JSON.stringify([settings, at]), enabled, () => onPreview(settings))
   return <form aria-label="Text settings" className="grid shrink-0 gap-2 text-xs"
     onSubmit={(event) => { event.preventDefault(); if (enabled) onApply(settings) }}>
@@ -55,6 +41,8 @@ export function TextPanel({ busy, planar, preset, at, onChange, onPreview, onApp
       <input className={inputCls} value={settings.text_height} maxLength={256} disabled={busy}
         onChange={(event) => field('text_height', event.target.value)} />
     </label>
+    {over && <p role="status" aria-label="Text placing" className="text-warn">Some of the text is off the face. Move it, or make it smaller.</p>}
+    {enabled && <p className="text-text-2">Drag the letters to move them, or use their turn and size handles. Arrow keys nudge.</p>}
     <More>
     <label className="grid gap-1">Font family
       <select className={inputCls} value={settings.font_family} disabled={busy}

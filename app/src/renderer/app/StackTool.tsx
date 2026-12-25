@@ -116,6 +116,9 @@ const number = (settings: StackSettings, onChange: (next: StackSettings) => void
   </label>
 )
 
+/** What a gap counts from: the side of the face lined up with, as on the model. The middle has two: across and up. */
+const gapName = (side: string, up = false) => side === 'center' ? up ? 'Above centre' : 'Right of centre' : `From ${side}`
+
 // Words only: with an icon each, the three were wider than the inspector.
 const placements: { value: StackSettings['operation']; label: string; title: string }[] = [
   { value: 'stack', label: 'Stack', title: 'Set it down on the face' },
@@ -204,8 +207,8 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
         </div>
       </div>}
       {onto && settings.operation !== 'concentric' && <div className="grid grid-cols-2 gap-2">
-        {number(settings, onSettings, 'horizontalGap', 'Horizontal gap')}
-        {number(settings, onSettings, 'verticalGap', 'Vertical gap')}
+        {number(settings, onSettings, 'horizontalGap', gapName(settings.horizontal))}
+        {number(settings, onSettings, 'verticalGap', gapName(settings.vertical, true))}
       </div>}
       {onto && settings.operation !== 'concentric' && <div className="flex items-center gap-2">
         <Btn size="sm" variant={lining ? 'primary' : 'secondary'} disabled={busy || lining === undefined} aria-pressed={!!lining}
@@ -249,13 +252,12 @@ export function stackGuidesOf(placeNote: PlacementNote, stackSettings: StackSett
   const own = ownSides(stackSettings)
   const [u0, u1] = [sideOf(stackSettings.horizontal, fu), cu + sideOf(own.horizontal, pu)]
   const [v0, v1] = [sideOf(stackSettings.vertical, fv), cv + sideOf(own.vertical, pv)]
-  const name = (side: string) => side === 'center' ? 'Centre' : side[0].toUpperCase() + side.slice(1)
   const mm = (value: number) => `${format.format(displayLength(value, unit))} ${unit}`
   return {
     lines: [[onFace(u0, cv), onFace(u1, cv)], [onFace(cu, v0), onFace(cu, v1)]],
     labels: [
-      { at: onFace((u0 + u1) / 2, cv), text: `${name(stackSettings.horizontal)} ${mm(sideGap(stackSettings.horizontal, own.horizontal, cu, fu, pu))}` },
-      { at: onFace(cu, (v0 + v1) / 2), text: `${name(stackSettings.vertical)} ${mm(sideGap(stackSettings.vertical, own.vertical, cv, fv, pv))}` }
+      { at: onFace((u0 + u1) / 2, cv), text: `${gapName(stackSettings.horizontal)} ${mm(sideGap(stackSettings.horizontal, own.horizontal, cu, fu, pu))}` },
+      { at: onFace(cu, (v0 + v1) / 2), text: `${gapName(stackSettings.vertical, true)} ${mm(sideGap(stackSettings.vertical, own.vertical, cv, fv, pv))}` }
     ]
   }
 }

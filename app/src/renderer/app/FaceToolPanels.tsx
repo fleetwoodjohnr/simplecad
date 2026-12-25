@@ -1,5 +1,6 @@
-import type { FaceOperation, HoleSettings, JointNote, ModelResult, RoundNote, Vec3 } from '@/shared/engine-protocol'
-import type { FaceTarget, Spots } from './jointSpots'
+import type { FaceOperation, HoleSettings, JointNote, ModelResult, RoundNote, TextSettings, Vec3 } from '@/shared/engine-protocol'
+import type { Placing } from './JointPositions'
+import type { Spots } from './jointSpots'
 import { HolePanel, ThreadPanel, type RoundPlace } from './HolePanel'
 import { OffsetPlanePanel, ResizePanel, ShellPanel, VentPanel } from './OffsetPlanePanel'
 import { TextPanel } from './TextPanel'
@@ -7,7 +8,7 @@ import { TexturePanel } from './TexturePanel'
 
 /** The panel of the open face tool, new or a saved step History is editing. */
 export function FaceToolPanels({ tool, editing, busy, model, selected, holePosition, body, preset, saved, holeInitial, holeSpots,
-  holeNote, holeTargets, onHoleSpots, holeRound, holePlace, onHolePlace, onCylinder, holeTicked, onHoleTicked, textureFaces, textOffset, onTextOffset,
+  holeNote, placing, onHoleSpots, holeRound, holePlace, onHolePlace, onCylinder, holeTicked, onHoleTicked, textureFaces, text, onText, textOver,
   onChange, onCancel, onPreview, onApply }: {
   tool: FaceOperation['faceOperation']
   /** The saved step being edited, and its settings. */
@@ -24,7 +25,7 @@ export function FaceToolPanels({ tool, editing, busy, model, selected, holePosit
   /** The holes' places as moved, the preview's rating of them, and moving them. */
   holeSpots?: Spots
   holeNote?: JointNote
-  holeTargets?: FaceTarget[]
+  placing?: Placing
   onHoleSpots: (spots: Spots | undefined) => void
   /** The same for a hole in a round side. */
   holeRound?: RoundNote
@@ -37,19 +38,19 @@ export function FaceToolPanels({ tool, editing, busy, model, selected, holePosit
   onHoleTicked: (ticked: number[]) => void
   /** The chosen face's part's other faces, which a texture can go on in the same step. */
   textureFaces?: { index: number; label: string }[]
-  /** Text's X and Y offsets, as its handle or a click sets them, and as the panel has them. */
-  textOffset?: [string, string]
-  onTextOffset?: (offset: [string, string]) => void
+  /** Text's settings, which its handles on the model change too, and whether some of it is off the face. */
+  text: TextSettings
+  onText: (settings: TextSettings) => void
+  textOver: boolean
   onChange: () => void
   onCancel: () => void
   onPreview: (operation: FaceOperation) => void
   onApply: (operation: FaceOperation) => void
 }) {
   return <>
-    {tool === 'text' && <TextPanel key={editing ?? 'new'} busy={busy} at={JSON.stringify([selected, holePosition])} preset={preset}
-      offset={textOffset} onOffset={onTextOffset}
+    {tool === 'text' && <TextPanel key={editing ?? 'new'} busy={busy} at={String(selected)} settings={text} onSettings={onText} over={textOver}
       planar={saved || (selected !== undefined && !!model?.shape.faces[selected]?.planar)}
-      onChange={onChange} onCancel={onCancel}
+      onCancel={onCancel}
       onPreview={(settings) => onPreview({ faceOperation: 'text', settings })}
       onApply={(settings) => onApply({ faceOperation: 'text', settings })} />}
     {tool === 'vent_cut' && <VentPanel key={editing ?? 'new'} busy={busy}
@@ -75,7 +76,7 @@ export function FaceToolPanels({ tool, editing, busy, model, selected, holePosit
       onPreview={(settings, also) => onPreview({ faceOperation: 'face_texture', settings, also })}
       onApply={(settings, also) => onApply({ faceOperation: 'face_texture', settings, also })} />}
     {model && tool === 'hole' && <HolePanel key={editing ?? 'new'} busy={busy} at={JSON.stringify([selected, holePosition])}
-      bodies={model.bodies} body={body} preset={preset} initial={holeInitial} spots={holeSpots} note={holeNote} targets={holeTargets} onSpots={onHoleSpots}
+      bodies={model.bodies} body={body} preset={preset} initial={holeInitial} spots={holeSpots} note={holeNote} placing={placing} onSpots={onHoleSpots}
       selected={saved || (selected !== undefined && (!!model.shape.faces[selected]?.planar || onCylinder))}
       curved={saved ? preset?.around !== undefined || preset?.along !== undefined : onCylinder}
       round={holeRound} place={holePlace} onPlace={onHolePlace} ticked={holeTicked} onTicked={onHoleTicked}

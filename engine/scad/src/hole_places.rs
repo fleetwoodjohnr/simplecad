@@ -10,7 +10,7 @@ const WALL: f64 = 0.8;
 
 /// Whether a point lies on the face, to 0.001 mm: a clicked point comes from the display mesh, which keeps fewer
 /// digits than the model.
-fn on_face(face: &occt::Shape, point: [f64; 3]) -> bool {
+pub(crate) fn on_face(face: &occt::Shape, point: [f64; 3]) -> bool {
     occt::closest_point(face, &point)
         .is_ok_and(|found| (0..3).map(|i| (found[i] - point[i]).powi(2)).sum::<f64>() < 1e-6)
 }

@@ -777,12 +777,12 @@ impl Model {
             Some("hole") => Some("positions"),
             _ => None,
         };
-        if let Some(key) = spot_key {
-            if let Some(text) = changes.remove(key) {
-                let list = serde_json::from_str(&text)
-                    .map_err(|_| "A position on the face could not be read.".to_string())?;
-                placed = Some(read_anchors(&list)?);
-            }
+        if let Some(text) = spot_key.and_then(|key| changes.remove(key)) {
+            let list = serde_json::from_str(&text)
+                .map_err(|_| "A position on the face could not be read.".to_string())?;
+            placed = Some(read_anchors(&list)?);
+        }
+        if spot_key.is_some() || updated["type"] == "text" {
             for key in ["spots", "apart"] {
                 if changes.remove(key).as_deref() == Some("true") {
                     asked.push(key);
