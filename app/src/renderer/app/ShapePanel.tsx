@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ShapeEdit, SwitchFit, Vec3 } from '@/shared/engine-protocol'
 import { PROFILE_NAME_LENGTH, type ShapeProfile } from '@/shared/preferences'
 import { Btn, cx, inputCls, useLivePreview, firstField, Segmented } from '../ui'
@@ -126,6 +126,10 @@ export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfi
   const [edits, setEdits] = useState<Record<string, string>>({})
   const [profile, setProfile] = useState('')
   const [naming, setNaming] = useState<string>()
+  // A picture clicked: its first size is ready to type, in the row that stays in sight under the pictures.
+  const firstSize = useRef<HTMLInputElement>(null)
+  const [clicks, setClicks] = useState(0)
+  useEffect(() => { if (!saved) { firstSize.current?.focus({ preventScroll: true }); firstSize.current?.select() } }, [clicks])
   const [travel, setTravel] = useState('1.8')
   const fits = !saved && !!onFitting && (kind === 'switch_knob' || kind === 'switch_guard')
   const placedFit = fits ? fit : undefined
@@ -176,6 +180,29 @@ export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfi
   }
 
   useLivePreview(JSON.stringify([kind, edits, placedFit]), !busy && hasChanges, () => submit(false))
+  /** The first three sizes of a new shape stay in sight beside Create, however far the pictures scroll. */
+  const main = saved ? [] : fields.filter(([key]) => key !== 'corner').slice(0, 3)
+  const sizeField = ([key, label, initial]: Field, index: number) => key === 'corner'
+    ? <div key={key} role="group" aria-label="Corner" className="grid grid-cols-2 gap-1">
+      {['top_left', 'top_right', 'bottom_left', 'bottom_right'].map((position, i) => {
+        const active = (edits[key] ?? initialText(key, initial)) === position
+        return <button type="button" key={position} disabled={busy} aria-pressed={active}
+          className={cx('flex items-center justify-center gap-2 rounded-md border py-2',
+            active ? 'border-accent bg-accent-soft text-accent-ink' : 'border-border hover:bg-hover')}
+          onClick={() => { setEdits({ ...edits, [key]: position }); onChange() }}>
+          <svg aria-hidden width="16" height="16" viewBox="0 0 16 16">
+            <path transform={'rotate(' + [0, 90, 270, 180][i] + ' 8 8)'} d="M2 14V2H14M5 11V9Q5 5 9 5H11"
+              fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+          {['Top left', 'Top right', 'Bottom left', 'Bottom right'][i]}
+        </button>
+      })}
+    </div>
+    : <label key={key} className="grid gap-1">{label}
+      <input ref={key === main[0]?.[0] ? firstSize : undefined} className={inputCls} maxLength={255} value={edits[key] ?? initialText(key, initial)} required disabled={busy}
+        {...(index === 0 && saved ? firstField : {})}
+        onChange={(event) => { setEdits({ ...edits, [key]: event.target.value }); onChange() }} />
+    </label>
   return <form aria-label={saved ? `Edit ${saved.name}` : 'Create shape'} className="grid shrink-0 gap-2 text-xs"
     onSubmit={(event) => { event.preventDefault(); submit(true) }}>
     {!saved && <div role="radiogroup" aria-label="Shape type" className="grid grid-cols-3 gap-1">
@@ -185,7 +212,7 @@ export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfi
       .map(([key, shape]) => {
         const on = key === kind
         return <button key={key} type="button" role="radio" aria-checked={on} data-kind={key} disabled={busy}
-          onClick={() => { if (!on) { setKind(key); setEdits({}); setProfile(''); setNaming(undefined) } }}
+          onClick={() => { if (!on) { setKind(key); setEdits({}); setProfile(''); setNaming(undefined) }; setClicks(clicks + 1) }}
           className={cx('flex min-w-0 flex-col items-center gap-1 rounded-lg border px-1 pb-1.5 pt-1 text-[11px] leading-tight disabled:opacity-40',
             on ? 'border-accent bg-accent-soft font-semibold text-accent-ink' : 'border-transparent text-text-2 hover:border-border-strong hover:bg-hover hover:text-text')}>
           <ShapeIcon kind={key} />
@@ -237,30 +264,13 @@ export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfi
     </div>}
     {kind === 'ornate_frame' && <p className="text-text-2">The lip covers 3 mm of each photo edge. The back recess leaves 0.25 mm clearance on each side.</p>}
     {kind === 'ornate_molding' && <p className="text-text-2">Spacing adjusts to fit whole repeats along the length.</p>}
-    {fields.map(([key, label, initial], index) => key === 'corner'
-      ? <div key={key} role="group" aria-label="Corner" className="grid grid-cols-2 gap-1">
-        {['top_left', 'top_right', 'bottom_left', 'bottom_right'].map((position, i) => {
-          const active = (edits[key] ?? initialText(key, initial)) === position
-          return <button type="button" key={position} disabled={busy} aria-pressed={active}
-            className={cx('flex items-center justify-center gap-2 rounded-md border py-2',
-              active ? 'border-accent bg-accent-soft text-accent-ink' : 'border-border hover:bg-hover')}
-            onClick={() => { setEdits({ ...edits, [key]: position }); onChange() }}>
-            <svg aria-hidden width="16" height="16" viewBox="0 0 16 16">
-              <path transform={'rotate(' + [0, 90, 270, 180][i] + ' 8 8)'} d="M2 14V2H14M5 11V9Q5 5 9 5H11"
-                fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-            </svg>
-            {['Top left', 'Top right', 'Bottom left', 'Bottom right'][i]}
-          </button>
-        })}
+    {fields.filter((field) => !main.includes(field)).map(sizeField)}
+    <div className="panel-actions grid gap-2">
+      {main.length > 0 && <div className="grid grid-cols-3 items-end gap-2">{main.map(sizeField)}</div>}
+      <div className="flex gap-2">
+        <Btn type="submit" size="sm" variant="primary" disabled={busy || !hasChanges}>{saved ? 'Apply' : 'Create'}</Btn>
+        <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
       </div>
-      : <label key={key} className="grid gap-1">{label}
-      <input className={inputCls} maxLength={255} value={edits[key] ?? initialText(key, initial)} required disabled={busy}
-        {...(index === 0 && saved ? firstField : {})}
-        onChange={(event) => { setEdits({ ...edits, [key]: event.target.value }); onChange() }} />
-    </label>)}
-    <div className="panel-actions flex gap-2">
-      <Btn type="submit" size="sm" variant="primary" disabled={busy || !hasChanges}>{saved ? 'Apply' : 'Create'}</Btn>
-      <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
     </div>
   </form>
 }

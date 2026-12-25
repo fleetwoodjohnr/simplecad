@@ -197,11 +197,18 @@ test('a joint tool draws the parts it joins see-through, and every way out gives
   await joined()
   await page.keyboard.press('Escape')
   await drawnAs(page).toEqual(own)
-  // Another tool: History's Edit.
+  // Another tool, History's Edit, makes the joint shown first.
   await joined()
+  await expect(page.getByRole('toolbar', { name: 'Preview' })).toHaveAttribute('data-state', 'ready')
   await page.getByRole('button', { name: 'Edit Move' }).first().click()
-  await drawnAs(page).toEqual(own)
+  const steps = page.getByRole('list', { name: 'Model history' }).locator('li')
+  await expect(steps.last()).toHaveText('Clip Joint')
+  await expect.poll(async () => Object.values(JSON.parse((await canvas(page).getAttribute('data-display')) || '{}') as Record<string, string>)
+    .filter((mode) => mode === 'xray').length).toBe(0)
   await page.keyboard.press('Escape')
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(page.getByLabel('Planar face')).toContainText('Box · Right · 600 mm²')
+  await drawnAs(page).toEqual(own)
   // Chosen parts are see-through as soon as the tool opens, until the parts it joins are picked.
   await part(page, 'Box').click()
   await part(page, 'Box2').click({ modifiers: ['ControlOrMeta'] })
@@ -215,7 +222,9 @@ test('a joint tool draws the parts it joins see-through, and every way out gives
   await more(clip)
   await clip.getByLabel(/^Number of joints/).fill('1')
   await clip.getByRole('button', { name: 'Apply' }).click()
-  await expect(page.getByRole('list', { name: 'Model history' }).locator('li').last()).toHaveText('Clip Joint')
+  // History still lists the one undone above, so the tool closing is what says this one is made.
+  await expect(clip).toBeHidden({ timeout: 15_000 })
+  await expect(steps.last()).toHaveText('Clip Joint')
   await expect.poll(async () => Object.values(JSON.parse((await canvas(page).getAttribute('data-display')) || '{}') as Record<string, string>)
     .filter((mode) => mode === 'xray').length).toBe(0)
   await expect(errors(page)).toHaveCount(0)

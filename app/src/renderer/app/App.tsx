@@ -7,7 +7,7 @@ import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch
 import { readTextFrame } from '../state/engine'
 import { deletePlan, fittedKinds, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, readExtents, previewSectionReplace, applyArrange, previewArrange, applyConstruction, previewConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSwitchFit, readSketch, applyFace, applyPull, applyStack, suggestFits, previewJoin, applyJoin, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls, previewPace } from '../ui'
-import { ToolRail, UndoRedo } from './ToolRail'
+import { ToolRail, UndoRedo, railTools } from './ToolRail'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
 import { DeleteDialog } from './DeleteDialog'
 import { PreviewBar, ProjectView, SectionBar, ViewCorner, ViewMenu, type Section } from './ViewBar'
@@ -1443,6 +1443,7 @@ export function App() {
   }
   /** Each command's shortcut as set in Settings (empty where it has none). */
   const shortcuts = effectiveShortcuts(COMMAND_IDS, DEFAULT_SHORTCUTS, preferences.shortcuts) as Record<CommandId, string>
+  const lastTool = preferences.recentTools[0]
   const actions: CommandActions = {
     newBox: { enabled: ready, run: start },
     save: { enabled: ready, run: () => save(false) },
@@ -1613,7 +1614,11 @@ export function App() {
     toggleXray: { enabled: !!model?.bodies.length, run: () => setViews((now) => ({ ...now, all: now.all === 'xray' ? undefined : 'xray' })) },
     toggleWireframe: { enabled: !!model?.bodies.length, run: () => setViews((now) => ({ ...now, all: now.all === 'wireframe' ? undefined : 'wireframe' })) },
     search: { enabled: true, run: () => setSearchOpen((shown) => !shown) },
-    shortcuts: { enabled: true, run: () => setSheetOpen(true) }
+    shortcuts: { enabled: true, run: () => setSheetOpen(true) },
+    repeat: { enabled: !!lastTool, hint: 'No tool used yet', run: () => {
+      if (toolActions[lastTool].enabled) toolActions[lastTool].run()
+      else setNotice(`${commands[lastTool].label} · ${toolActions[lastTool].hint ?? 'Not now'}`)
+    } }
   }
   if (blocked) {
     for (const id of changesBody) {
@@ -1631,15 +1636,19 @@ export function App() {
     const beside = dropped ? faceBeside(model.shape, chosenBodies, shownParts) : faceBeside(model.shape, [chosenBodies[0]], new Set([chosenBodies[1]]), 0.01)
     return beside && { ...beside, dropped, onto: model.shape.faces[beside.face].body }
   }, [model, droppedAt, revision, chosenBodies])
+  const onOneFace = selectedFace && chosenBodies.length <= 1 ? selectedFace : undefined
   const selectionKinds: SelectionKind[] = [
     ...(roundPair && threadable === roundPair ? ['threadPair' as const] : []),
+    // The likeliest next thing leads: a thread's other half, or the lid of an open box.
+    ...(matchable.length && onOneFace && !onOneFace.planar ? ['matchable' as const] : []),
+    ...(onOneFace && fitsFace?.[0] === 'lid' ? ['lid' as const] : []),
     ...(selectedEdge ? ['edge' as const] : []),
-    ...(selectedFace && chosenBodies.length <= 1 ? [selectedFace.planar ? 'face' as const : 'curvedFace' as const] : []),
+    ...(onOneFace ? [onOneFace.planar ? 'face' as const : 'curvedFace' as const] : []),
     ...(onCylinder && chosenBodies.length <= 1 ? ['roundSide' as const] : []),
     ...(holeOfWall.length && chosenBodies.length <= 1 ? ['holeWall' as const] : []),
     ...(textureOfFace.length && chosenBodies.length <= 1 ? ['texturedFace' as const] : []),
-    ...(matchable.length && selectedFace && chosenBodies.length <= 1 ? ['matchable' as const] : []),
-    ...(fitsFace?.length && chosenBodies.length <= 1 ? [fitsFace[0]] : []),
+    ...(matchable.length && onOneFace?.planar ? ['matchable' as const] : []),
+    ...(onOneFace && fitsFace?.length && fitsFace[0] !== 'lid' ? [fitsFace[0]] : []),
     ...(justSketched ? ['sketch' as const] : []),
     ...(chosenGroup ? ['group' as const] : chosenBodies.length === 1 ? ['part' as const]
       : chosenBodies.length === 2 ? ['parts' as const] : chosenBodies.length > 2 ? ['manyParts' as const] : [])
@@ -1751,6 +1760,18 @@ export function App() {
       return () => window.clearTimeout(timer)
     } else setFinishing(undefined)
   }, [finishing, busy, made, tool])
+
+  /** The same, each remembered as used, for command search and the rail to offer again. */
+  const noting = (all: BarActions) => Object.fromEntries(Object.entries(all).map(([key, action]) => {
+    const id = key as CommandId
+    return [key, !railTools.has(id) ? action : { ...action, run: () => {
+      if (preferencesLoaded && preferences.recentTools[0] !== id) {
+        applyPreferences({ ...preferences, recentTools: [id, ...preferences.recentTools.filter((each) => each !== id)] })
+      }
+      action.run()
+    } }]
+  })) as BarActions
+  const offeredActions = noting(toolActions)
 
   // Whose joints the dots place: the open Clip tool's, or those of the joint History is editing (rails have none).
   const editedStep = editingMove ? model?.steps.find((step) => step.id === editingMove && !step.undone) : undefined
@@ -2205,7 +2226,7 @@ export function App() {
     setError('')
   }
   useShortcuts({ busy, sketchEditorOpen: !!sketchEditor, searchOpen, dialogOpen: !!settingsOpen || sheetOpen || !!asking, shortcuts,
-    escape: tool || missingInput ? escapeTool : undefined, actions: toolActions })
+    escape: tool || missingInput ? escapeTool : undefined, actions: offeredActions })
 
 
   // As the rest of the Simple suite: look for a new release 10 s after start, then hourly; the main process lets one
@@ -2683,7 +2704,7 @@ export function App() {
           </section>
         )}
         <div className="workspace flex min-h-0 flex-1">
-          <ToolRail actions={toolActions} shortcuts={shortcuts} active={activeTools} onClose={escapeTool} />
+          <ToolRail actions={offeredActions} shortcuts={shortcuts} active={activeTools} recent={preferences.recentTools} onClose={escapeTool} />
           <Viewport
             hint={model && !model.bodies.length && !preview ? 'Add a shape, draw a sketch or import a model to begin.' : undefined}
             welcome={model && !model.bodies.length && !preview && fileName === 'Untitled' && idle && !toolOpen && !sketchEditor
@@ -2742,7 +2763,7 @@ export function App() {
                   {blocked.step.missingInput && <Btn size="sm" disabled={!ready} onClick={() => repairHistoryStep(blocked.step)}>Repair input</Btn>}
                 </div>
               </section>}
-              {selectionKinds.length > 0 && !blocked && <ContextBar actions={barActions} kinds={selectionKinds}
+              {selectionKinds.length > 0 && !blocked && <ContextBar actions={noting(barActions)} kinds={selectionKinds}
                 seat={seat && ready ? { label: `${seat.touching ? 'Join to' : 'Seat on'} ${model.bodies[seat.onto].name}`,
                   run: () => { if (seat.dropped) openStack(chosenBodies, seat.onto, seat.touching ? undefined : seat.face, true); else startStack(true) } } : undefined}
                 pull={selectedFace && chosenBodies.length <= 1 ? { distance, canPull: canPullFace, distanceRef: distanceField, onPull: () => pull(value),
@@ -2957,7 +2978,7 @@ export function App() {
           onSettings={() => { setSheetOpen(false); setSettingsOpen('controls') }} />}
         {settingsOpen && <PreferencesDialog current={preferences} start={settingsOpen} onClose={() => setSettingsOpen(false)}
           onApply={(next) => { applyPreferences(next); setSettingsOpen(false) }} />}
-        {searchOpen && <CommandSearch actions={toolActions} shortcuts={shortcuts} close={() => setSearchOpen(false)} />}
+        {searchOpen && <CommandSearch actions={offeredActions} shortcuts={shortcuts} recent={preferences.recentTools} close={() => setSearchOpen(false)} />}
         {asking && <DeleteDialog what={asking.what} plan={asking.plan} onChoose={chooseDelete} onCancel={() => setDeleteAsk(undefined)} />}
       </main>
     </TooltipProvider>

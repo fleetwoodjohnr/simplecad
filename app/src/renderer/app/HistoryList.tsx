@@ -51,7 +51,7 @@ interface RowProps {
 const Row = memo(function Row({ step, editing, repairing, onEdit, onRepair, onKeep, onMenu, onDelete }: RowProps) {
   return (
     // Rows scrolled out of view skip style, layout and paint: a large project has hundreds.
-    <li className={`group px-2 py-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_40px] ${step.undone ? 'text-text-3' : ''}`}
+    <li className={`group rounded-md px-2 py-0.5 hover:bg-hover [content-visibility:auto] [contain-intrinsic-size:auto_32px] ${step.undone ? 'text-text-3' : ''}`}
       onContextMenu={(event) => {
         event.preventDefault()
         const box = event.currentTarget.getBoundingClientRect()
@@ -63,7 +63,7 @@ const Row = memo(function Row({ step, editing, repairing, onEdit, onRepair, onKe
         const box = event.currentTarget.getBoundingClientRect()
         onMenu(step, { x: box.left + 12, y: box.bottom })
       }}>
-      <div className="flex justify-between gap-2">
+      <div className="flex min-h-7 items-center justify-between gap-2">
         <span className="truncate">{step.name}</span>
         {step.state !== 'ok' && <span className="shrink-0 text-danger">{STATES[step.state] ?? step.state}</span>}
         <span className="ml-auto flex shrink-0">

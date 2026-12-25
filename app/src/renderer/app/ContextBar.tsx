@@ -93,10 +93,14 @@ interface Props {
   seat?: { label: string; run: () => void }
 }
 
+/** How many of the bar's tools are named, where the window has room; the rest are icons with tooltips. */
+const NAMED = 4
+
 /** The tools for what is selected, beside it in the view: the pull distance first, then each selection's tools. */
 export function ContextBar({ actions, kinds, pull, edge, seat }: Props) {
   const shown = new Set<BarTool>()
   const sections = kinds.map((kind) => lists[kind][0].filter((id) => !shown.has(id) && shown.add(id)))
+  const named = new Set(sections.flat().slice(0, NAMED))
   const more = kinds.flatMap((kind) => lists[kind][1]).filter((id) => !shown.has(id) && shown.add(id))
   const value = Number(pull?.distance)
   return (
@@ -124,11 +128,12 @@ export function ContextBar({ actions, kinds, pull, edge, seat }: Props) {
         {ids.map((id) => {
           const Icon = icons[id] ?? Ellipsis
           const { enabled, hint, run } = actions[id]
+          const face = <><Icon className="size-4" />{named.has(id) && <span className="ml-1 mr-0.5 hidden text-xs min-[1200px]:inline">{barLabel(id)}</span>}</>
           // A tool that is dimmed says why, as the ribbon's do: the tooltip is on a wrapper, since a dimmed button takes no pointer.
           return enabled || !hint
-            ? <IconBtn key={id} label={barLabel(id)} disabled={!enabled} onClick={run}><Icon className="size-4" /></IconBtn>
+            ? <IconBtn key={id} label={barLabel(id)} disabled={!enabled} onClick={run}>{face}</IconBtn>
             : <Tip key={id} label={`${barLabel(id)} · ${hint}`}><span className="inline-flex">
-              <IconBtn label={barLabel(id)} tip={false} disabled onClick={run}><Icon className="size-4" /></IconBtn>
+              <IconBtn label={barLabel(id)} tip={false} disabled onClick={run}>{face}</IconBtn>
             </span></Tip>
         })}
       </Fragment>)}

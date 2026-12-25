@@ -1940,3 +1940,13 @@ the app. Added with the installed 0.9.0 engine, so 0.9.0 opens and edits it:
 - Zoom out until a rim is under 11 px wide: its middle must still select the rim, not the edge beside it. Run
   `features.spec.ts`, `measure.spec.ts` and `body-operations.spec.ts` after any change to `edgeOver` in `Viewport.tsx`.
 - By eye, in light and dark: a lid and a cap in place, and pulled apart.
+
+## UX overhaul, phase 7: fewer clicks
+
+- `quick.spec.ts` at the three sizes: S, A, J, M and R open their tools with parts chosen, Shift+R repeats the last tool,
+  and none acts while typing; search finds Join for "glue" and Shell for "hollow", and leads with the tools used last; a
+  shape is made by clicking its picture, typing a size and pressing Enter; an open box's rim leads the bar with Lid.
+- `controls.test.ts` and `commands.test.ts`: no two commands share a default key, and a key someone set wins over it.
+- The rail is wider above 1,400 px, which moves everything in the view: run every `@viewport` spec after changing it.
+- By eye at the three sizes: names in the rail and on the bar only where they fit, a shape's sizes in sight under the
+  pictures, and search as a list with its icons.

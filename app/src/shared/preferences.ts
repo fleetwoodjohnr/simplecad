@@ -1,4 +1,4 @@
-import { COMMAND_IDS, DEFAULT_SHORTCUTS, type MouseActionId } from './commands'
+import { COMMAND_IDS, DEFAULT_SHORTCUTS, type CommandId, type MouseActionId } from './commands'
 import { sanitiseMouse, sanitiseShortcuts } from './controls'
 
 export type Theme = 'light' | 'dark' | 'system'
@@ -20,6 +20,8 @@ export interface Preferences {
   updateCheck: boolean
   /** The colours last given to parts, as `#rrggbb`, newest first. */
   recentColors: string[]
+  /** The tools last used, newest first: command search and the rail offer them. */
+  recentTools: CommandId[]
   /** The reference grid shows, and the view is parallel (orthographic) rather than in perspective. */
   grid: boolean
   parallel: boolean
@@ -46,6 +48,8 @@ function cleanProfile(data: unknown): ShapeProfile | undefined {
   return fields.length && fields.length <= 40 ? { kind, name: trimmed, values: Object.fromEntries(fields) } : undefined
 }
 
+/** The most recent tools kept. */
+export const MOST_RECENT_TOOLS = 12
 /** The most recent colours kept. */
 export const MOST_RECENT_COLOURS = 8
 /** A colour as `#rrggbb` in lower case, from `#rgb` or `#rrggbb`; none for anything else. */
@@ -58,7 +62,7 @@ export function cleanColour(value: unknown): string | undefined {
 }
 
 export const defaults: Preferences = {
-  theme: 'system', displayUnit: 'mm', snap: false, moveStep: 1, rotationSnap: 15, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: [], grid: true, parallel: false, shortcuts: {}, mouse: {},
+  theme: 'system', displayUnit: 'mm', snap: false, moveStep: 1, rotationSnap: 15, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: [], recentTools: [], grid: true, parallel: false, shortcuts: {}, mouse: {},
   shapeProfiles: []
 }
 
@@ -76,6 +80,8 @@ export function sanitisePreferences(data: Partial<Preferences>): Preferences {
     updateCheck: typeof data.updateCheck === 'boolean' ? data.updateCheck : defaults.updateCheck,
     recentColors: Array.isArray(data.recentColors)
       ? [...new Set(data.recentColors.flatMap((colour) => cleanColour(colour) ?? []))].slice(0, MOST_RECENT_COLOURS) : [],
+    recentTools: Array.isArray(data.recentTools)
+      ? [...new Set(data.recentTools)].filter((id) => COMMAND_IDS.includes(id)).slice(0, MOST_RECENT_TOOLS) : [],
     grid: typeof data.grid === 'boolean' ? data.grid : defaults.grid,
     parallel: typeof data.parallel === 'boolean' ? data.parallel : defaults.parallel,
     shortcuts: sanitiseShortcuts(data.shortcuts, COMMAND_IDS, DEFAULT_SHORTCUTS).overrides,

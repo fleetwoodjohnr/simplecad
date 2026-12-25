@@ -16,7 +16,7 @@ it('keeps valid legacy fields and leaves damaged or unsupported data untouched',
     const original = '{"theme":"dark","display_unit":"in","modelling":{"move_step": 200},"extra":true}'
     await writeFile(file, original)
     expect(await readLegacyPreferences(env)).toEqual({
-      theme: 'dark', displayUnit: 'in', snap: true, moveStep: 1, rotationSnap: 90, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: [], grid: true, parallel: false, shortcuts: {}, mouse: {}, shapeProfiles: []
+      theme: 'dark', displayUnit: 'in', snap: true, moveStep: 1, rotationSnap: 90, snapOff: [], snapRadius: 22, updateCheck: true, recentColors: [], recentTools: [], grid: true, parallel: false, shortcuts: {}, mouse: {}, shapeProfiles: []
     })
     expect(await readFile(file, 'utf8')).toBe(original)
     expect(displayLength(25.4 ** 3, 'in', 3)).toBe(1)
@@ -27,7 +27,7 @@ it('keeps valid legacy fields and leaves damaged or unsupported data untouched',
 
 it('loads settings saved before snapping had its own, and keeps only snap settings that make sense', () => {
   const old = { theme: 'light', displayUnit: 'mm', snap: true, moveStep: 2, rotationSnap: 45, updateCheck: false } as const
-  expect(sanitisePreferences(old)).toEqual({ ...old, snapOff: [], snapRadius: 22, recentColors: [], grid: true, parallel: false, shortcuts: {}, mouse: {}, shapeProfiles: [] })
+  expect(sanitisePreferences(old)).toEqual({ ...old, snapOff: [], snapRadius: 22, recentColors: [], recentTools: [], grid: true, parallel: false, shortcuts: {}, mouse: {}, shapeProfiles: [] })
   expect(sanitisePreferences({ ...old, snapOff: ['vertex', 'nonsense', 'grid'] as never, snapRadius: 500 }))
     .toMatchObject({ snapOff: ['vertex', 'grid'], snapRadius: 22 })
   expect(sanitisePreferences({ snapRadius: 12 }).snapRadius).toBe(12)

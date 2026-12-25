@@ -110,8 +110,8 @@ test('a shortcut is changed, works on its new key and the old one stops; a clash
 
   // Fit view moves from F to H.
   await change(page, 'Fit view')
-  await page.keyboard.press('h')
-  await expect(shortcutRow(page, 'Fit view').locator('kbd')).toHaveText('H')
+  await page.keyboard.press('b')
+  await expect(shortcutRow(page, 'Fit view').locator('kbd')).toHaveText('B')
   await apply(page)
 
   await page.keyboard.press('g')
@@ -127,12 +127,12 @@ test('a shortcut is changed, works on its new key and the old one stops; a clash
   await page.keyboard.press('f')
   await page.waitForTimeout(500)
   expect(await distance(page)).toBeCloseTo(zoomed, 1)
-  await page.keyboard.press('h')
+  await page.keyboard.press('b')
   await expect.poll(async () => (await distance(page)) / zoomed).toBeGreaterThan(1.05)
 
   // Reset one: Fit view is F again and H does nothing; reset all: Grid has none and G does nothing.
   await openControls(page)
-  await expect(shortcutRow(page, 'Fit view').locator('kbd')).toHaveText('H')
+  await expect(shortcutRow(page, 'Fit view').locator('kbd')).toHaveText('B')
   await page.getByRole('button', { name: 'Reset shortcut for Fit view', exact: true }).click()
   await expect(shortcutRow(page, 'Fit view').locator('kbd')).toHaveText('F')
   await settings(page).getByRole('button', { name: 'Reset all', exact: true }).click()
