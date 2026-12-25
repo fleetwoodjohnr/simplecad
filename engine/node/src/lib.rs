@@ -575,6 +575,31 @@ pub struct Step {
     pub reference_axis: Option<Vec<f64>>,
 }
 
+impl From<scad::document::StepSummary> for Step {
+    fn from(step: scad::document::StepSummary) -> Self {
+        let missing = |reference: scad::document::MissingInput| MissingInput {
+            name: reference.name,
+            object_id: reference.object_id,
+            face: reference.face,
+        };
+        Step {
+            id: step.id,
+            name: step.name,
+            kind: step.kind,
+            state: step.state,
+            message: step.message,
+            missing_input: step.missing_input.map(missing),
+            more_missing: step.more_missing.into_iter().map(missing).collect(),
+            face_settings: step.face_settings,
+            shape_settings: step.shape_settings,
+            matching_thread: step.matching_thread,
+            construction_plane: step.construction_plane,
+            reference_point: step.reference_point,
+            reference_axis: step.reference_axis,
+        }
+    }
+}
+
 #[napi(object, object_from_js = false)]
 pub struct MissingInput {
     pub name: String,
@@ -1688,35 +1713,18 @@ impl Project {
     /// Every step of the model, in order, as the History panel lists them.
     #[napi]
     pub fn steps(&self) -> Vec<Step> {
+        self.model.steps().into_iter().map(Step::from).collect()
+    }
+
+    /// `steps`, with each that reads the same in `earlier` given as its place in that project's list.
+    #[napi]
+    pub fn steps_after(&self, earlier: &Project) -> Vec<Either<u32, Step>> {
         self.model
-            .steps()
+            .steps_after(&earlier.model)
             .into_iter()
-            .map(|step| Step {
-                id: step.id,
-                name: step.name,
-                kind: step.kind,
-                state: step.state,
-                message: step.message,
-                missing_input: step.missing_input.map(|reference| MissingInput {
-                    name: reference.name,
-                    object_id: reference.object_id,
-                    face: reference.face,
-                }),
-                more_missing: step
-                    .more_missing
-                    .into_iter()
-                    .map(|reference| MissingInput {
-                        name: reference.name,
-                        object_id: reference.object_id,
-                        face: reference.face,
-                    })
-                    .collect(),
-                face_settings: step.face_settings,
-                shape_settings: step.shape_settings,
-                matching_thread: step.matching_thread,
-                construction_plane: step.construction_plane,
-                reference_point: step.reference_point,
-                reference_axis: step.reference_axis,
+            .map(|step| match step {
+                Ok(at) => Either::A(at as u32),
+                Err(step) => Either::B((*step).into()),
             })
             .collect()
     }

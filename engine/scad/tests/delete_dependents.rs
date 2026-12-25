@@ -273,7 +273,11 @@ fn written(mut document: Value) -> Value {
 /// Undo gives back exactly what was there, and Redo what the delete made.
 fn undo_and_redo(model: &mut Model, before: &Value) {
     let after = written(model.document());
+    let deleted = model.clone();
     model.move_history(false).unwrap();
+    // Steps that lost an input, and got it back: debug builds compare these with lists made from scratch.
+    model.steps_after(&deleted);
+    deleted.steps_after(model);
     same_document(written(model.document()), written(before.clone()), "Undo");
     model.move_history(true).unwrap();
     same_document(written(model.document()), after, "Redo");

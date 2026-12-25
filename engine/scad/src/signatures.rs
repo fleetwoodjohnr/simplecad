@@ -65,12 +65,27 @@ fn bindings(feature: &Value) -> BTreeMap<String, OutputRef> {
         .unwrap_or_default()
 }
 
+/// `a == b`, quick when both list their keys in the same order, as two copies of a step do: comparing looks up no keys.
+/// An Undo compares every step of the history several times.
+pub(crate) fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && (x.iter().zip(y).all(|((k, v), (l, w))| k == l && same(v, w)) || a == b)
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(v, w)| same(v, w))
+        }
+        _ => a == b,
+    }
+}
+
 /// The step ids a feature's face/edge references point at (`Feature.shape_refs`).
-fn shape_ref_features(value: &Value, out: &mut Vec<String>) {
+fn shape_ref_features<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
     match value {
         Value::Object(map) if map.contains_key("__ref__") => {
             if let Some(id) = map["__ref__"].get("feature_id").and_then(Value::as_str) {
-                out.push(id.to_string());
+                out.push(id);
             }
         }
         Value::Object(map) if map.contains_key("__body__") => {}
@@ -82,18 +97,20 @@ fn shape_ref_features(value: &Value, out: &mut Vec<String>) {
 
 /// `DependencyGraph.forward`: the steps a feature reads from.
 pub(crate) fn upstream(feature: &Value, id: &str) -> BTreeSet<String> {
-    let mut deps: BTreeSet<String> = bindings(feature)
-        .into_values()
-        .map(|r| r.feature_id)
-        .filter(|f| !f.is_empty())
-        .collect();
-    let mut refs = Vec::new();
+    let mut deps = Vec::new();
     if let Some(inputs) = feature.get("inputs") {
-        shape_ref_features(inputs, &mut refs);
+        shape_ref_features(inputs, &mut deps);
     }
-    deps.extend(refs.into_iter().filter(|f| !f.is_empty() && f != id));
-    deps.remove(id);
-    deps
+    // As `bindings` reads them: one without an object is none.
+    let bound = feature.get("bindings").and_then(Value::as_object);
+    deps.extend(bound.into_iter().flat_map(Map::values).filter_map(|r| {
+        r.get("object_id")?.as_str()?;
+        r.get("feature_id")?.as_str()
+    }));
+    deps.into_iter()
+        .filter(|f| !f.is_empty() && *f != id)
+        .map(String::from)
+        .collect()
 }
 
 /// `Feature.parameter_names`: what the top-level text inputs name. Three types
@@ -286,7 +303,7 @@ fn seeded(model: &Value, seed: BTreeMap<String, String>) -> Option<BTreeMap<Stri
         let remembered = KNOWN.with(|known| {
             let known = known.borrow();
             let known = known.get(id)?;
-            (known.feature == *feature
+            (same(&known.feature, feature)
                 && known.upstream == upstream_signatures
                 && known
                     .parameters

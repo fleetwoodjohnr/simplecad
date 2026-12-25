@@ -125,6 +125,8 @@ export interface Project {
   /** The file, with the newest `undone` steps taken back and kept to redo. */
   save(undone: number): Uint8Array
   steps(): Omit<StepInfo, 'undone'>[]
+  /** `steps`, with each that reads the same in `earlier` given as its place in that project's list. */
+  stepsAfter(earlier: Project): (number | Omit<StepInfo, 'undone'>)[]
   /** The IDs of the steps this has and `earlier` does not, in order. */
   stepsSince(earlier: Project): string[]
   /** This with the steps recorded since `earlier` made one Undo, called `label`. */
@@ -941,14 +943,22 @@ export class EngineDocument {
     return steps
   }
 
+  /** A project's own steps; read from `like`'s list where they are the same, if that one has been made. */
+  private stepList(project: Project, like?: Project) {
+    let steps = this.stepLists.get(project)
+    if (!steps) {
+      const known = like && this.stepLists.get(like)
+      steps = known ? project.stepsAfter(like).map((step) => typeof step === 'number' ? known[step]! : step) : project.steps()
+      this.stepLists.set(project, steps)
+    }
+    return steps
+  }
+
   /** The newest state's steps: each step of this session adds one, so those past the cursor are its undone ones. */
   private steps(): StepInfo[] {
     const newest = (this.cursor >= this.states.length ? this.current : this.states[this.states.length - 1]!).project
-    let steps = this.stepLists.get(newest)
-    if (!steps) this.stepLists.set(newest, steps = newest.steps())
-    const active = this.current.project
-    let activeSteps = this.stepLists.get(active)
-    if (!activeSteps) this.stepLists.set(active, activeSteps = active.steps())
+    const steps = this.stepList(newest, this.states[this.states.length - 2]?.project)
+    const activeSteps = this.stepList(this.current.project, newest)
     const shown = new Map(activeSteps.map((step) => [step.id, step]))
     // A step the newest state no longer has (a Delete, undone) is still the active model's: listed where it stands.
     const newer = new Set(steps.map((step) => step.id))

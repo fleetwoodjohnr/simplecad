@@ -362,7 +362,9 @@ pub fn normalise(model: &mut Value) {
             .to_string();
         // A step normalised before is normal wherever it stands: nothing in it is left to take from earlier steps.
         // Rebuilding every step after each undo was a large part of an undo on a long history.
-        let known = NORMAL.with(|normal| normal.borrow().get(&id) == Some(&raw));
+        let known = NORMAL.with(|normal| {
+            (normal.borrow().get(&id)).is_some_and(|known| crate::signatures::same(known, &raw))
+        });
         let feature = if known {
             debug_assert_eq!(raw, normal_feature(&raw, &latest));
             raw

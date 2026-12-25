@@ -14,6 +14,7 @@ use crate::project::CACHE_VERSION;
 use crate::signatures::{signatures, upstream};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{Cursor, Read};
@@ -158,7 +159,7 @@ pub struct Report {
 /// What a step reads when it runs (`BuildContext`).
 pub struct Context<'a> {
     pub(crate) feature: &'a Value,
-    features: Option<&'a HashMap<String, Value>>,
+    features: Option<&'a Steps<'a>>,
     bodies: HashMap<String, Shape>,
     sketches: HashMap<String, Rc<Value>>,
     parameters: &'a HashMap<String, f64>,
@@ -298,7 +299,7 @@ impl Context<'_> {
                 && let Some(feature) = features.get(&id)
             {
                 pending.extend(upstream(feature, &id));
-                result.push(feature);
+                result.push(&**feature);
             }
         }
         result
@@ -872,12 +873,11 @@ pub fn create_noted_face_feature(
     let (parameters, _) = resolve(parameters);
     let shape = occt::transform_shape(picked.shape, &occt::trsf_translation(&[0.0; 3]), false)
         .map_err(kernel)?;
-    let features: HashMap<String, Value> = model.payload["features"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|value| Some((value["id"].as_str()?.into(), value.clone())))
-        .collect();
+    let features = by_id(
+        model.payload["features"]
+            .as_array()
+            .map_or(&[], Vec::as_slice),
+    );
     let mut ctx = Context::placement(&feature, picked.name, Rc::new(shape), &parameters);
     ctx.features = Some(&features);
     if let Some(target) = target {
@@ -2238,8 +2238,18 @@ fn read_import_source(path: &str) -> Result<Vec<Shape>, StepError> {
     Ok(parts.into_iter().map(|part| Rc::new(part.shape)).collect())
 }
 
+/// The steps by id, read in place: only one given new output ids is copied.
+type Steps<'a> = HashMap<String, Cow<'a, Value>>;
+
+fn by_id(order: &[Value]) -> Steps<'_> {
+    order
+        .iter()
+        .filter_map(|f| Some((f["id"].as_str()?.to_string(), Cow::Borrowed(f))))
+        .collect()
+}
+
 struct Rebuilder<'a> {
-    features: HashMap<String, Value>,
+    features: Steps<'a>,
     signatures: BTreeMap<String, String>,
     entries: Map<String, Value>,
     store: Store<'a>,
@@ -2376,7 +2386,7 @@ impl Rebuilder<'_> {
     }
 
     fn run(&mut self, fid: &str) -> Result<Outputs, StepError> {
-        let feature = self.features[fid].clone();
+        let feature = self.features[fid].clone().into_owned();
         let suppressed = feature["suppressed"].as_bool().unwrap_or(false);
         let signature = self.signatures[fid].clone();
         if !self.invalid.contains(fid)
@@ -2552,7 +2562,10 @@ impl Rebuilder<'_> {
                 );
             }
         }
-        self.features.get_mut(fid).unwrap()["output_ids"] = Value::Object(output_ids.clone());
+        if feature["output_ids"].as_object() != Some(&output_ids) {
+            self.features.get_mut(fid).unwrap().to_mut()["output_ids"] =
+                Value::Object(output_ids.clone());
+        }
         // `ResultStore.put`.
         let mut parts = Outputs::new();
         let mut encoded = Map::new();
@@ -2600,7 +2613,7 @@ impl Rebuilder<'_> {
 
 /// A rebuilder over `payload`'s steps, saved results and blobs.
 fn setup<'a>(
-    order: &[Value],
+    order: &'a [Value],
     payload: &Value,
     signatures_now: BTreeMap<String, String>,
     parameters: HashMap<String, f64>,
@@ -2614,10 +2627,7 @@ fn setup<'a>(
         zip::ZipArchive::new(Cursor::new(original)).ok()
     };
     Rebuilder {
-        features: order
-            .iter()
-            .filter_map(|f| Some((f["id"].as_str()?.to_string(), f.clone())))
-            .collect(),
+        features: by_id(order),
         signatures: signatures_now,
         entries: payload["cache"]["entries"]
             .as_object()
@@ -2724,6 +2734,9 @@ pub fn check_steps(model: &Model, original: &[u8], kind: &str) -> Result<Vec<Val
 /// `DependencyGraph.dependents`: `ids` and everything downstream of them.
 pub(crate) fn dependents(order: &[Value], ids: &HashSet<String>) -> HashSet<String> {
     let mut found = ids.clone();
+    if found.is_empty() {
+        return found;
+    }
     for feature in order {
         let id = feature["id"].as_str().unwrap_or("");
         if upstream(feature, id).iter().any(|u| found.contains(u)) {
@@ -3030,24 +3043,43 @@ pub fn rebuild_with(
     }
 
     // The model as the rebuild leaves it: ids given to new outputs, results, bodies, states.
-    let mut features: Vec<Value> = Vec::with_capacity(order.len());
-    for f in &order {
-        let id = f["id"].as_str().unwrap_or("");
-        // A repeated id (a damaged file) is listed again, as it was.
-        let feature = rebuilder
-            .features
-            .remove(id)
-            .or_else(|| features.iter().find(|done| done["id"] == f["id"]).cloned());
-        features.extend(feature);
+    let Rebuilder {
+        features,
+        mut entries,
+        new_entries,
+        new_blobs,
+        cache: results,
+        states,
+        rebuilt,
+        failures,
+        notes,
+        ..
+    } = rebuilder;
+    // A repeated id (a damaged file) is listed again, as its last step is.
+    let repeated = features.len() < order.len();
+    let given: HashMap<String, Value> = features
+        .into_iter()
+        .filter_map(|(id, feature)| match feature {
+            Cow::Owned(feature) => Some((id, feature)),
+            Cow::Borrowed(feature) => repeated.then(|| (id, feature.clone())),
+        })
+        .collect();
+    let mut order = order;
+    order.retain(|feature| feature["id"].is_string());
+    if !given.is_empty() {
+        for feature in &mut order {
+            if let Some(new) = given.get(feature["id"].as_str().unwrap_or("")) {
+                *feature = new.clone();
+            }
+        }
     }
-    model.payload["features"] = Value::Array(features);
-    let mut entries = std::mem::take(&mut rebuilder.entries);
-    entries.extend(std::mem::take(&mut rebuilder.new_entries));
+    model.payload["features"] = Value::Array(order);
+    entries.extend(new_entries);
     let mut cache = Map::new();
     cache.insert("version".into(), json!(CACHE_VERSION));
     cache.insert("entries".into(), Value::Object(entries));
     model.payload["cache"] = Value::Object(cache);
-    model.blobs.extend(std::mem::take(&mut rebuilder.new_blobs));
+    model.blobs.extend(new_blobs);
     let old_bodies: HashMap<String, Value> = model.payload["bodies"]
         .as_array()
         .into_iter()
@@ -3085,25 +3117,34 @@ pub fn rebuild_with(
         .collect();
     model.payload["bodies"] = Value::Array(bodies);
     // Only a step that ran can have new output ids, so only it and those downstream change signature.
-    let ran = dependents(&order, &rebuilder.rebuilt.iter().cloned().collect());
-    let actual = crate::signatures::signatures_after(
-        &model.payload,
-        &signatures_now,
-        &ran.into_iter().collect(),
-    )
-    .ok_or_else(unreadable)?;
+    let actual = if rebuilt.is_empty() {
+        signatures_now.clone()
+    } else {
+        let ran = dependents(
+            model.payload["features"]
+                .as_array()
+                .map_or(&[], Vec::as_slice),
+            &rebuilt.iter().cloned().collect(),
+        );
+        crate::signatures::signatures_after(
+            &model.payload,
+            &signatures_now,
+            &ran.into_iter().collect(),
+        )
+        .ok_or_else(unreadable)?
+    };
     debug_assert_eq!(Some(&actual), signatures(&model.payload).as_ref());
     let mut diagnostics = model.payload["diagnostics"]
         .as_object()
         .cloned()
         .unwrap_or_default();
-    for (fid, (state, message)) in &rebuilder.states {
+    for (fid, (state, message)) in &states {
         diagnostics.insert(fid.clone(), json!({ "state": state, "message": message }));
     }
     let mut geometry = Map::new();
     for (oid, (_, shape, producer)) in &last {
         let Some(shape) = shape else { continue };
-        let part = rebuilder.cache.get(producer).and_then(|o| {
+        let part = results.get(producer).and_then(|o| {
             o.values().find(|p| {
                 p.shape()
                     .is_some_and(|candidate| Rc::ptr_eq(candidate, shape))
@@ -3150,12 +3191,11 @@ pub fn rebuild_with(
         if failed.len() > 4096 {
             failed.clear();
         }
-        for fid in &rebuilder.rebuilt {
+        for fid in &rebuilt {
             failed.remove(fid);
         }
-        for (fid, message) in &rebuilder.failures {
-            let (Some((state, _)), Some(signature)) =
-                (rebuilder.states.get(fid), signatures_now.get(fid))
+        for (fid, message) in &failures {
+            let (Some((state, _)), Some(signature)) = (states.get(fid), signatures_now.get(fid))
             else {
                 continue;
             };
@@ -3171,10 +3211,10 @@ pub fn rebuild_with(
             .into_iter()
             .map(|(id, (name, shape, _))| Body { id, name, shape })
             .collect(),
-        failures: rebuilder.failures,
-        rebuilt: rebuilder.rebuilt,
+        failures,
+        rebuilt,
         signatures: actual,
-        notes: rebuilder.notes,
+        notes,
     })
 }
 
@@ -3255,8 +3295,9 @@ mod tests {
             "Deleted tool": {"feature_id": "", "object_id": "deleted"},
         }});
         let blobs = BTreeMap::new();
+        let steps = [upstream, align.clone()];
         let mut rebuilder = setup(
-            &[upstream, align.clone()],
+            &steps,
             &Value::Null,
             BTreeMap::new(),
             HashMap::new(),

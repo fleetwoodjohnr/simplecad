@@ -28,6 +28,7 @@ pub struct ImportedPart {
     pub note: String,
 }
 
+#[derive(Debug, PartialEq)]
 pub struct StepSummary {
     pub id: String,
     pub name: String,
@@ -47,6 +48,7 @@ pub struct StepSummary {
     pub reference_axis: Option<Vec<f64>>,
 }
 
+#[derive(Debug, PartialEq)]
 pub struct MissingInput {
     pub name: String,
     pub object_id: String,
@@ -510,13 +512,9 @@ impl Model {
 
     /// Each body's producer and object ID as the steps before `position` leave them.
     fn latest_before(&self, position: usize) -> BTreeMap<String, (String, String)> {
-        let mut latest = BTreeMap::new();
+        let mut latest: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
         for feature in self.order().iter().take(position) {
-            let id = feature
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
+            let id = feature.get("id").and_then(Value::as_str).unwrap_or("");
             for name in feature
                 .get("outputs")
                 .and_then(Value::as_array)
@@ -529,11 +527,14 @@ impl Model {
                     .and_then(|o| o.get(name))
                     .and_then(Value::as_str)
                 {
-                    latest.insert(name.to_string(), (id.clone(), object.to_string()));
+                    latest.insert(name, (id, object));
                 }
             }
         }
         latest
+            .into_iter()
+            .map(|(name, (id, object))| (name.into(), (id.into(), object.into())))
+            .collect()
     }
 
     /// `Rebuilder.adopt_baseline`: when every body was read and has a producer,
@@ -646,14 +647,65 @@ impl Model {
 
     /// Every step and its most recent diagnostic, in recipe order.
     pub fn steps(&self) -> Vec<StepSummary> {
-        let features = self.payload["features"]
+        self.summaries(|_, _| None)
+            .into_iter()
+            .filter_map(Result::err)
+            .map(|step| *step)
+            .collect()
+    }
+
+    /// `steps`, with each step that reads the same in `earlier` given as its place in that model's list: on a long
+    /// history nearly every step does, and describing them all again took a fifth of an Undo.
+    pub fn steps_after(&self, earlier: &Model) -> Vec<Result<usize, Box<StepSummary>>> {
+        let theirs = earlier.features();
+        let their_ids = step_ids(theirs);
+        let places: HashMap<&str, usize> = (theirs.iter().enumerate())
+            .filter_map(|(at, f)| Some((f["id"].as_str()?, at)))
+            .collect();
+        let steps = self.summaries(|f, ids| {
+            let id = f["id"].as_str()?;
+            let at = *places.get(id)?;
+            // What a construction step made follows from the steps before it, and what a step needs repaired from
+            // which steps there are: neither shows in the step itself.
+            let same = crate::signatures::same(f, &theirs[at])
+                && self.payload["diagnostics"][id] == earlier.payload["diagnostics"][id]
+                && self.payload["diagnostics"][id]["state"] != "needs_attention"
+                && !lost_binding(f, ids)
+                && !lost_binding(f, &their_ids)
+                && crate::construction::Kind::from_feature(f["type"].as_str()?).is_none();
+            same.then_some(at)
+        });
+        debug_assert!({
+            let (all, before) = (self.steps(), earlier.steps());
+            let read = |(step, now): (&Result<usize, Box<StepSummary>>, &StepSummary)| match step {
+                Ok(at) => before[*at] == *now,
+                Err(step) => **step == *now,
+            };
+            all.len() == steps.len() && steps.iter().zip(&all).all(read)
+        });
+        steps
+    }
+
+    fn features(&self) -> &[Value] {
+        self.payload["features"]
             .as_array()
-            .map_or(&[][..], Vec::as_slice);
-        let ids: HashSet<_> = features.iter().filter_map(|f| f["id"].as_str()).collect();
+            .map_or(&[][..], Vec::as_slice)
+    }
+
+    /// Each step described, or as `known` has it already.
+    fn summaries(
+        &self,
+        known: impl Fn(&Value, &HashSet<&str>) -> Option<usize>,
+    ) -> Vec<Result<usize, Box<StepSummary>>> {
+        let features = self.features();
+        let ids = step_ids(features);
         let current = std::cell::OnceCell::new();
         features
             .iter()
             .map(|f| {
+                if let Some(at) = known(f, &ids) {
+                    return Ok(at);
+                }
                 let text = |v: &Value| v.as_str().unwrap_or("").to_string();
                 let id = text(&f["id"]);
                 let diagnostic = &self.payload["diagnostics"][&id];
@@ -697,7 +749,7 @@ impl Model {
                 let reference_point = datum.and_then(|output| {
                     triple(&output["data"]["position"]).or_else(|| triple(&output["data"]["origin"]))
                 });
-                StepSummary {
+                Err(Box::new(StepSummary {
                     id,
                     name: text(&f["name"]),
                     kind: text(&f["type"]),
@@ -733,7 +785,7 @@ impl Model {
                     construction_plane,
                     reference_point,
                     reference_axis,
-                }
+                }))
             })
             .collect()
     }
@@ -3902,6 +3954,10 @@ fn tool_name(value: &Value) -> Option<&str> {
     value["__body__"].as_str().or_else(|| value.as_str())
 }
 
+fn step_ids(features: &[Value]) -> HashSet<&str> {
+    features.iter().filter_map(|f| f["id"].as_str()).collect()
+}
+
 /// A step bound to no step, or to one that no longer exists: it cannot rebuild as saved.
 fn lost_binding(step: &Value, ids: &HashSet<&str>) -> bool {
     step["bindings"].as_object().is_some_and(|bindings| {
@@ -3966,6 +4022,9 @@ fn missing_references(step: &Value, available: &HashSet<&str>) -> Vec<MissingInp
 }
 
 fn dependents(model: &Value, ids: &BTreeSet<String>) -> BTreeSet<String> {
+    if ids.is_empty() {
+        return BTreeSet::new();
+    }
     dependents_in(&graph(model), ids)
 }
 
@@ -4063,25 +4122,72 @@ fn rigid_fit(from: &occt::Shape, to: &occt::Shape) -> Option<RigidMotion> {
 /// body placed there instead (the same geometry, a new placement), so the window moves its display rather than
 /// meshing and measuring the body again. 0.4.4 saved every Move's result whole, so the step before a Move brings
 /// back separate geometry that is the shown body moved; on UPS Atlas's board that meshing took 1.5 s.
+/// None when nothing needs placing: what comes back already shares the shown body's geometry, or is another body.
 pub fn as_moved_copy(
     shown: &crate::rebuild::Shape,
     restored: &crate::rebuild::Shape,
 ) -> Option<crate::rebuild::Shape> {
-    if std::rc::Rc::ptr_eq(shown, restored) {
+    thread_local! {
+        /// The last two bodies told apart this way, and the placement of the first in the second's own frame: it holds
+        /// wherever either is moved, and Undo after Undo asks about the same two. Comparing every vertex of UPS Atlas's
+        /// board took 45 ms of each.
+        static LAST: std::cell::RefCell<Option<(crate::rebuild::Shape, crate::rebuild::Shape, Placement)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    let same = |a: &occt::Shape, b: &occt::Shape| occt::shape_partner(a) == occt::shape_partner(b);
+    if same(shown, restored) {
         return None;
     }
-    let (r, t) = rigid_motion(shown, restored)?;
-    let p = occt::shape_location(shown);
-    // [R | t] · P, both 3×4 row by row.
-    let at = |row: usize, column: usize| p[row * 4 + column];
-    let mut m = [0.0; 12];
-    for row in 0..3 {
-        for column in 0..4 {
-            m[row * 4 + column] = (0..3).map(|k| r[row][k] * at(k, column)).sum::<f64>()
-                + if column == 3 { t[row] } else { 0.0 };
+    let placement = |shape: &occt::Shape| Placement::try_from(occt::shape_location(shape)).ok();
+    let to = placement(restored)?;
+    let known = LAST.with_borrow(|last| {
+        let (a, b, within) = last.as_ref()?;
+        (same(a, shown) && same(b, restored)).then(|| placed(&to, within))
+    });
+    let m = match known {
+        Some(m) => m,
+        None => {
+            let (r, t) = rigid_motion(shown, restored)?;
+            let motion: Placement = std::array::from_fn(|i| match i % 4 {
+                3 => t[i / 4],
+                column => r[i / 4][column],
+            });
+            let m = placed(&motion, &placement(shown)?);
+            LAST.set(Some((
+                shown.clone(),
+                restored.clone(),
+                placed(&back(&to), &m),
+            )));
+            m
         }
-    }
+    };
     occt::located(shown, &m).ok().map(std::rc::Rc::new)
+}
+
+/// A turn and a move, [R | t] row by row.
+type Placement = [f64; 12];
+
+/// `inner` placed by `outer`: outer · inner.
+fn placed(outer: &Placement, inner: &Placement) -> Placement {
+    std::array::from_fn(|i| {
+        let (row, column) = (i / 4 * 4, i % 4);
+        (0..3)
+            .map(|k| outer[row + k] * inner[k * 4 + column])
+            .sum::<f64>()
+            + if column == 3 { outer[row + 3] } else { 0.0 }
+    })
+}
+
+/// What undoes a placement: its turn the other way, then its move back.
+fn back(p: &Placement) -> Placement {
+    std::array::from_fn(|i| {
+        let (row, column) = (i / 4, i % 4);
+        if column < 3 {
+            p[column * 4 + row]
+        } else {
+            -(0..3).map(|k| p[k * 4 + row] * p[k * 4 + 3]).sum::<f64>()
+        }
+    })
 }
 
 /// The rotation and translation taking `from` onto `to` (`to` = R · `from` + t), when `to` is `from` moved: their

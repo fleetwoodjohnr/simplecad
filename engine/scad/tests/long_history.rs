@@ -22,6 +22,7 @@ fn a_long_mixed_history_keeps_exact_fingerprints_and_patches() {
     let mut points = vec![model.document()];
     let mut at = 0;
     for i in 0..240 {
+        let earlier = model.clone();
         // Runs of new steps, broken by undos and redos; a new step after an undo drops the redo list.
         match i % 12 {
             7 | 8 if model.can_undo() => {
@@ -74,6 +75,11 @@ fn a_long_mixed_history_keeps_exact_fingerprints_and_patches() {
             "the document after operation {i}"
         );
         assert_fingerprints(&model, &format!("after operation {i}"));
+        // Only what changed is described again (debug builds compare the whole list with one made from scratch).
+        for (now, then) in [(&model, &earlier), (&earlier, &model)] {
+            let new = now.steps_after(then).iter().filter(|s| s.is_err()).count();
+            assert!(new <= 1, "{new} steps described after operation {i}");
+        }
     }
     assert!(
         made > 150 && undone > 10,

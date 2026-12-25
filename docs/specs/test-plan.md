@@ -22,7 +22,7 @@ run and passed; the test is named here when it does. Section numbers are the 0.7
 | 15 | Snapping and measurement | partial | partial: snapping done (`snap_points.rs`, `snapping.test.ts`, `snapping.spec.ts`); holes, Stack and Connect will use it as they are built, and the measurement list is item 17 |
 | 16 | Object colour | stored, never shown or edited | done: `appearance.rs`, `appearance.spec.ts` |
 | 17 | X-ray and wireframe, per object and project | missing | done: `display.test.ts`, `display.spec.ts`. The five modes per part or several, and the project's from the toolbar; hiding is as before. View settings, hiding included, are not saved with the project |
-| 18 | Reliable, atomic deletion | reported inconsistent | done: `delete_dependents.rs`, `delete.spec.ts`. On large projects, the question takes up to 8–24 s to appear (below) |
+| 18 | Reliable, atomic deletion | reported inconsistent | done: `delete_dependents.rs`, `delete.spec.ts`. The question appears in at most 0.2 s on large projects, and what each choice does follows (UX overhaul, phase 8) |
 | 19 | Simpler workflows | | open. Noted for it: History's Edit looks clickable while the app is busy (e.g. while a restarted engine reloads) and silently does nothing |
 | 20 | Real parametric features, shared infrastructure | | open |
 | 21 | Performance, measured | | partial: history memory and save time (below) |
@@ -62,7 +62,7 @@ ARM64 for Linux and Windows is **not supported**: it is neither built nor valida
 | X-ray one object | others unchanged | `display.spec.ts` (packaged app) | done |
 | Global wireframe | individual settings kept | `display.spec.ts`, `display.test.ts` | done |
 | Delete complex objects | no input or state errors | `delete_dependents.rs` (arranged, combined, stacked, joined, hinged, imported, grouped, holed, shelled, textured, threaded and plane-referenced parts; History steps; a delete that fails), `delete.spec.ts` (packaged app), and a one-off probe on copies of 15 real projects | done |
-| Undo / redo | geometry and state consistent | `history.spec.ts`, `long_history.rs` (the whole document compared at every undo and redo), `engine.test.ts`, `history.rs`; **the 150 ms Undo target at 3,000 edits is not met (about 230 ms)** | consistent: done; speed: open |
+| Undo / redo | geometry and state consistent | `history.spec.ts`, `long_history.rs` (the whole document compared at every undo and redo), `engine.test.ts`, `history.rs`; the 150 ms Undo target at 3,000 edits is met in the engine (105–136 ms; UX overhaul, phase 8) | done |
 | Older project | opens and works | `scripts/oracle.mjs check` 15/15 PASS on every gate (all 15 of your projects, read-only), `old-hole.scad3` fixture in `holes.spec.ts`, `engine.spec.ts` fixtures | done |
 | Packaged app | same behaviour as development | every window test runs against the packaged build (`SCAD_PACKAGED`, 224 on Linux); CI runs them on Windows, both Macs and Linux | done on Linux; CI for the rest |
 
@@ -579,7 +579,7 @@ old delete, which left steps broken, in brackets: Atlas Box copies about 8 s (0.
 (1.8 s), Addi Keychain 24 s (1.2 s); most is rebuilding the steps after the removed ones. Before reusing the result
 and skipping unchanged parts these were 17 s, 7 s and 31 s. In the packaged window on an Atlas Box copy, the question
 for its Box took 9.6 s, for three other parts 1.2–2.2 s. The window waits meanwhile, with no way to cancel until the
-question is up. **Open:** show the question sooner, for example by working out "keep" after it opens.
+question is up. Since then the question appears first and each choice is worked out after it (UX overhaul, phase 8).
 
 **Memory** (`build/probe/delete-memory.spec.ts`, packaged, Atlas Box copy): engine 472 MB open, 589 MB with the first
 question up and just after Cancel, at most 642 MB over four cancelled questions, 469 MB once memory was collected.
@@ -1494,7 +1494,7 @@ native-Wayland figures have not been measured.
 | Restore after an engine restart, 3,000 moves | 518 s | about 15 s (6.0 s from a kept base) | Phase 3 |
 | Peak memory, 3,000 live edits | 2.5 GB | 1.83 GB | Phase 3 |
 | Edit 101 and after | refused (100-edit limit) | no limit: 600 of 600 made; 3,000 mixed operations in the engine | Phase 3 |
-| Undo past the kept states, 3,000 edits, p50 | 240 ms | **229 ms (p95 266, max 283)**; target 150 ms **not met** | below |
+| Undo past the kept states, 3,000 edits, p50 | 240 ms | **229 ms (p95 266, max 283)**; since then 105–136 ms | below, and UX overhaul, phase 8 |
 | Undo, 1,500 edits | 145 ms | 125 ms | Phase 3 |
 
 **Undo at 3,000 edits, where the time goes** (same probe, Atlas Box copy, 3,000 moves, then 60 undos timed alone;
@@ -1950,3 +1950,32 @@ the app. Added with the installed 0.9.0 engine, so 0.9.0 opens and edits it:
 - The rail is wider above 1,400 px, which moves everything in the view: run every `@viewport` spec after changing it.
 - By eye at the three sizes: names in the rail and on the bar only where they fit, a shape's sizes in sight under the
   pictures, and search as a list with its icons.
+
+## UX overhaul, phase 8: speed
+
+0.12.1 and this build in turn on the same laptop, 2026-12-25, without a graphics card and with other work running on it:
+compare the columns, not the figures with other sections.
+
+| What | 0.12.1 | Now | Goal |
+|---|---|---|---|
+| Delete question appears, Addi Keychain / Atlas Box (Copy) | 24 s / about 8 s | 1 ms / 187 ms | 0.3 s: met |
+| Undo past the kept states, 3,000 moves of the UPS board, p50 | 271 ms | 105–136 ms | 150 ms: met |
+| Pointing at the UPS board, p50 / p95 / worst | 2.1 / 13 / 20 ms | 0.2 / 2.5 / 12–19 ms | 16 ms a frame: met but for the first look |
+| Opening the UPS Atlas copy in the window | 2.3 s | 1.6–1.8 s | none set |
+| Measuring and meshing all 56 parts of 12 projects | 8.4 s | 4.2 s | none set |
+| Save, nothing changed, 309 MB project, engine | not run | 1.0 s | none set |
+| Turning the view, p50 | 17–33 ms | 17–33 ms | not measurable here (below) |
+
+- **Delete.** `delete_users` says who uses what goes, without a rebuild; `delete_choice` then works out one choice at a
+  time while the question is open. `delete_dependents.rs` holds the quick answer to the full one for every case, and
+  `delete.spec.ts` that the question is up before its choices are. Cancelling leaves at most one choice being worked out.
+- **Undo.** The window is sent only the steps that read differently (`steps_after`), steps are read in place instead of
+  copied, a moved part is recognised once instead of at every Undo, and walks over the whole history are skipped when
+  nothing failed or ran. Debug builds compare each shortcut with the full work, so every engine test checks them.
+- **Pointing.** A ray tests only the faces and edges whose boxes it meets (`pickByRuns`; the same hits as testing all of
+  them, `geometry.test.ts`). The boxes are made on the first ray after the model changes, which is the worst case above.
+- **Drawing a part.** Its volume and its faces' areas are measured on every core (`each_at_once`). All 56 parts of the
+  Desktop projects under 100 MB give the same volumes, areas, centres and meshes to the last digit.
+- **Turning the view.** The app's own work is under 3 ms a frame on the board; the rest is drawing, done in software here.
+  **Open:** time it on a machine with a graphics card.
+- `app/tests/probes/perf.spec.ts` times all of this in the window (`PERF_PROJECT`, `PERF_OUT`).

@@ -100,6 +100,9 @@ class FakeProject implements Project {
   steps() {
     return this.made.map((name, index) => ({ id: String(index), name, kind: 'push_pull', state: 'ok' }))
   }
+  stepsAfter(earlier: FakeProject) {
+    return this.steps().map((step, index) => earlier.made[index] === step.name ? index : step)
+  }
   /** Each pull is one engine step, with the model as it was before it, as the engine's undo history has it. */
   before?: { project: FakeProject; shape: Shape; body: string }
   undone: { project: FakeProject; shape: Shape; body: string }[] = []

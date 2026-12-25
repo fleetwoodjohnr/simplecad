@@ -28,6 +28,16 @@ fn a_body_saved_whole_after_a_move_comes_back_as_the_shown_one_moved() {
     }
     assert!((occt::volume(&copy) - occt::volume(&restored)).abs() < 1e-6);
 
+    // The Undo after it brings back the same geometry placed elsewhere, and what is shown is now the copy.
+    let again = Rc::new(occt::transform_shape(&restored, &turn, false).unwrap());
+    let next = scad::document::as_moved_copy(&copy, &again).expect("a moved copy of the copy");
+    assert_eq!(occt::shape_partner(&next), occt::shape_partner(&shown));
+    for (a, b) in points(&next).iter().zip(points(&again)) {
+        assert!((0..3).all(|i| (a[i] - b[i]).abs() < 1e-9), "{a:?} != {b:?}");
+    }
+    // Brought back already sharing the shown geometry, there is nothing to place.
+    assert!(scad::document::as_moved_copy(&copy, &next).is_none());
+
     // What is not the shown body moved stays as it came back.
     let other = Rc::new(occt::make_box(40.0, 30.0, 21.0).unwrap());
     assert!(scad::document::as_moved_copy(&shown, &other).is_none());
