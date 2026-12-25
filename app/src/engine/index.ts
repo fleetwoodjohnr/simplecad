@@ -147,6 +147,7 @@ async function onRenderer(channel: PortLike, data: unknown) {
       case 'previewThreadedConnection':
       case 'previewArrange':
       case 'previewSectionReplace':
+      case 'previewConstruction':
       case 'previewSketchSolid':
       case 'previewStack':
       case 'previewLineUp': result = document.preview(req, req.revision); break

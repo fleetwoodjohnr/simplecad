@@ -107,6 +107,8 @@ interface Props {
   readViewFrame: RefObject<(() => ViewFrame) | undefined>
   /** A click: the face under it (none on empty space), and whether Shift, Ctrl or Cmd was held to add. */
   onSelect: (face?: number, point?: Vec3, adding?: boolean) => void
+  /** A click on empty space while a tool has something to apply; unset, it is a pick of nothing. */
+  onFinish?: () => void
   /** A box dragged from empty space: the bodies it took (right to left: any it touches), and whether to add them. */
   onBoxSelect?: (bodies: number[], adding: boolean) => void
   /** A double-click on a part. */
@@ -1196,9 +1198,16 @@ export function Viewport(props: Props) {
         if (hit) current.current.onPickEdge(hit.edge, hit.point)
         return
       }
-      if (!selecting || transform.claimed() || down.distanceTo(new Vector2(e.clientX, e.clientY)) > 4 ||
-        (shape !== displayed && shape !== committedShape)) return
+      if (!selecting || transform.claimed() || down.distanceTo(new Vector2(e.clientX, e.clientY)) > 4) return
       const picked = faceAt(e.clientX, e.clientY)
+      if (!picked && clicked === 'select' && current.current.onFinish) {
+        // A preview can reach past the model it is of: a click on that is not on empty space.
+        const rect = canvas.getBoundingClientRect()
+        ray.setFromCamera(new Vector2((e.clientX - rect.left) / rect.width * 2 - 1, 1 - (e.clientY - rect.top) / rect.height * 2), camera)
+        if (!ray.intersectObject(body).some((hit) => cleared(hit.point))) current.current.onFinish()
+        return
+      }
+      if (shape !== displayed && shape !== committedShape) return
       const edge = edgeOver(e.clientX, e.clientY, picked)
       if (edge) {
         current.current.onSelectEdge!(edge.edge, edge.point, clicked === 'multiSelect')
@@ -1501,7 +1510,7 @@ export function Viewport(props: Props) {
         <ArrowUpDown className="size-4" />
         <span ref={reading} hidden aria-hidden className="pointer-events-none absolute left-9 whitespace-nowrap rounded-md bg-tip/90 px-2 py-1 text-[11.5px] font-medium tabular-nums text-tip-fg shadow-lg" />
       </button>
-      {props.corner && <div className="absolute bottom-2 left-2 z-10 max-w-[calc(100%-16px)]">{props.corner}</div>}
+      {props.corner && <div className="pointer-events-none absolute inset-x-2 bottom-2 z-10 *:pointer-events-auto">{props.corner}</div>}
       {/* Never wider than the view: in a narrow window the bar wraps instead of running under the inspector. */}
       {props.overlay && <div ref={bar} className="absolute z-20 max-w-[calc(100%-16px)]" style={{ left: 8, top: 8 }}>{props.overlay}</div>}
     </div>

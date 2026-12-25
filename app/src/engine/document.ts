@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared/sketch'
+import type { SketchPlane, SketchDraftEdit, SketchSolidEdit, SketchSolution } from '../shared/sketch'
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
@@ -385,7 +385,7 @@ export class EngineDocument {
     return this.model()
   }
 
-  preview(edit: PullEdit | StackEdit | FaceEdit | SavedStepEdit | TransformEdit | SketchSolidEdit | ShapeEdit | BodyOperationEdit | EdgeFinishEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit, revision: number): DisplayShape {
+  preview(edit: PullEdit | StackEdit | FaceEdit | SavedStepEdit | TransformEdit | SketchSolidEdit | ShapeEdit | BodyOperationEdit | EdgeFinishEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit | ConstructionEdit, revision: number): DisplayShape {
     this.checkRevision(revision)
     if ('lineUp' in edit) {
       const step = this.lineMoves(edit)
@@ -401,11 +401,13 @@ export class EngineDocument {
       'arrange' in edit ? { ...edit, preview: true } as ArrangeEdit :
       'sectionTarget' in edit ? { sectionTarget: edit.sectionTarget, sectionReplacement: edit.sectionReplacement, inputs: edit.inputs } :
       'editStepId' in edit ? this.rated(this.resolveStepSettings(edit)) :
+      'construction' in edit ? { construction: edit.construction, faces: edit.faces, edges: edit.edges, inputs: edit.inputs } :
       'sketchSolid' in edit ? { sketchSolid: edit.sketchSolid } :
       'shapeKind' in edit ? { shapeKind: edit.shapeKind, values: edit.values, turn: edit.turn } : this.ratedHole(this.resolve(edit))
     const state = this.prepare(step)
     const shown = this.show(state.bodies)
-    const shape = 'moving' in step ? { ...shown, contact: this.displayFace(step.moving, state.bodies) } : shown
+    const datum = this.datum(step, state)
+    const shape = 'moving' in step ? { ...shown, contact: this.displayFace(step.moving, state.bodies) } : datum ? { ...shown, datum } : shown
     if (!state.stepNote) return shape
     const parsed = JSON.parse(state.stepNote) as Omit<ArrangementNote, 'marked'> | { placement: PlacementNote } | { joints: JointNote } | { round: RoundNote } | { text: TextNote }
     if ('placement' in parsed) return { ...shape, placement: parsed.placement }
@@ -1017,6 +1019,15 @@ export class EngineDocument {
       local -= count
     }
     throw new Error('Select a face of the model.')
+  }
+
+  /** Where a previewed construction step puts its plane, axis or point. */
+  private datum(step: object, state: State): DisplayShape['datum'] {
+    const edited = 'editStepId' in step ? step.editStepId : undefined
+    if (!edited && !('construction' in step) && !('faceOperation' in step && step.faceOperation === 'offset_plane')) return undefined
+    const made = state.project.steps().filter((entry) => !edited || entry.id === edited).at(-1)
+    return made?.referencePoint ? { plane: made.constructionPlane as SketchPlane | undefined, axis: made.referenceAxis as Vec3 | undefined,
+      point: made.referencePoint as Vec3 } : undefined
   }
 
   /** A joint's preview asks how each of its spots rates; a sliding joint has rails, not spots. */

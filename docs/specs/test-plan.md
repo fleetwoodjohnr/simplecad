@@ -1910,3 +1910,12 @@ the app. Added with the installed 0.9.0 engine, so 0.9.0 opens and edits it:
 - From `app`, use `SHOTS=/tmp/architecture npx playwright test -c tests/probes/readme-shots.config.mts -g architecture`
   for a gallery shot and four views of each part. Check the continuity of the frame's inner trim and the
   unobstructed pocket, the flat backs of the appliqués, the ends of the strip and the two different feet.
+
+## UX overhaul, phase 4: previews and one way to finish
+
+- Run `previews.spec.ts` at 1600 x 1000, 1024 x 700 and 800 x 600: a new shape, a History edit and a construction plane
+  show before they are made; Enter, a click on empty space or another tool makes what is shown; Escape doesn't; and a
+  tool showing an error is never applied by itself.
+- A thread takes seconds to build: check that typing in its panel after a quick tool doesn't start one at every key
+  (`matching-part.spec.ts`; the wait before a preview is each tool's own).
+- By eye, in light and dark: the preview bar under the model, and the first shape in an empty project.

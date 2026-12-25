@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, PanelRightClose, PanelRightOpen, Search, SquareSplitHorizontal, Trash2, Ungroup, X } from 'lucide-react'
-import type { HoleWall, SwitchFit, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, TextNote, TextSettings, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
+import type { HoleWall, SwitchFit, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, ConstructionEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, TextNote, TextSettings, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { cleanColour, displayLength, MOST_RECENT_COLOURS } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
 import { readTextFrame } from '../state/engine'
-import { deletePlan, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, readExtents, previewSectionReplace, applyArrange, previewArrange, applyConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSwitchFit, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
-import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls } from '../ui'
+import { deletePlan, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, readExtents, previewSectionReplace, applyArrange, previewArrange, applyConstruction, previewConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSwitchFit, readSketch, applyFace, applyPull, applyStack, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
+import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls, previewPace } from '../ui'
 import { ToolRail, UndoRedo } from './ToolRail'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
 import { DeleteDialog } from './DeleteDialog'
-import { ProjectView, SectionBar, ViewCorner, ViewMenu, type Section } from './ViewBar'
+import { PreviewBar, ProjectView, SectionBar, ViewCorner, ViewMenu, type Section } from './ViewBar'
 import type { SnapPoint } from '../viewport/snapping'
 import { defaultMode, effectiveModes, initialViews, viewLabels, viewMenuLabels, withParts } from '../viewport/display'
 import { SelectionMenu, isMenuKey, type MenuEntry } from './SelectionMenu'
@@ -48,11 +48,11 @@ import { ShortcutSheet } from './ShortcutSheet'
 import { SizePanel } from './SizePanel'
 import { StartScreen } from './StartScreen'
 import { usePreferences, useTheme } from './preferences'
-import { blocksPull, blocksStack, keptOnRestart, keptOnSelect, leavesIdle, toolOf, type ActiveTool, type ProfileTool, type ToolOf, type ToolType } from './activeTool'
+import { blocksPull, keptOnRestart, keptOnSelect, leavesIdle, makesNothing, toolOf, type ActiveTool, type ProfileTool, type ToolOf, type ToolType } from './activeTool'
 import { faceLabel, format, pickKey, pointReadings, sketchPlane, facesMeet } from './describe'
 import { defaultStack, lineUpTo, StackPanel, stackDragOf, stackFace, stackGuidesOf } from './StackTool'
 import { useNudge, usePlaceNudge } from './useNudge'
-import { useShortcuts } from './useShortcuts'
+import { toolForm, useShortcuts } from './useShortcuts'
 import { useProjectFiles } from './useProjectFiles'
 import { TransformPanel } from './TransformPanel'
 import { defaultTextSettings } from './TextPanel'
@@ -63,6 +63,11 @@ import { RepairForm } from './RepairForm'
 import { commands, COMMAND_IDS, DEFAULT_SHORTCUTS, type CommandActions, type CommandId } from './commands'
 import { effectiveMouse, effectiveShortcuts } from '@/shared/controls'
 
+/** The commands that open a tool: with another open, that one is finished first. */
+const startsTool = ['shape', 'arrange', 'stack', 'connect', 'lineUp', 'sketch', 'offsetPlane', 'shell', 'vent', 'extrude', 'revolve', 'sweep', 'loft',
+  'path_pattern', 'hole', 'thread', 'matchingPart', 'measure', 'move', 'rotate', 'mirror', 'rectangularPattern', 'circularPattern', 'scale',
+  'midplane', 'planeAtAngle', 'planeThroughPoints', 'tangentPlane', 'axis', 'point', 'fillet', 'chamfer', 'hinge', 'threadedConnection', 'clipJoint',
+  'draft', 'sectionReplace', 'split', 'combine', 'text', 'faceTexture'] as const satisfies readonly CommandId[]
 /** The tools that change the chosen part: refused while the step it waits on has lost an input. */
 const changesBody: CommandId[] = ['move', 'rotate', 'scale', 'mirror', 'rectangularPattern', 'circularPattern', 'combine', 'split',
   'sectionReplace', 'shell', 'draft', 'vent', 'fillet', 'chamfer', 'hinge', 'clipJoint', 'threadedConnection', 'pushPull', 'hole',
@@ -407,6 +412,7 @@ export function App() {
     // A preview still building is of the model before this change.
     live.current.token++
     live.current.next = undefined
+    setBuilding(false)
     const generation = connection.current
     updateBusy(true)
     setError('')
@@ -436,16 +442,31 @@ export function App() {
     return { editStepId: faceStep.id, changes }
   }
 
-  const clearPreview = () => { live.current.token++; live.current.next = undefined; setPreview(undefined); setError('') }
+  /** The preview shown is of settings since changed: the exact one is on its way. */
+  const [building, setBuilding] = useState(false)
+  /** The two parts of a joint, shown pulled apart. */
+  const [apart, setApart] = useState(false)
+  useEffect(() => { if (!tool) setApart(false) }, [!tool])
+  const showApart = (on: boolean) => { setApart(on); keepPreview() }
+  const clearPreview = () => { live.current.token++; live.current.next = undefined; setPreview(undefined); setBuilding(false); setError('') }
   /** A tool's setting changed: its last exact preview stays shown until the next one (live) replaces it. */
-  const keepPreview = () => setError('')
+  const keepPreview = () => { setBuilding(true); setError('') }
   /** Live previews: one builds at a time and the newest wanted runs next, so none queue up in the engine; the last
    * exact one stays shown while the next builds, and one made stale by a newer request or a change is dropped. */
   const live = useRef<{ running: boolean; token: number; next?: () => Promise<DisplayShape> }>({ running: false, token: 0 })
+  // How long each tool's own previews took: a thread's seconds aren't started on because the shape before was quick.
+  const paces = useRef<Record<string, number>>({})
+  const paceKey = useRef('')
+  const openKey = tool ? [tool.type, 'kind' in tool && tool.kind, 'op' in tool && tool.op].join() : ''
+  if (paceKey.current !== openKey) {
+    paceKey.current = openKey
+    previewPace.ms = paces.current[openKey] ?? 250
+  }
   const livePreview = (run: () => Promise<DisplayShape>) => {
     const state = live.current
     state.token++
     state.next = run
+    setBuilding(true)
     if (state.running) return
     const generation = connection.current
     state.running = true
@@ -454,24 +475,35 @@ export function App() {
         const job = state.next
         state.next = undefined
         const token = state.token
+        const from = performance.now()
+        const latest = () => token === state.token && connection.current === generation
         try {
           const shape = await job()
-          if (token === state.token && connection.current === generation) { setPreview(shape); setError('') }
+          if (latest()) { setPreview(shape); setError('') }
         } catch (failure) {
-          if (token === state.token && connection.current === generation) setError((failure as Error).message)
+          if (latest()) setError((failure as Error).message)
         }
+        if (latest()) setBuilding(false)
+        paces.current[paceKey.current] = previewPace.ms = Math.max(50, Math.min(250, performance.now() - from))
       }
       state.running = false
     })()
   }
 
 
+  /** History's edit of a step, as it would be; with nothing changed, the model as it is. */
+  const previewStep = (editStepId: string, changes: Record<string, string>, always = false) => {
+    if (revision === undefined) return
+    if (always || Object.keys(changes).length) livePreview(() => previewSavedStep(revision, { editStepId, changes }))
+    else clearPreview()
+  }
+
   const showFacePreview = (operation: FaceOperation) => {
     if (revision === undefined) return
     const saved = savedFaceRequest(operation)
     if (saved) {
       // A hole's or text's edit is previewed even unchanged: that says where its handles go.
-      if (Object.keys(saved.changes).length || faceStep?.kind === 'hole' || faceStep?.kind === 'text') livePreview(() => previewSavedStep(revision, saved))
+      previewStep(saved.editStepId, saved.changes, faceStep?.kind === 'hole' || faceStep?.kind === 'text')
     } else if (selected !== undefined) {
       livePreview(() => previewFace(revision, { face: selected, ...operation }))
     }
@@ -653,6 +685,9 @@ export function App() {
   const closeConstruction = () => { closeTool('construction'); setConstructPicks({ faces: [], edges: [], points: [] }); clearPreview() }
   const pickConstructionEdge = (edge: number, point: Vec3) => setConstructPicks((picks) => constructionPhase === 'edges'
     ? { ...picks, edges: [...picks.edges, edge] } : { ...picks, points: [...picks.points, nearestEnd(edge, point)] })
+  const constructionEdit = (values: Record<string, string>): ConstructionEdit => ({ construction: construction!.kind,
+    faces: constructPicks.faces, edges: constructPicks.edges,
+    inputs: construction!.kind === 'plane_through_points' ? { ...values, points: constructPicks.points } : values })
   /** Every real edge of the picked body, or of the only visible one. */
   const pickAllEdges = () => {
     const visible = model?.bodies.flatMap((body, index) => body.visible && !body.empty ? [index] : []) ?? []
@@ -697,6 +732,13 @@ export function App() {
   /** The part Stack puts the others onto, once its face is picked. */
   const targetBody = target === undefined ? undefined : model?.shape.faces[target]?.body
   const shownParts = new Set(model?.shape.faces.map((face) => face.body))
+  /** What the open tool has made and not yet applied: its exact preview, one still being built, or an error in its way. */
+  const made = !tool || makesNothing(tool) || !model ? undefined : error ? 'error'
+    : stackTool ? placement && (stackPrepared?.edit === placement && stackPrepared.revision === revision ? 'ready' : 'building')
+    : tool.type === 'appearance' ? Object.keys(lookDraft).length ? 'ready' : undefined
+    : building && (preview || live.current.running) ? 'building' : preview ? 'ready' : undefined
+  /** Only an error keeps the next tool waiting: otherwise starting one finishes the one before. */
+  const toolStuck = !!tool && made === 'error'
   // Connect joins two parts: those of two clicked faces, the two chosen, or the only two shown.
   const clicked = pickedFaces.map((face) => model?.shape.faces[face]?.body)
   const twoFaces = pickedFaces.length === 2 && clicked[0] !== undefined && clicked[1] !== undefined && clicked[0] !== clicked[1]
@@ -705,7 +747,7 @@ export function App() {
     : chosenShown.length === 2 ? [chosenShown[0], chosenShown[1]]
     : !chosenBodies.length && shownParts.size === 2 ? [...shownParts] as [number, number] : undefined
   // With nothing chosen it opens and asks for the part to move first.
-  const canStack = ready && !blocksStack(tool) && (!stackPick.length ? shownParts.size > 1
+  const canStack = ready && !toolStuck && (!stackPick.length ? shownParts.size > 1
     : stackPick.some((body) => shownParts.has(body)) &&
       (stackPick.length > 1 ? shownParts.size > 1 : [...shownParts].some((body) => body !== stackPick[0])))
   // A face pattern's preview drags as one: the move, along the face's U, V and normal, goes into its offsets.
@@ -721,9 +763,9 @@ export function App() {
       updateTool('arrange', ({ move }) => ({ move: [move[0] + along(u), move[1] + along(v), move[2] + along(n)] }))
     }
   } : undefined
-  const canUseFaceTool = ready && !toolEngaged && !sketchEditor
+  const canUseFaceTool = ready && !toolStuck && !sketchEditor
   /** Why a tool that works on what is shown is dimmed: the engine, or another tool still open; else there's nothing shown. */
-  const waitHint = !model || busy ? 'Wait for the engine' : toolEngaged || sketchEditor ? 'Finish or cancel the open tool first' : undefined
+  const waitHint = !model || busy ? 'Wait for the engine' : toolStuck || sketchEditor ? 'Finish or cancel the open tool first' : undefined
   const showHint = waitHint ?? 'Show a body first'
   const patternBodies = model?.bodies.filter((body) => body.visible && !body.empty).map((body) => body.name) ?? []
   const sketches = model?.steps.filter((step) => !step.undone && step.kind === 'sketch' && step.state === 'ok') ?? []
@@ -1281,7 +1323,7 @@ export function App() {
   /** Why a tool for two or more parts is dimmed: the engine, an open tool, or too few parts. */
   const partsHint = (toolInWay: boolean) => !model || busy ? 'Wait for the engine' : toolInWay ? 'Finish or cancel the open tool first'
     : 'Show two or more parts first'
-  const arrangeHint = partsHint(blocksStack(tool))
+  const arrangeHint = partsHint(toolStuck)
   const combineHint = partsHint(!idle)
   const setHidden = (hiding: number[], hidden: boolean) => {
     if (revision === undefined) return
@@ -1344,7 +1386,7 @@ export function App() {
       hint: 'Show two or more bodies first', run: () => openArrange() },
     stack: { enabled: canStack && !stack, hint: arrangeHint, run: startStack },
     // The two parts found from the selection; else the one chosen first, and the rest are clicked.
-    connect: { enabled: ready && !blocksStack(tool) && (!!connectBodies || shownParts.size > 1), hint: arrangeHint,
+    connect: { enabled: ready && !toolStuck && (!!connectBodies || shownParts.size > 1), hint: arrangeHint,
       run: () => {
         const bodies = connectBodies ?? (chosenShown.length === 1 ? chosenShown : [])
         const faces = twoFaces ? [pickedFaces[0], pickedFaces[1]] : undefined
@@ -1352,7 +1394,7 @@ export function App() {
         setTool({ type: 'connect', bodies, faces })
       } },
     // Opens with fewer chosen, and a click in the view or the list then adds a part or takes it away.
-    lineUp: { enabled: ready && !lineUp && !blocksStack(tool) && shownParts.size > 1, hint: arrangeHint,
+    lineUp: { enabled: ready && !lineUp && !toolStuck && shownParts.size > 1, hint: arrangeHint,
       run: () => { clearPreview(); setDistance(''); setTool({ type: 'lineUp' }) } },
     sketch: { enabled: canUseFaceTool, hint: waitHint, run: () => void openSketch() },
     offsetPlane: { enabled: canUseFaceTool, hint: waitHint, run: () => openFaceTool('offset_plane') },
@@ -1560,6 +1602,36 @@ export function App() {
    * face clicked was one being arranged). */
   const toolActions: BarActions = { ...barActions, arrange: actions.arrange }
 
+  /** Starting a tool finishes the one open: what it shows is applied once it is exact, and then the next opens. With
+   * nothing made yet, it just closes. */
+  const [finishing, setFinishing] = useState<{ then?: CommandId; sent?: boolean }>()
+  if (tool) {
+    for (const id of startsTool) {
+      if (toolActions[id].enabled) toolActions[id] = { ...toolActions[id], run: () => {
+        if (!made) escapeTool()
+        setFinishing({ then: id, sent: !made })
+      } }
+    }
+  }
+  useEffect(() => {
+    if (!finishing || busy) return
+    if (finishing.sent) {
+      setFinishing(undefined)
+      // One that was refused stays open, saying why.
+      if (tool) waitingStep.current = undefined
+      if (tool || !finishing.then) return
+      if (toolActions[finishing.then].enabled) toolActions[finishing.then].run()
+      else setNotice(toolActions[finishing.then].hint ?? '')
+    } else if (made === 'ready') {
+      setFinishing({ ...finishing, sent: true })
+      toolForm()?.requestSubmit()
+    } else if (made === 'building') {
+      // A setting that can't be built is never asked about: then this isn't left waiting to apply the next one that can.
+      const timer = window.setTimeout(() => { if (!live.current.running) setFinishing(undefined) }, 500)
+      return () => window.clearTimeout(timer)
+    } else setFinishing(undefined)
+  }, [finishing, busy, made, tool])
+
   // Whose joints the dots place: the open Clip tool's, or those of the joint History is editing (rails have none).
   const editedStep = editingMove ? model?.steps.find((step) => step.id === editingMove && !step.undone) : undefined
   const spotting = clip && clipPicks.length === 2 ? { spots: clipSpots, set: setClipSpots, history: false, noun: 'joint', key: clipPicks.join() }
@@ -1674,6 +1746,20 @@ export function App() {
     })
   }
   const splitAxis = ['x', 'y', 'z'].indexOf(split.axis)
+  // A new plane, axis or point has no body: it is drawn where it would go.
+  const datumLines = useMemo(() => {
+    const { point, plane, axis } = preview?.datum ?? {}
+    if (!point) return undefined
+    const reach = Math.max(10, ...([0, 1, 2] as const).map((i) => spanOf(i)[1] - spanOf(i)[0])) * 0.6
+    const off = (...by: [Vec3, number][]) => point.map((p, i) => p + by.reduce((sum, [way, n]) => sum + way[i] * n * reach, 0)) as Vec3
+    if (plane) {
+      const [n, u] = [plane.normal, plane.x_axis]
+      const v: Vec3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]]
+      return [[off([u, -1], [v, -1]), off([u, 1], [v, -1]), off([u, 1], [v, 1]), off([u, -1], [v, 1]), off([u, -1], [v, -1])]]
+    }
+    if (axis) return [[off([axis, -1]), off([axis, 1])]]
+    return ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as Vec3[]).map((way) => [off([way, -0.08]), off([way, 0.08])])
+  }, [preview?.datum])
   const splitPlane = bodyTool?.kind === 'split' && !bodyTool.editing && bodyBounds && bodyCentre ? (() => {
     const offset = Number(split.position) || 0
     const normal = [0, 1, 2].map((i) => Number(i === splitAxis)) as Vec3
@@ -2025,6 +2111,12 @@ export function App() {
       waitingStep.current = { id: step.id, repair: false }
       return
     }
+    // What the open tool shows is applied first, as when another tool is started.
+    if (made === 'ready' || made === 'building') {
+      waitingStep.current = { id: step.id, repair: false }
+      setFinishing({})
+      return
+    }
     if (step.kind === 'sketch') {
       void openSketch(step.id)
       return
@@ -2085,7 +2177,7 @@ export function App() {
     waitingStep.current = undefined
     const step = model?.steps.find((entry) => entry.id === waiting.id)
     if (step && (waiting.repair ? !step.undone && step.missingInput : canEdit(step))) (waiting.repair ? repairStepNow : editStepNow).current(step)
-  }, [busy, model])
+  }, [busy, model, !tool])
   // A large model has thousands of faces: their list is made only while it is open (and once per result), since
   // laying thousands of options out again took UPS Atlas's every step tens of milliseconds.
   const [faceListOpen, setFaceListOpen] = useState(false)
@@ -2227,10 +2319,11 @@ export function App() {
               return step?.faceSettings && <StepSettingsPanel key={step.id} kind={step.kind} name={step.name} busy={busy} preset={step.faceSettings}
                 onCancel={() => { closeTool('stepSettings'); clearPreview() }}
                 joint={spotting?.history ? {
-                  anchors: stepSpots, unfit: !!joints && anyUnfit(joints, stepSpots), onPreview: (changes) => livePreview(() => previewSavedStep(revision, { editStepId: step.id, changes })),
+                  anchors: stepSpots, unfit: !!joints && anyUnfit(joints, stepSpots), apart, onApart: showApart,
                   positions: joints && placingView && <JointPositions placing={placingView} note={joints} spots={shownSpots} byHand={stepSpots ? stepSpots.length > 0 : joints.byHand} busy={busy}
                     onChange={(next) => { setStepSpots(next ?? []); keepPreview() }} />
                 } : undefined}
+                onPreview={(changes, always) => previewStep(step.id, changes, always)}
                 onEdit={(changes) => mutate(() => editSavedStep(revision, { editStepId: step.id, changes }))} />
             })()}
             {model && section && revision !== undefined && <SectionReplacePanel key={section.editing ?? 'new'} busy={busy}
@@ -2241,6 +2334,7 @@ export function App() {
                 { sectionReplacement: sectionPicks[0], sectionTarget: sectionPicks[1], inputs }))}
               onApply={(inputs) => mutate(() => applySectionReplace(revision,
                 { sectionReplacement: sectionPicks[0], sectionTarget: sectionPicks[1], inputs }))}
+              onPreviewEdit={(changes) => previewStep(section.editing!, changes)}
               onEdit={(changes) => mutate(() => editSavedStep(revision, { editStepId: section.editing!, changes }))} />}
             {model && arrange && revision !== undefined && (() => {
               const preset = model.steps.find((step) => step.id === arrange.editing && !step.undone)?.faceSettings
@@ -2260,6 +2354,7 @@ export function App() {
                   closeArrange()
                   return next
                 })}
+                onPreviewEdit={(changes) => previewStep(arrange.editing!, changes)}
                 onEdit={(changes) => mutate(() => editSavedStep(revision, { editStepId: arrange.editing!, changes }))} />
             })()}
             {model && construction && revision !== undefined && <ConstructionPanel key={`${construction.kind}:${construction.editing ?? 'new'}`}
@@ -2267,10 +2362,10 @@ export function App() {
               picked={{ faces: constructPicks.faces.length, edges: constructPicks.edges.length, points: constructPicks.points.length }}
               preset={model.steps.find((step) => step.id === construction.editing && !step.undone)?.faceSettings}
               onAxisFrom={(axisFrom) => updateTool('construction', () => ({ axisFrom }))}
-              onClear={() => { setSelected(undefined); setConstructPicks({ faces: [], edges: [], points: [] }) }} onCancel={closeConstruction}
-              onApply={(values) => mutate(() => applyConstruction(revision, { construction: construction.kind,
-                faces: constructPicks.faces, edges: constructPicks.edges,
-                inputs: construction.kind === 'plane_through_points' ? { ...values, points: constructPicks.points } : values }))}
+              onClear={() => { setSelected(undefined); setConstructPicks({ faces: [], edges: [], points: [] }); clearPreview() }} onCancel={closeConstruction}
+              onChange={keepPreview} onPreview={(values) => livePreview(() => previewConstruction(revision, constructionEdit(values)))}
+              onPreviewEdit={(changes) => previewStep(construction.editing!, changes, true)}
+              onApply={(values) => mutate(() => applyConstruction(revision, constructionEdit(values)))}
               onEdit={(changes) => mutate(() => editSavedStep(revision, { editStepId: construction.editing!, changes }))} />}
             {model && tool?.type === 'connect' && <ConnectPanel names={tool.bodies.map((body) => model.bodies[body]?.name ?? '')}
               busy={busy} onChoose={(choice) => chooseJoint(choice, tool.bodies as [number, number],
@@ -2292,7 +2387,7 @@ export function App() {
             {model && clip && revision !== undefined && (() => {
               const request = (inputs: ClipJointEdit['clipJoint']['inputs']) => ({ clipJoint: { faces: [clipPicks[0], clipPicks[1]] as [number, number], inputs } })
               const open = toolOf(tool, 'clip')
-              return <ClipJointPanel key={JSON.stringify(open?.preset ?? null)} preset={open?.preset} busy={busy} fits={clipFits} measured={fitsMeasured}
+              return <ClipJointPanel key={JSON.stringify(open?.preset ?? null)} apart={apart} onApart={showApart} preset={open?.preset} busy={busy} fits={clipFits} measured={fitsMeasured}
                 spots={clipSpots} note={joints} placing={placingView} onSpots={setClipSpots}
                 picked={clipPicks.map((face) => model.shape.faces[face] ? faceLabel(model.shape.faces[face], model.bodies, unit) : 'Face')}
                 onClear={() => { setClipPicks([]); setSelected(undefined); clearPreview() }} onChange={keepPreview} onCancel={closeClip}
@@ -2333,9 +2428,10 @@ export function App() {
               kind={edgeTool.kind} busy={busy} picked={edgePicks.length}
               body={edgePicks.length ? model.bodies[edgeBody(edgePicks[0]) ?? -1]?.name : undefined}
               preset={model.steps.find((step) => step.id === edgeTool.editing && !step.undone)?.faceSettings}
-              onAll={pickAllEdges} onClear={() => setEdgePicks([])} onChange={keepPreview} onCancel={closeEdgeTool}
+              onAll={pickAllEdges} onClear={() => { setEdgePicks([]); clearPreview() }} onChange={keepPreview} onCancel={closeEdgeTool}
               onPreview={(value) => livePreview(() => previewEdgeFinish(revision, { edgeFinish: edgeTool.kind, edges: edgePicks, value }))}
               onApply={(value) => mutate(() => applyEdgeFinish(revision, { edgeFinish: edgeTool.kind, edges: edgePicks, value }))}
+              onPreviewEdit={(changes) => previewStep(edgeTool.editing!, changes)}
               onEdit={(changes) => mutate(() => editSavedStep(revision, { editStepId: edgeTool.editing!, changes }))} />}
             {model && bodyTool && revision !== undefined && <BodyOperationPanel key={`${bodyTool.kind}:${bodyTool.editing ?? 'new'}`}
               kind={bodyTool.kind} bodies={model.bodies} body={transformBody} busy={busy} centre={bodyCentre}
@@ -2347,6 +2443,7 @@ export function App() {
               onBody={(body) => { clearPreview(); setTransformBody(body) }} onChange={keepPreview} onCancel={closeBodyTool}
               onPreview={(edit) => livePreview(() => previewBodyOperation(revision, edit))}
               onApply={(edit) => mutate(() => applyBodyOperation(revision, edit))}
+              onPreviewEdit={(changes) => previewStep(bodyTool.editing!, changes)}
               onEdit={(changes) => mutate(() => editSavedStep(revision, { editStepId: bodyTool.editing!, changes }))} />}
             {shapePanel && revision !== undefined && <ShapePanel key={editingShape ?? 'new'} busy={busy} saved={savedShape}
               profiles={preferences.shapeProfiles}
@@ -2457,12 +2554,16 @@ export function App() {
             shape={model?.shape} shown={lettersAhead ? undefined : preview} letters={letters} dimensions={dimensions} selected={stackTool ? preview?.contact ?? stackTool.contact : lettersAhead ? undefined : selected} frame={frame}
             modes={modes} looks={looks} look={look} parallel={preferences.parallel} showGrid={preferences.grid} mouse={effectiveMouse(preferences.mouse)}
             fitBodies={fitting && fitting.frame === frame ? fitting.bodies : undefined} xrayOpacity={views.opacity}
-            corner={modes.includes('xray') || jointView || sectionView ? <div className="flex flex-wrap gap-2">
+            corner={made || modes.includes('xray') || jointView || sectionView ? <div className="flex flex-wrap items-end gap-2 *:pointer-events-auto">
               {sectionView && <SectionBar section={sectionView} span={spanOf(sectionView.axis)} onClose={() => setSectionView(undefined)}
                 onChange={(next) => setSectionView(next.axis === sectionView.axis ? next
                   : { ...next, at: (spanOf(next.axis)[0] + spanOf(next.axis)[1]) / 2 })} />}
               {(modes.includes('xray') || jointView) && <ViewCorner views={views} onChange={setViews} xray={modes.includes('xray')}
                 joint={jointView && joint ? { mode: jointView.mode, onChange: (view) => updateTool(joint.type, () => ({ view })) } : undefined} />}
+              {made && <PreviewBar state={made === 'ready' && joints && spotting?.noun === 'joint' && anyUnfit(joints, spotting.spots) ? 'error' : made} name={openToolName} busy={busy} onApply={() => setFinishing({})} onCancel={escapeTool}
+                apart={(clip && clipPicks.length === 2) || spotting?.history ? apart : undefined} onApart={showApart}
+                xray={(jointView?.mode ?? views.all) === 'xray'}
+                onXray={() => joint && jointView ? updateTool(joint.type, () => ({ view: jointView.mode === 'xray' ? 'solid' : 'xray' })) : actions.toggleXray.run()} />}
             </div> : undefined}
             section={sectionView}
             readViewFrame={readViewFrame}
@@ -2473,7 +2574,7 @@ export function App() {
               toMm: (value) => value / displayLength(1, unit),
               onCommit: (transform) => mutate(() => applyTransform(revision, { body: transformBody, transform }))
             } : arrangeDrag ?? stackDrag ?? partsDrag}
-            outline={arrange ? preview?.arrangement?.boundary : stackGuides?.lines ?? dimensionLines}
+            outline={arrange ? preview?.arrangement?.boundary : stackGuides?.lines ?? datumLines ?? dimensionLines}
             labels={stackGuides?.labels}
             marked={arrange ? preview?.arrangement?.marked : undefined}
             canPull={canPullFace}
@@ -2532,6 +2633,8 @@ export function App() {
             roles={combining ? { kept: transformBody, tools: (bodyTool.tools ?? []).filter((tool) => tool !== transformBody), operation: bodyTool.operation ?? 'join' }
               // A joint's two parts in two colours: the first tinted, the second drawn green.
               : connected ? { kept: connected[0], tools: [connected[1]], operation: 'join' } : undefined}
+            // A click on empty space finishes the open tool, as Enter does; one with an error stays, to be put right.
+            onFinish={ready && made && !pickingLever && arrange?.role !== 'target' ? () => { if (made !== 'error') setFinishing({}) } : undefined}
             onSelect={(face, point, adding) => {
               if (shapePanel && pickingLever && ready && face !== undefined) return fitLever(face)
               if (!ready || shapePanel || sketchTool) return

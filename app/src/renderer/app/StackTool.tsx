@@ -102,7 +102,7 @@ const listed = (names: string[]) => names.length <= 2 ? names.join(' and ') : `$
 function NumberText({ value, onChange }: { value: number; onChange: (value: number) => void }) {
   const [text, setText] = useState(String(value))
   useEffect(() => setText((now) => Number(now) === value && now.trim() !== '' ? now : String(value)), [value])
-  return <input type="number" step="any" className={`${inputCls} w-full`} value={text}
+  return <input type="number" step="any" form="stack-place" className={`${inputCls} w-full`} value={text}
     onChange={(e) => {
       setText(e.target.value)
       const next = Number(e.target.value)
@@ -223,10 +223,10 @@ export function StackPanel({ faces, names, moving, target, onTarget, contact, ch
         <label className="flex items-center gap-2"><input type="checkbox" checked={settings.flip}
           onChange={(e) => onSettings({ ...settings, flip: e.target.checked })} />Flip</label>
       </More>
-      <div className="panel-actions flex gap-2">
-        <Btn size="sm" variant="primary" disabled={!canPlace} onClick={onPlace}>Place</Btn>
-        <Btn size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
-      </div>
+      <form id="stack-place" className="panel-actions flex gap-2" onSubmit={(event) => { event.preventDefault(); if (canPlace) onPlace() }}>
+        <Btn type="submit" size="sm" variant="primary" disabled={!canPlace}>Place</Btn>
+        <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>
+      </form>
     </section>
   )
 }

@@ -1,5 +1,5 @@
 import { Camera, X } from 'lucide-react'
-import { IconBtn, Menu, MenuCheck, MenuContent, MenuItem, MenuLabel, MenuSep, MenuTrigger, Segmented } from '../ui'
+import { Btn, cx, IconBtn, Menu, MenuCheck, MenuContent, MenuItem, MenuLabel, MenuSep, MenuTrigger, Segmented } from '../ui'
 import type { ViewMode, Views } from '../viewport/display'
 import { commands, type CommandActions, type CommandId } from './commands'
 
@@ -40,6 +40,35 @@ export function ViewCorner({ views, onChange, xray, joint }: {
         <input type="range" aria-label="X-ray opacity" className="w-24 accent-accent" min={0.05} max={0.9} step={0.05} value={views.opacity}
           onChange={(event) => onChange({ ...views, opacity: Number(event.target.value) })} />
       </label>}
+    </div>
+  )
+}
+
+/** One way to finish, the same for every tool: what its preview is doing, the parts pulled apart or seen through, and
+ * Apply or Cancel without leaving the view. Enter and a click on empty space apply too; Escape cancels. */
+export function PreviewBar({ state, name, busy, apart, onApart, xray, onXray, onApply, onCancel }: {
+  state: 'building' | 'ready' | 'error'
+  name: string
+  busy: boolean
+  /** Two joined parts, shown pulled apart or together. */
+  apart?: boolean
+  onApart: (apart: boolean) => void
+  xray: boolean
+  onXray: () => void
+  onApply: () => void
+  onCancel: () => void
+}) {
+  return (
+    <div role="toolbar" aria-label="Preview" data-state={state} className="mx-auto flex max-w-full items-center gap-1.5 rounded-xl border border-border bg-elev/95 p-1 pl-2.5 text-xs shadow-lg backdrop-blur">
+      <span aria-live="polite" className="flex items-center gap-1.5 text-text-2">
+        <span aria-hidden="true" className={cx('size-2 rounded-full', state === 'ready' ? 'bg-accent' : state === 'error' ? 'bg-danger' : 'animate-pulse bg-text-3')} />
+        {state === 'error' ? 'See the note in the panel' : `${name} preview${state === 'building' ? '…' : ''}`}
+      </span>
+      {apart !== undefined && <Btn type="button" size="sm" variant={apart ? 'soft' : 'ghost'} aria-pressed={apart} title="Pull the parts apart to see how they fit"
+        onClick={() => onApart(!apart)}>Apart</Btn>}
+      <Btn type="button" size="sm" variant={xray ? 'soft' : 'ghost'} aria-pressed={xray} title="See through the parts" onClick={onXray}>X-ray</Btn>
+      <Btn type="button" size="sm" variant="primary" aria-label="Apply preview" title="Enter, or a click on empty space" disabled={busy || state !== 'ready'} onClick={onApply}>Apply</Btn>
+      <Btn type="button" size="sm" aria-label="Cancel preview" title="Escape" disabled={busy} onClick={onCancel}>Cancel</Btn>
     </div>
   )
 }

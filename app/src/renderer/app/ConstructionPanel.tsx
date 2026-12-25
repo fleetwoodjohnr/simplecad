@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ConstructionEdit } from '@/shared/engine-protocol'
-import { Btn, Segmented, inputCls } from '../ui'
+import { Btn, Segmented, inputCls, useLivePreview } from '../ui'
 
 export type Construction = ConstructionEdit['construction']
 export type AxisFrom = 'edge' | 'face'
@@ -42,14 +42,19 @@ interface Props {
   onClear: () => void
   onApply: (inputs: Record<string, string>) => void
   onEdit: (changes: Record<string, string>) => void
+  onPreview: (inputs: Record<string, string>) => void
+  onPreviewEdit: (changes: Record<string, string>) => void
+  onChange: () => void
   onCancel: () => void
 }
 
-export function ConstructionPanel({ kind, busy, picked, axisFrom, preset, onAxisFrom, onClear, onApply, onEdit, onCancel }: Props) {
+export function ConstructionPanel({ kind, busy, picked, axisFrom, preset, onAxisFrom, onClear, onApply, onEdit, onPreview, onPreviewEdit, onChange, onCancel }: Props) {
   const [values, setValues] = useState<Record<string, string>>({ ...settings[kind], ...preset })
   const need = needs(kind, axisFrom)
   const complete = picked.faces >= need.faces && picked.edges >= need.edges && picked.points >= need.points
   const valid = Object.values(values).every((value) => value.trim()) && (!!preset || complete)
+  const changes = () => Object.fromEntries(Object.entries(values).filter(([key, value]) => preset![key] !== value))
+  useLivePreview(JSON.stringify([values, picked, axisFrom]), valid && !busy, () => preset ? onPreviewEdit(changes()) : onPreview(values))
   const progress = (['faces', 'edges', 'points'] as const).filter((key) => need[key])
     .map((key) => `${Math.min(picked[key], need[key])} of ${need[key]} ${key === 'points' ? 'corners' : key}`).join(' · ')
   return (
@@ -57,10 +62,8 @@ export function ConstructionPanel({ kind, busy, picked, axisFrom, preset, onAxis
       event.preventDefault()
       if (!valid || busy) return
       if (!preset) onApply(values)
-      else {
-        const changes = Object.fromEntries(Object.entries(values).filter(([key, value]) => preset[key] !== value))
-        if (Object.keys(changes).length) onEdit(changes)
-      }
+      else if (Object.keys(changes()).length) onEdit(changes())
+      else onCancel()
     }}>
       {!preset && kind === 'construction_axis' && <div className="grid gap-1">From
         <Segmented label="Axis from" value={axisFrom} onChange={(next) => { onAxisFrom(next); onClear() }}
@@ -74,7 +77,7 @@ export function ConstructionPanel({ kind, busy, picked, axisFrom, preset, onAxis
       </>}
       {Object.keys(values).map((key) => <label key={key} className="grid gap-1">{labels[key]}
         <input className={inputCls} value={values[key]} maxLength={255} disabled={busy}
-          onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} />
+          onChange={(event) => { setValues((current) => ({ ...current, [key]: event.target.value })); onChange() }} />
       </label>)}
       <div className="panel-actions flex gap-1">
         <Btn type="submit" size="sm" variant="primary" disabled={!valid || busy}>Apply</Btn>

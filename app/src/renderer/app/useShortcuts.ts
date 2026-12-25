@@ -2,6 +2,12 @@ import { useEffect, useRef } from 'react'
 import { safeInField } from '@/shared/controls'
 import { COMMAND_IDS, isGlobalCommand, matchesShortcut, type CommandActions, type CommandId } from './commands'
 
+/** The open tool's form. Fit & Clearance can stand open beside it, and has one of its own. */
+export const toolForm = () => {
+  const forms = [...document.querySelectorAll<HTMLFormElement>('[data-tool-panel] form')]
+  return forms.find((form) => form.ariaLabel !== 'Fit & Clearance') ?? forms[0]
+}
+
 /** The window's keys: Escape to close the open tool, Enter to apply it, and each command's shortcut, as set (`shortcuts`
  * has the shortcut of every command, empty where it has none). A shortcut works as a person types in a field only for the
  * global commands (open, save, command search); the rest are for the view. */
@@ -45,7 +51,7 @@ export function useShortcuts(props: {
       if (key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !typing &&
         // A segmented choice is a radio: Enter there applies, as it submits a form from a native radio.
         !(event.target instanceof HTMLElement && event.target.matches('button:not([role="radio"]), a, [role="menuitem"], summary'))) {
-        const form = document.querySelector<HTMLFormElement>('[data-tool-panel] form')
+        const form = toolForm()
         if (form) {
           event.preventDefault()
           form.requestSubmit()

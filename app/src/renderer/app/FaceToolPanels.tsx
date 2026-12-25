@@ -56,18 +56,22 @@ export function FaceToolPanels({ tool, editing, busy, model, selected, holePosit
     {tool === 'vent_cut' && <VentPanel key={editing ?? 'new'} busy={busy}
       planar={saved || (selected !== undefined && !!model?.shape.faces[selected]?.planar)}
       preset={preset} onChange={onChange} onCancel={onCancel}
+      at={String(selected)} onPreview={(settings) => onPreview({ faceOperation: 'vent_cut', settings })}
       onApply={(settings) => onApply({ faceOperation: 'vent_cut', settings })} />}
     {tool === 'resize_round' && <ResizePanel key={editing ?? 'new'} busy={busy}
       planar={saved || selected !== undefined}
       preset={preset} onChange={onChange} onCancel={onCancel}
+      at={String(selected)} onPreview={(settings) => onPreview({ faceOperation: 'resize_round', settings })}
       onApply={(settings) => onApply({ faceOperation: 'resize_round', settings })} />}
     {tool === 'shell' && <ShellPanel key={editing ?? 'new'} busy={busy}
       planar={saved || selected !== undefined}
       preset={preset} onChange={onChange} onCancel={onCancel}
+      at={String(selected)} onPreview={(settings) => onPreview({ faceOperation: 'shell', settings })}
       onApply={(settings) => onApply({ faceOperation: 'shell', settings })} />}
     {tool === 'offset_plane' && <OffsetPlanePanel key={editing ?? 'new'} busy={busy}
       planar={saved || (selected !== undefined && !!model?.shape.faces[selected]?.planar)}
       preset={preset} onChange={onChange} onCancel={onCancel}
+      at={String(selected)} onPreview={(settings) => onPreview({ faceOperation: 'offset_plane', settings })}
       onApply={(settings) => onApply({ faceOperation: 'offset_plane', settings })} />}
     {tool === 'face_texture' && <TexturePanel key={editing ?? 'new'} busy={busy} at={String(selected)} preset={preset}
       selected={saved || selected !== undefined}

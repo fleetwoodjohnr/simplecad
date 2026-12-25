@@ -41,22 +41,24 @@ interface Props {
   onCancel: () => void
   /** A joint step is previewed as it's edited, its spots rated; `anchors` is where they were moved to here ([] for the
    * automatic layout; absent as saved), `positions` the list of them. */
-  joint?: { anchors?: Spots; positions?: ReactNode; unfit: boolean; onPreview: (changes: Record<string, string>) => void }
+  joint?: { anchors?: Spots; positions?: ReactNode; unfit: boolean; apart: boolean; onApart: (apart: boolean) => void }
+  /** `always`: shown even as saved. */
+  onPreview: (changes: Record<string, string>, always: boolean) => void
 }
 
 /** Edits a saved step's settings in place as one undoable step; what else it was made with stays. */
-export function StepSettingsPanel({ kind, name, busy, preset, onEdit, onCancel, joint }: Props) {
+export function StepSettingsPanel({ kind, name, busy, preset, onEdit, onPreview, onCancel, joint }: Props) {
   const options = { ...choices, ...choicesFor[kind ?? ''] }
   const [values, setValues] = useState(preset)
-  const [apart, setApart] = useState(false)
+  const apart = !!joint?.apart
   const changes = {
     ...Object.fromEntries(Object.entries(values).filter(([key, value]) => preset[key] !== value)),
     ...(joint?.anchors ? { anchors: JSON.stringify(joint.anchors) } : {})
   }
   const filled = Object.values(values).every((value) => value.trim())
   const valid = filled && Object.keys(changes).length > 0 && !joint?.unfit
-  const preview = () => joint?.onPreview({ ...changes, ...(apart ? { apart: 'true' } : {}) })
-  useLivePreview(JSON.stringify([changes, apart]), !!joint && filled && !busy, preview)
+  const preview = () => onPreview({ ...changes, ...(apart ? { apart: 'true' } : {}) }, !!joint)
+  useLivePreview(JSON.stringify([changes, apart]), filled && !busy, preview)
   // A dragged joint is rated as it moves.
   const latest = useRef(() => {})
   latest.current = () => { if (joint?.anchors && filled && !busy) preview() }
@@ -64,7 +66,9 @@ export function StepSettingsPanel({ kind, name, busy, preset, onEdit, onCancel, 
   return (
     <form aria-label={name} className="grid shrink-0 gap-2 text-xs" onSubmit={(event) => {
       event.preventDefault()
-      if (valid && !busy) onEdit(changes)
+      if (busy) return
+      if (valid) onEdit(changes)
+      else if (!Object.keys(changes).length) onCancel()
     }}>
       <div className="font-semibold">Edit {name}</div>
       {Object.keys(preset).map((key) => {
@@ -84,7 +88,7 @@ export function StepSettingsPanel({ kind, name, busy, preset, onEdit, onCancel, 
       })}
       {joint?.positions}
       {joint && <label className="flex items-center gap-2">
-        <input type="checkbox" checked={apart} disabled={busy} onChange={(event) => setApart(event.target.checked)} />Show the parts apart</label>}
+        <input type="checkbox" checked={apart} disabled={busy} onChange={(event) => joint.onApart(event.target.checked)} />Show the parts apart</label>}
       <div className="panel-actions flex gap-1">
         <Btn type="submit" size="sm" variant="primary" disabled={!valid || busy}>Apply</Btn>
         <Btn type="button" size="sm" disabled={busy} onClick={onCancel}>Cancel</Btn>

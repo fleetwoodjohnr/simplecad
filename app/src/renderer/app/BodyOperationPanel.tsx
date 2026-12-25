@@ -54,6 +54,7 @@ interface Props {
   onPreview: (edit: BodyOperationEdit) => void
   onApply: (edit: BodyOperationEdit) => void
   onEdit: (changes: Record<string, string>) => void
+  onPreviewEdit: (changes: Record<string, string>) => void
   onCancel: () => void
 }
 
@@ -69,7 +70,7 @@ function combineSentence(operation: string, body: number | undefined, tools: num
   return `Keeping where ${kept} and ${list} overlap.`
 }
 
-export function BodyOperationPanel({ kind, bodies, body, centre, busy, preset, tools: chosen, onTools, operation, onOperation, split, onBody, onChange, onPreview, onApply, onEdit, onCancel }: Props) {
+export function BodyOperationPanel({ kind, bodies, body, centre, busy, preset, tools: chosen, onTools, operation, onOperation, split, onBody, onChange, onPreview, onApply, onEdit, onPreviewEdit, onCancel }: Props) {
   // A saved step shows its own settings only: a default it never had would be saved over what it does.
   const [own, setValues] = useState<Record<string, string>>({ ...(preset ? {} : defaults[kind]), ...(operation ? { operation } : {}), ...preset })
   const [ownAxis, setAxis] = useState<Axis>(kind === 'mirror' ? 'x' : 'z')
@@ -102,13 +103,15 @@ export function BodyOperationPanel({ kind, bodies, body, centre, busy, preset, t
     if (!valid || busy) return
     if (preset) {
       const changes = Object.fromEntries(Object.entries(values).filter(([key, value]) => preset[key] !== value))
-      if (Object.keys(changes).length) onEdit(changes)
+      if (!commit) onPreviewEdit(changes)
+      else if (Object.keys(changes).length) onEdit(changes)
+      else onCancel()
       return
     }
     ;(commit ? onApply : onPreview)(edit())
   }
 
-  useLivePreview(valid ? JSON.stringify(edit()) : '', valid && !busy && !preset, () => submit(false))
+  useLivePreview(valid ? JSON.stringify(edit()) : '', valid && !busy, () => submit(false))
   // Which part: asked first when none is chosen, and kept under More… when one is.
   const bodyField = <label className="grid gap-1">Body
     <select className={inputCls} disabled={busy} value={body ?? ''}

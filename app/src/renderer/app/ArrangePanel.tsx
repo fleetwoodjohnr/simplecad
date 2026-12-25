@@ -96,13 +96,14 @@ interface Props {
   /** The pattern a new arrangement starts with (a Grid from the selection bar, waiting for its face). */
   pattern?: Settings['pattern']
   onEdit: (changes: Record<string, string>) => void
+  onPreviewEdit: (changes: Record<string, string>) => void
   onCancel: () => void
 }
 
 /** Several bodies laid out without fusing or renaming any: in a row where they are, or in a pattern on a face or the
  * build plate, as SimpleCAD 0.4's Arrange panel lays them. */
 export function ArrangePanel({ busy, names, preset, pattern, target, plate, role, contacts, edges, note, move, onRole, onPlate, onReset,
-  onChange, onPreview, onApply, onEdit, onCancel }: Props) {
+  onChange, onPreview, onApply, onEdit, onPreviewEdit, onCancel }: Props) {
   const [settings, setSettings] = useState<Settings>(() => preset ? recorded(preset) : { ...DEFAULTS, ...(pattern ? { pattern } : {}) })
   const s = settings
   const set = (next: Partial<Settings>) => { setSettings((current) => ({ ...current, ...next })); onChange() }
@@ -113,7 +114,12 @@ export function ArrangePanel({ busy, names, preset, pattern, target, plate, role
   const valid = row ? !!s.row_gap.trim() && (editingRow || names.length >= enough)
     : names.length >= 1 && onFace && !!s.gap.trim() && !!s.margin.trim()
   const inputs = (): ArrangeEdit['inputs'] => row ? { mode: s.mode, axis: s.axis, gap: s.row_gap } : patternInputs(s, move)
-  useLivePreview(JSON.stringify([inputs(), names, target, plate, contacts, edges]), valid && !busy && !editingRow && !role, () => onPreview(inputs()))
+  const rowChanges = () => {
+    const saved = recorded(preset!)
+    return Object.fromEntries(([['mode', s.mode], ['axis', s.axis], ['gap', s.row_gap]] as const)
+      .filter(([key, value]) => (key === 'gap' ? saved.row_gap : saved[key]) !== value))
+  }
+  useLivePreview(JSON.stringify([inputs(), names, target, plate, contacts, edges]), valid && !busy && !role, () => editingRow ? onPreviewEdit(rowChanges()) : onPreview(inputs()))
   const choose = (pattern: Settings['pattern']) => {
     set({ pattern })
     if (pattern !== 'row' && !onFace) onRole('target')
@@ -154,10 +160,9 @@ export function ArrangePanel({ busy, names, preset, pattern, target, plate, role
       event.preventDefault()
       if (!valid || busy) return
       if (editingRow) {
-        const saved = recorded(preset!)
-        const changes = Object.fromEntries(([['mode', s.mode], ['axis', s.axis], ['gap', s.row_gap]] as const)
-          .filter(([key, value]) => (key === 'gap' ? saved.row_gap : saved[key]) !== value))
+        const changes = rowChanges()
         if (Object.keys(changes).length) onEdit(changes)
+        else onCancel()
       } else onApply(inputs())
     }}>
       {(!preset || !row) && <p role="status" aria-label="Arranged bodies">

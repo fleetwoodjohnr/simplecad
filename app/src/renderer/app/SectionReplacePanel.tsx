@@ -22,17 +22,19 @@ interface Props {
   onPreview: (settings: Settings) => void
   onApply: (settings: Settings) => void
   onEdit: (changes: Record<string, string>) => void
+  onPreviewEdit: (changes: Record<string, string>) => void
   onCancel: () => void
 }
 
-export function SectionReplacePanel({ busy, picked, preset, onClear, onChange, onPreview, onApply, onEdit, onCancel }: Props) {
+export function SectionReplacePanel({ busy, picked, preset, onClear, onChange, onPreview, onApply, onEdit, onPreviewEdit, onCancel }: Props) {
   const [settings, setSettings] = useState<Settings>({
     moving_anchor: 'center', target_anchor: 'center', u: preset?.u ?? '0', v: preset?.v ?? '0',
     boundary: preset?.boundary ?? '0.5 mm', setback: preset?.setback ?? '0'
   })
   const set = (next: Partial<Settings>) => { setSettings((current) => ({ ...current, ...next })); onChange() }
   const valid = fields.every(([key]) => settings[key].trim()) && (!!preset || picked.length === 2)
-  useLivePreview(JSON.stringify([settings, picked]), valid && !preset && !busy, () => onPreview(settings))
+  const changes = () => Object.fromEntries(fields.flatMap(([key]) => preset![key] !== settings[key] ? [[key, settings[key]]] : []))
+  useLivePreview(JSON.stringify([settings, picked]), valid && !busy, () => preset ? onPreviewEdit(changes()) : onPreview(settings))
   const anchor = (key: 'moving_anchor' | 'target_anchor', label: string) => <label className="grid gap-1">{label}
     <select className={inputCls} value={settings[key]} disabled={busy} onChange={(event) => set({ [key]: event.target.value as Anchor })}>
       {ANCHORS.map((value) => <option key={value} value={value}>{anchorLabels[value]}</option>)}
@@ -49,10 +51,8 @@ export function SectionReplacePanel({ busy, picked, preset, onClear, onChange, o
       event.preventDefault()
       if (!valid || busy) return
       if (!preset) onApply(settings)
-      else {
-        const changes = Object.fromEntries(fields.flatMap(([key]) => preset[key] !== settings[key] ? [[key, settings[key]]] : []))
-        if (Object.keys(changes).length) onEdit(changes)
-      }
+      else if (Object.keys(changes()).length) onEdit(changes())
+      else onCancel()
     }}>
       {!preset && <>
         <p role="status" aria-label="Section picks">

@@ -559,6 +559,7 @@ pub struct Step {
     pub matching_thread: Option<HashMap<String, String>>,
     pub construction_plane: Option<HashMap<String, Vec<f64>>>,
     pub reference_point: Option<Vec<f64>>,
+    pub reference_axis: Option<Vec<f64>>,
 }
 
 #[napi(object, object_from_js = false)]
@@ -1663,6 +1664,7 @@ impl Project {
                 matching_thread: step.matching_thread,
                 construction_plane: step.construction_plane,
                 reference_point: step.reference_point,
+                reference_axis: step.reference_axis,
             })
             .collect()
     }

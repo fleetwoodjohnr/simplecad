@@ -387,13 +387,17 @@ export function ColorGrid({ onPick, onClear, clearLabel = 'Automatic', value }: 
   )
 }
 
+/** How long a setting must rest before its preview is asked for: as long as the open tool's last one took, so quick builds
+ * show at once and slow ones aren't asked for at every key. */
+export const previewPace = { ms: 250 }
+
 /** Live preview, as 0.2.0's tools did: `run` once the inputs (`key`) have been still for a moment and are valid. */
-export function useLivePreview(key: string, enabled: boolean, run: () => void, pause = 250) {
+export function useLivePreview(key: string, enabled: boolean, run: () => void, pause?: number) {
   const latest = useRef(run)
   latest.current = run
   useEffect(() => {
     if (!enabled) return
-    const timer = setTimeout(() => latest.current(), pause)
+    const timer = setTimeout(() => latest.current(), pause ?? previewPace.ms)
     return () => clearTimeout(timer)
   }, [key, enabled, pause])
 }

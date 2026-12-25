@@ -84,5 +84,5 @@ export const keptOnRestart = among('sketchSolid', 'matchingPart', 'hinge', 'clip
 export const leavesIdle = among('draft', 'stepSettings')
 /** A typed pull waits while one of these is open. */
 export const blocksPull = among('stack', 'shape', 'face', 'transform', 'measure')
-/** Stack & Place is offered over every tool but these. */
-export const blocksStack = among('shape', 'face', 'transform', 'measure')
+/** These only look, or change the model at a click: they have nothing waiting to be applied. */
+export const makesNothing = among('lineUp', 'measure', 'connect')

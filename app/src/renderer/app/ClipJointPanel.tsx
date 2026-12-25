@@ -35,6 +35,9 @@ const pushOnly = new Set(['size', 'retention', 'material', 'spacing'])
 const screwUnused = new Set(['size', 'retention', 'material', 'clearance_preset', 'clearance', 'depth_clearance', 'lead_in'])
 
 interface Props {
+  /** The preview shows the two parts pulled apart. */
+  apart: boolean
+  onApart: (apart: boolean) => void
   /** The settings a joint chosen in Connect starts with. */
   preset?: Partial<Inputs>
   busy: boolean
@@ -60,10 +63,9 @@ interface Props {
 
 /** Two parts held together where they meet: printed connectors in paired sockets, snap tabs or keys on one part in
  * pockets cut into the other, or rails on one part sliding in channels on the other. */
-export function ClipJointPanel({ preset, busy, picked, fits, measured, spots, note, placing, onSpots, onClear, onChange, onPreview, onApply, onCancel }: Props) {
+export function ClipJointPanel({ apart, onApart, preset, busy, picked, fits, measured, spots, note, placing, onSpots, onClear, onChange, onPreview, onApply, onCancel }: Props) {
   const [inputs, setInputs] = useState<Inputs>(() => ({ ...defaultClipJoint, ...preset }))
   const [slide, setSlide] = useState(defaultSlide)
-  const [apart, setApart] = useState(false)
   const sliding = (SLIDE_STYLES as readonly string[]).includes(inputs.style)
   const set = (change: Partial<Inputs>) => {
     setInputs((current) => {
@@ -116,7 +118,7 @@ export function ClipJointPanel({ preset, busy, picked, fits, measured, spots, no
         <JointPositions placing={placing} onCount={spots ? undefined : (count) => set({ count })} note={note} spots={spots ?? note.spots.map((spot) => spot.uv)} byHand={!!spots} busy={busy}
           onChange={(next) => { onSpots(next); onChange() }} />
         <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={apart} disabled={busy} onChange={(event) => { setApart(event.target.checked); onChange() }} />
+          <input type="checkbox" checked={apart} disabled={busy} onChange={(event) => { onApart(event.target.checked) }} />
           Show the parts apart
         </label>
       </>}
@@ -226,7 +228,7 @@ export function ClipJointPanel({ preset, busy, picked, fits, measured, spots, no
         Bring the parts together
       </label>
       {sliding && <label className="flex items-center gap-1.5">
-        <input type="checkbox" checked={apart} disabled={busy} onChange={(event) => { setApart(event.target.checked); onChange() }} />
+        <input type="checkbox" checked={apart} disabled={busy} onChange={(event) => { onApart(event.target.checked) }} />
         Preview the first part slid out
       </label>}
       </More>

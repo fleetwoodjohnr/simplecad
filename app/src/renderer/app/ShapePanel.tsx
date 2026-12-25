@@ -175,9 +175,7 @@ export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfi
     run({ shapeKind: kind, values: { ...values, x: at[0], y: at[1], z: at[2] }, turn: { axis: placedFit.axis, angle: placedFit.angle } })
   }
 
-  // An edit previews as it is typed; a new shape shows once created.
-  // A fitted one previews on its switch.
-  useLivePreview(JSON.stringify([kind, edits, placedFit]), (!!saved || !!placedFit) && !busy && hasChanges, () => submit(false))
+  useLivePreview(JSON.stringify([kind, edits, placedFit]), !busy && hasChanges, () => submit(false))
   return <form aria-label={saved ? `Edit ${saved.name}` : 'Create shape'} className="grid shrink-0 gap-2 text-xs"
     onSubmit={(event) => { event.preventDefault(); submit(true) }}>
     {!saved && <div role="radiogroup" aria-label="Shape type" className="grid grid-cols-3 gap-1">

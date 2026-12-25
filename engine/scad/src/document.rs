@@ -43,6 +43,8 @@ pub struct StepSummary {
     pub construction_plane: Option<HashMap<String, Vec<f64>>>,
     /// A construction plane's, axis's or point's own point, to snap to.
     pub reference_point: Option<Vec<f64>>,
+    /// A construction axis's direction.
+    pub reference_axis: Option<Vec<f64>>,
 }
 
 pub struct MissingInput {
@@ -690,6 +692,8 @@ impl Model {
                             .map(|key| Some((key.into(), triple(&output["data"][key])?)))
                             .collect()
                     });
+                let reference_axis =
+                    datum.and_then(|output| triple(&output["data"]["direction"]));
                 let reference_point = datum.and_then(|output| {
                     triple(&output["data"]["position"]).or_else(|| triple(&output["data"]["origin"]))
                 });
@@ -728,6 +732,7 @@ impl Model {
                     matching_thread: (state == "ok").then(|| Self::matching_thread(f)).flatten(),
                     construction_plane,
                     reference_point,
+                    reference_axis,
                 }
             })
             .collect()

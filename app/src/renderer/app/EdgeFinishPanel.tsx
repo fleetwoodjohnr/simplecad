@@ -24,20 +24,23 @@ interface Props {
   onPreview: (value: string) => void
   onApply: (value: string) => void
   onEdit: (changes: Record<string, string>) => void
+  onPreviewEdit: (changes: Record<string, string>) => void
   onCancel: () => void
 }
 
-export function EdgeFinishPanel({ kind, busy, picked, body, preset, at, onAll, onClear, onChange, onPreview, onApply, onEdit, onCancel }: Props) {
+export function EdgeFinishPanel({ kind, busy, picked, body, preset, at, onAll, onClear, onChange, onPreview, onApply, onEdit, onPreviewEdit, onCancel }: Props) {
   const { name, key, label, initial } = fields[kind]
   const [value, setValue] = useState(preset?.[key] ?? initial)
   const valid = !!value.trim() && (!!preset || picked > 0)
-  useLivePreview(`${value}:${at}`, valid && !preset && !busy, () => onPreview(value))
+  useLivePreview(`${value}:${at}`, valid && !busy,
+    () => preset ? onPreviewEdit(value === preset[key] ? {} : { [key]: value }) : onPreview(value))
   return (
     <form aria-label={name} className="grid shrink-0 gap-2 text-xs" onSubmit={(event) => {
       event.preventDefault()
       if (!valid || busy) return
       if (!preset) onApply(value)
       else if (value !== preset[key]) onEdit({ [key]: value })
+      else onCancel()
     }}>
       {!preset && <>
         <p role="status" aria-label="Picked edges">

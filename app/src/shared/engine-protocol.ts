@@ -44,6 +44,8 @@ export interface DisplayShape extends MeshData {
   joints?: JointNote
   /** A preview of a hole in a round side: where it goes, and how that rates. */
   round?: RoundNote
+  /** A preview of a construction plane, axis or point, which has no body to show. */
+  datum?: { plane?: SketchPlane; axis?: Vec3; point?: Vec3 }
   /** A preview of text: where it goes and its flat letters. */
   text?: TextNote
 }
@@ -463,6 +465,8 @@ export interface StepInfo {
   constructionPlane?: SketchPlane
   /** A construction plane's, axis's or point's own point, to snap to. */
   referencePoint?: Vec3
+  /** A construction axis's direction. */
+  referenceAxis?: Vec3
   /** Undone in this session; redo brings it back. */
   undone: boolean
 }
@@ -527,7 +531,7 @@ export type RendererCommand =
   | { op: 'health'; revision: number }
   | { op: 'calibrate' }
   | { op: 'calibrationModel' }
-  | ({ op: 'applyConstruction'; revision: number } & ConstructionEdit)
+  | ({ op: 'applyConstruction' | 'previewConstruction'; revision: number } & ConstructionEdit)
   | ({ op: 'applyArrange' | 'previewArrange'; revision: number } & ArrangeEdit)
   | ({ op: 'applySectionReplace' | 'previewSectionReplace'; revision: number } & SectionReplaceEdit)
   | ({ op: 'ungroup'; revision: number } & UngroupEdit)
@@ -1017,7 +1021,7 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         ((m.op === 'applyThreadedConnection' || m.op === 'previewThreadedConnection') && isThreadedConnection(m)) ||
         (m.op === 'group' && isGroup(m)) || (m.op === 'plate' && isPlate(m)) || (m.op === 'threadGauges' && isThreadGauges(m)) || (m.op === 'moveBodies' && isMoveBodies(m)) || (m.op === 'health' && isIndex(m.revision)) || (m.op === 'ungroup' && isUngroup(m)) || (m.op === 'appearance' && isAppearance(m)) || (m.op === 'rename' && isRename(m)) || (m.op === 'deleteBodies' && isDelete(m)) || (m.op === 'deleteStep' && isDeleteStep(m)) ||
         (m.op === 'deletePlan' && (isDelete(m) || isName((m as { deleteStepId?: unknown }).deleteStepId))) ||
-        (m.op === 'applyConstruction' && isConstruction(m)) ||
+        ((m.op === 'applyConstruction' || m.op === 'previewConstruction') && isConstruction(m)) ||
         ((m.op === 'applyArrange' || m.op === 'previewArrange') && isArrange(m)) ||
         ((m.op === 'applySectionReplace' || m.op === 'previewSectionReplace') && isSectionReplace(m)) ||
         ((m.op === 'createShape' || m.op === 'previewShape') && isShapeEdit(m)) ||

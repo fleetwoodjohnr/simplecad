@@ -131,6 +131,8 @@ export const moveBodies = (revision: number, bodies: number[], offset: Vec3) =>
 export const addThreadGauges = (revision: number) =>
   send<ModelResult>({ op: 'threadGauges', revision, threadGauges: 'P30' }).then(accept)
 export const bodyHealth = (revision: number) => send<BodyHealth[]>({ op: 'health', revision })
+export const previewConstruction = (revision: number, edit: ConstructionEdit) =>
+  send<DisplayShape>({ op: 'previewConstruction', revision, ...edit })
 export const applyConstruction = (revision: number, edit: ConstructionEdit) =>
   send<ModelResult>({ op: 'applyConstruction', revision, ...edit }).then(accept)
 export const placeOnPlate = (revision: number, plate: PlateEdit['plate']) =>
