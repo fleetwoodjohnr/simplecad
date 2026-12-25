@@ -1,6 +1,9 @@
 import type { Page } from '@playwright/test'
 import { errors, expect, launch, test, command, more, pickShape } from './helpers'
 
+/** A thread takes seconds to build, longer beside other tests. */
+const threads = { timeout: 30_000 }
+
 test('creates a physical nut from an existing shaft thread without choosing the thread again', async () => {
   const { page } = await launch()
   const status = page.getByTestId('engine-status')
@@ -19,7 +22,7 @@ test('creates a physical nut from an existing shaft thread without choosing the 
   await thread.getByLabel('Thread size').selectOption('M30')
   await thread.getByLabel('Threaded length').fill('10 mm')
   await thread.getByRole('button', { name: 'Apply' }).click()
-  await expect(thread).toBeHidden()
+  await expect(thread).toBeHidden(threads)
   const shaft = await status.textContent()
 
   await command(page, 'Matching Part')
@@ -28,7 +31,7 @@ test('creates a physical nut from an existing shaft thread without choosing the 
   await match.getByLabel('Height').fill('5 mm * 2')
   await more(match)
   await match.getByLabel('X offset').fill('60 mm')
-  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
+  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown', threads)
   await match.getByRole('button', { name: 'Create' }).click()
   await expect(match).toBeHidden()
   await expect(page.getByRole('button', { name: 'Hide Nut', exact: true })).toBeVisible()
@@ -64,7 +67,7 @@ test('cuts the matching thread into the bore of an existing tube, as one undoabl
   await thread.getByLabel('Thread size').selectOption('M30')
   await thread.getByLabel('Threaded length').fill('10 mm')
   await thread.getByRole('button', { name: 'Apply' }).click()
-  await expect(thread).toBeHidden()
+  await expect(thread).toBeHidden(threads)
 
   await create('tube', { 'Outer radius': '25 mm', 'Inner radius': '15 mm' })
   await page.getByLabel('Planar face').selectOption({ label: 'Tube · Curved · 2827.43 mm²' })
@@ -159,7 +162,7 @@ test('a shaft and a hole clicked on two parts lead the bar with Thread together,
   await bar.getByRole('button', { name: 'Thread together' }).click()
   const pair = page.getByRole('form', { name: 'Threaded Connection' })
   await expect(pair.getByRole('status', { name: 'Threaded faces' })).toContainText('both threads are made together')
-  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
+  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown', threads)
   await page.keyboard.press('Enter')
   await expect(steps).toHaveText(['Box', 'Cylinder', 'Tube', 'Move', 'Threaded Connection'])
   await expect(errors(page)).toHaveCount(0)

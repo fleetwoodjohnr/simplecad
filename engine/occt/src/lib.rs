@@ -647,6 +647,18 @@ pub mod ffi {
             radius: f64,
             height: f64,
         ) -> Result<UniquePtr<Shape>>;
+        /// A flat face's outline, then the openings in it, the largest first: the area inside each.
+        fn outline_areas(shape: &Shape, face: u32) -> Result<Vec<f64>>;
+        /// What is inside outline `ring` of a flat face, `grow` mm larger all round, as a solid between two heights
+        /// along the face's normal.
+        fn outline_prism(
+            shape: &Shape,
+            face: u32,
+            ring: u32,
+            grow: f64,
+            from: f64,
+            to: f64,
+        ) -> Result<UniquePtr<Shape>>;
         /// The box between two corners.
         fn make_box_between(first: &[f64], second: &[f64]) -> Result<UniquePtr<Shape>>;
         /// Faces as `TopExp_Explorer` visits them, a face used twice counted

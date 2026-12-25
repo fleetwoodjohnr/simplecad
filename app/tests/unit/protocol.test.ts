@@ -79,3 +79,15 @@ it('takes a joint made with a placement, only between two parts and only what a 
   expect(() => checkRendererRequest(fits([0, 1], 1))).toThrow()
   expect(() => checkRendererRequest(fits([], 1))).toThrow()
 })
+
+it('takes a fitted part of a known kind, pulled apart only in a preview', () => {
+  const settings = { style: 'lid', thickness: '2 mm', depth: '5 mm', wall: '2 mm', clearance: '0.3', clearance_preset: 'sliding' }
+  const fitted = (changes: object, op = 'applyFace') => ({ id: 1, revision: 1, op, face: 3, faceOperation: 'fitted_part', settings: { ...settings, ...changes } })
+  expect(() => checkRendererRequest(fitted({}))).not.toThrow()
+  expect(() => checkRendererRequest(fitted({ apart: true }, 'previewFace'))).not.toThrow()
+  for (const bad of [{ apart: true }, { style: 'hat' }, { depth: '' }, { clearance_preset: 'tight' }, { wall: 2 }]) {
+    expect(() => checkRendererRequest(fitted(bad)), JSON.stringify(bad)).toThrow()
+  }
+  expect(() => checkRendererRequest({ id: 1, revision: 1, op: 'fittedKinds', face: 3 })).not.toThrow()
+  expect(() => checkRendererRequest({ id: 1, revision: 1, op: 'fittedKinds', face: -1 })).toThrow()
+})

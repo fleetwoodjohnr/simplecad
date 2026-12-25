@@ -610,6 +610,7 @@ pub const PORTED: &[&str] = &[
     "text",
     "face_texture",
     "section_replace",
+    "fitted_part",
     "clip_joint",
     "hinge",
     "draft",
@@ -1393,6 +1394,10 @@ fn execute(
                 let (target, result) = crate::section_replace::build(ctx)?;
                 Ok(BTreeMap::from([(target, result)]))
             }
+            "fitted_part" => Ok(BTreeMap::from([(
+                name()?,
+                Rc::new(crate::fitted::build(ctx)?),
+            )])),
             "clip_joint" => crate::clip::build(ctx),
             "hinge" => crate::hinge::build(ctx),
             "draft" | "mirror" | "rectangular_pattern" | "circular_pattern" | "path_pattern" => Ok(

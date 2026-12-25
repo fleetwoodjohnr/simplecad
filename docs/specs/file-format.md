@@ -53,6 +53,19 @@ A `text` step made in 0.13.0 or later carries `pivot: "middle"`: `rotation` turn
 which sits at the face's middle plus `offset_x` and `offset_y`. Without it, they turn about the start of the first letter's
 baseline, as before, so saved text rebuilds as it was. The format number stays 4.
 
+### Fitted parts in 0.13.0
+
+A `fitted_part` step makes a new part that fits a face of another, and rebuilds with it. 0.12.1 and older refuse a file
+that has one. The format number stays 4.
+
+| Input | Meaning |
+|---|---|
+| `style` | `lid` (cover, lip inside the opening), `cap` (cover, skirt outside), `base` (plate with a recess) or `plug` (fills a hole or pocket, optional flange) |
+| `thickness`, `depth`, `wall` | The cover, floor or flange; how far the lip, skirt, recess or plug goes; the lip's or skirt's wall, the base's border, or how far the flange reaches |
+| `clearance`, `clearance_preset` | The whole gap across the fit, and the fit it was read from |
+
+The sides the part fits must be straight over `depth`; a step on any other face fails with the reason.
+
 ## Rules
 
 - **Old projects must open.** Every earlier format opens and edits in the current version. Newer files need not open

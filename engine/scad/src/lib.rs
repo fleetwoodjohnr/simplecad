@@ -10,6 +10,7 @@ mod construction;
 pub mod document;
 pub mod evaluate;
 pub mod export;
+pub mod fitted;
 pub mod graph;
 mod hinge;
 mod hole_places;

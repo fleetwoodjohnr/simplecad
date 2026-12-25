@@ -2,21 +2,23 @@ import { Fragment, type RefObject } from 'react'
 import {
   AlignStartVertical, ArrowUpFromLine, Link, Bolt, Box, Boxes, CircleDot, Combine, Ellipsis, EyeOff, Grid3x3, Layers, LayoutGrid, Magnet, Move, PenLine,
   Rotate3d, Ruler, Scaling, Scissors, SquareDashed, SquareMinus, SquareRoundCorner, SquareSlash, Spline, Trash2, Type,
-  Ungroup, Paperclip, Pencil, Eraser, Palette, RotateCw, Waypoints, Layers2, type LucideIcon
+  Ungroup, Paperclip, PanelBottom, PanelTop, Pencil, Plug, Eraser, Palette, RotateCw, Waypoints, Layers2, type LucideIcon
 } from 'lucide-react'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuSep, MenuTrigger, Segmented, Tip, inputCls } from '../ui'
+import type { FittedStyle } from '@/shared/engine-protocol'
 import { commands, type CommandActions, type CommandId } from './commands'
 
 /** What the bar can offer: the commands, and what is done straight to the chosen parts. */
-export type BarTool = CommandId | 'threadTogether' | 'editHole' | 'editTexture' | 'removeTexture'
+export type BarTool = CommandId | 'threadTogether' | 'editHole' | 'editTexture' | 'removeTexture' | FittedStyle
 export type BarActions = CommandActions & Record<Exclude<BarTool, CommandId>, CommandActions[CommandId]>
-export type SelectionKind = 'face' | 'curvedFace' | 'roundSide' | 'holeWall' | 'texturedFace' | 'edge' | 'part' | 'parts' | 'manyParts' | 'group' | 'threadPair' | 'matchable' | 'sketch'
+export type SelectionKind = 'face' | 'curvedFace' | 'roundSide' | 'holeWall' | 'texturedFace' | 'edge' | 'part' | 'parts' | 'manyParts' | 'group' | 'threadPair' | 'matchable' | 'sketch' | FittedStyle
 
 const labels: Record<Exclude<BarTool, CommandId>, string> = {
   threadTogether: 'Thread together',
   editHole: 'Edit hole',
   editTexture: 'Edit texture',
-  removeTexture: 'Remove texture'
+  removeTexture: 'Remove texture',
+  lid: 'Lid', cap: 'Cap', base: 'Base', plug: 'Plug'
 }
 export const barLabel = (id: BarTool) => id in labels ? labels[id as keyof typeof labels] : commands[id as CommandId].label
 export const icons: Partial<Record<BarTool, LucideIcon>> = {
@@ -24,7 +26,8 @@ export const icons: Partial<Record<BarTool, LucideIcon>> = {
   hole: CircleDot, sketch: PenLine, text: Type, shell: Box, thread: Spline, fillet: SquareRoundCorner, chamfer: SquareSlash,
   measure: Ruler, move: Move, rotate: Rotate3d, scale: Scaling, split: Scissors, hide: EyeOff, delete: Trash2,
   subtract: SquareMinus, join: Combine, intersect: Layers, group: Boxes, ungroup: Ungroup, stack: Magnet, lineUp: AlignStartVertical, connect: Link, clipJoint: Paperclip,
-  arrange: LayoutGrid, combine: Combine, faceTexture: Grid3x3, offsetPlane: SquareDashed, threadTogether: Spline, matchingPart: Bolt, editHole: Pencil, editTexture: Pencil, removeTexture: Eraser, colour: Palette
+  arrange: LayoutGrid, combine: Combine, faceTexture: Grid3x3, offsetPlane: SquareDashed, threadTogether: Spline, matchingPart: Bolt, editHole: Pencil, editTexture: Pencil, removeTexture: Eraser, colour: Palette,
+  lid: PanelTop, cap: PanelTop, base: PanelBottom, plug: Plug
 }
 
 // Each selection's tools, as 0.2.0 ordered them: the likeliest first on the bar, the rest behind ⋯.
@@ -47,7 +50,12 @@ const lists: Record<SelectionKind, [BarTool[], BarTool[]]> = {
   group: [['ungroup', 'move', 'rotate', 'colour', 'hide', 'delete'], ['arrange']],
   // A shaft and a hole clicked on two parts (0.2.0's threaded pair), and a face once the project has a thread.
   threadPair: [['threadTogether'], []],
-  matchable: [['matchingPart'], []]
+  matchable: [['matchingPart'], []],
+  // What could be made to fit the clicked face: the likeliest leads, the panel has the rest.
+  lid: [['lid'], ['cap', 'base', 'plug']],
+  cap: [['cap'], ['base']],
+  base: [['base'], ['cap']],
+  plug: [['plug'], []]
 }
 
 /** Every tool offered for these selections, in order: the bar's, then its ⋯ (the right-click menu lists the same). */

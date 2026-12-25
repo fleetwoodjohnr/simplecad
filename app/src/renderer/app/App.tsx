@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, PanelRightClose, PanelRightOpen, Search, SquareSplitHorizontal, Trash2, Ungroup, X } from 'lucide-react'
-import type { Fit, JoinEdit, HoleWall, SwitchFit, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, ConstructionEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, TextNote, TextSettings, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
+import { FITTED_STYLES } from '@/shared/engine-protocol'
+import type { Fit, FittedStyle, JoinEdit, HoleWall, SwitchFit, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, ConstructionEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, TextNote, TextSettings, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { cleanColour, displayLength, MOST_RECENT_COLOURS } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
 import { readTextFrame } from '../state/engine'
-import { deletePlan, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, readExtents, previewSectionReplace, applyArrange, previewArrange, applyConstruction, previewConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSwitchFit, readSketch, applyFace, applyPull, applyStack, suggestFits, previewJoin, applyJoin, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
+import { deletePlan, fittedKinds, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, readExtents, previewSectionReplace, applyArrange, previewArrange, applyConstruction, previewConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSwitchFit, readSketch, applyFace, applyPull, applyStack, suggestFits, previewJoin, applyJoin, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls, previewPace } from '../ui'
 import { ToolRail, UndoRedo } from './ToolRail'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
@@ -498,7 +499,7 @@ export function App() {
     const defaults = {
       text: defaultTextSettings, face_texture: defaultTextureSettings, hole: defaultHoleSettings, thread: defaultThreadSettings,
       offset_plane: defaultOffsetPlane, shell: defaultShell, resize_round: defaultResize, vent_cut: defaultVent,
-      matching_thread: { designation: '', clearance: 'normal', form: 'printed', left_hand: 'false', resize: 'false' }
+      fitted_part: {} as Record<string, string>, matching_thread: { designation: '', clearance: 'normal', form: 'printed', left_hand: 'false', resize: 'false' }
     }[operation.faceOperation]
     const original: Record<string, string> = { ...defaults, ...faceStep.faceSettings }
     const changes = Object.fromEntries(Object.entries(operation.settings).filter(([key, value]) => original[key] !== value))
@@ -893,6 +894,16 @@ export function App() {
     void holeSteps(revision, selected).then((wall) => { if (active) setWallOf({ key: curvedPick, ...wall }) }, () => {})
     return () => { active = false }
   }, [curvedPick, onCylinder, askingAbout])
+  // What could be made to fit the chosen face (a lid on a rim, a base under a part): asked once per face.
+  const [fittedTo, setFittedTo] = useState<{ key: string; kinds: FittedStyle[] }>()
+  const fittedPick = (askingAbout || faceTool === 'fitted_part') && selected !== undefined && revision !== undefined ? `${revision}:${selected}` : undefined
+  useEffect(() => {
+    if (!fittedPick || fittedTo?.key === fittedPick) return
+    let active = true
+    void fittedKinds(revision!, selected!).then((kinds) => { if (active) setFittedTo({ key: fittedPick, kinds }) }, () => {})
+    return () => { active = false }
+  }, [fittedPick])
+  const fitsFace = fittedPick && fittedTo?.key === fittedPick ? fittedTo.kinds : undefined
   const holeOfWall = askingAbout && onCylinder && wallOf?.key === curvedPick ? wallOf.steps : []
   // The Texture steps behind the chosen face, when it was textured: asked once per face, and only if the project has any.
   const [texturedBy, setTexturedBy] = useState<{ key: string; steps: string[] }>()
@@ -949,6 +960,11 @@ export function App() {
     select()
     setTransformBody(body)
     setTool({ type: 'body', kind: 'boolean', tools, operation })
+  }
+  const openFitted = (style?: FittedStyle) => {
+    clearPreview()
+    readFits()
+    setTool({ type: 'face', op: 'fitted_part', style })
   }
   const openFaceTool = (op: FaceOperation['faceOperation']) => {
     setDistance('')
@@ -1511,7 +1527,7 @@ export function App() {
     thread: { enabled: canUseFaceTool && (selectedFace === undefined || onCylinder), hint: 'Choose a round side, a shaft or a hole',
       run: () => openFaceTool('thread') },
     // Keeps the selection: a round face picked first is the one a matching thread is cut into.
-    matchingPart: { enabled: canUseFaceTool && matchable.length > 0, hint: 'Model a thread first', run: () => {
+    matchingPart: { enabled: canUseFaceTool, hint: waitHint, run: () => {
       // As 0.2.0, it opens on what is selected: a flat face takes a threaded hole that fits the newest outside thread;
       // a round face is threaded; with neither, a bolt or nut.
       const spec = matchable.at(-1)?.matchingThread
@@ -1521,6 +1537,8 @@ export function App() {
         openFaceTool('hole')
         return
       }
+      // With no thread to match, a part that fits the face: a lid, a cap, a base or a plug.
+      if (!matchable.length) return openFitted()
       setPreview(undefined)
       setTool({ type: 'matchingPart' })
     } },
@@ -1621,6 +1639,7 @@ export function App() {
     ...(holeOfWall.length && chosenBodies.length <= 1 ? ['holeWall' as const] : []),
     ...(textureOfFace.length && chosenBodies.length <= 1 ? ['texturedFace' as const] : []),
     ...(matchable.length && selectedFace && chosenBodies.length <= 1 ? ['matchable' as const] : []),
+    ...(fitsFace?.length && chosenBodies.length <= 1 ? [fitsFace[0]] : []),
     ...(justSketched ? ['sketch' as const] : []),
     ...(chosenGroup ? ['group' as const] : chosenBodies.length === 1 ? ['part' as const]
       : chosenBodies.length === 2 ? ['parts' as const] : chosenBodies.length > 2 ? ['manyParts' as const] : [])
@@ -1645,6 +1664,7 @@ export function App() {
       const step = model?.steps.find((entry) => entry.id === textureOfFace.at(-1))
       if (step) deleteHistoryStep(step)
     } },
+    ...Object.fromEntries(FITTED_STYLES.map((style) => [style, { enabled: ready && idle && !blocked && !!fitsFace?.includes(style), run: () => openFitted(style) }])) as Record<FittedStyle, CommandActions[CommandId]>,
     // The clicked shaft and hole are the pair's two faces.
     threadTogether: { enabled: ready && idle && !blocked, run: () => {
       const faces = [...pickedFaces]
@@ -1688,7 +1708,7 @@ export function App() {
     shape: shapePanel, lineUp, connect: tool?.type === 'connect',
     join: combining && bodyTool.operation === 'join', subtract: combining && bodyTool.operation === 'cut', intersect: combining && bodyTool.operation === 'intersect', move: transformKind === 'move', rotate: transformKind === 'rotate', stack, arrange: !!arrange, sectionReplace: !!section, measure: !!measureKind, printCheck,
     hole: faceTool === 'hole', thread: faceTool === 'thread', text: faceTool === 'text', faceTexture: faceTool === 'face_texture', vent: faceTool === 'vent_cut',
-    offsetPlane: faceTool === 'offset_plane', shell: faceTool === 'shell', matchingPart, mirror: bodyTool?.kind === 'mirror',
+    offsetPlane: faceTool === 'offset_plane', shell: faceTool === 'shell', matchingPart: matchingPart || faceTool === 'fitted_part', mirror: bodyTool?.kind === 'mirror',
     rectangularPattern: bodyTool?.kind === 'rectangular_pattern', circularPattern: bodyTool?.kind === 'circular_pattern',
     scale: bodyTool?.kind === 'scale', combine: bodyTool?.kind === 'boolean', split: bodyTool?.kind === 'split', draft: bodyTool?.kind === 'draft',
     fillet: edgeTool?.kind === 'fillet', chamfer: edgeTool?.kind === 'chamfer', hinge, clipJoint: clip, threadedConnection: threadPair,
@@ -2258,7 +2278,7 @@ export function App() {
         setTool({ type: 'body', kind: step.kind as BodyOperation, editing: step.id })
         return
       }
-      if (step.kind === 'text' || step.kind === 'face_texture' || step.kind === 'hole' || step.kind === 'thread' || step.kind === 'offset_plane' || step.kind === 'shell' || step.kind === 'resize_round' || step.kind === 'vent_cut') {
+      if (step.kind === 'text' || step.kind === 'face_texture' || step.kind === 'hole' || step.kind === 'thread' || step.kind === 'offset_plane' || step.kind === 'fitted_part' || step.kind === 'shell' || step.kind === 'resize_round' || step.kind === 'vent_cut') {
         setTool({ type: 'face', op: step.kind, editing: step.id })
       }
     }
@@ -2585,7 +2605,7 @@ export function App() {
               roundFace={selected !== undefined && !model?.shape.faces[selected]?.planar} at={String(selected)}
               onThread={(settings) => selected !== undefined && mutate(() => applyFace(revision, { face: selected, faceOperation: 'matching_thread', settings }))}
               onPreviewThread={(settings) => selected !== undefined && livePreview(() => previewFace(revision, { face: selected, faceOperation: 'matching_thread', settings }))}
-              onChange={keepPreview} onClose={closeMatching}
+              onChange={keepPreview} onClose={closeMatching} onFitted={() => openFitted()}
               onPreview={(edit) => livePreview(() => previewShape(revision, edit))}
               onApply={(edit) => mutate(() => createShape(revision, edit), true)} />}
             {faceTool && <FaceToolPanels tool={faceTool} editing={editingFace} busy={busy} model={model} selected={selected}
@@ -2594,6 +2614,7 @@ export function App() {
               holeSpots={holeSpots} holeNote={spotting?.noun === 'hole' ? joints : undefined} placing={placingView} onHoleSpots={setHoleSpots}
               holeRound={roundHole} holePlace={holePlace} onHolePlace={setHolePlace} onCylinder={onCylinder}
               holeTicked={holeTicked} onHoleTicked={setHoleTicked} textureFaces={textureFaces}
+              fitting={{ offered: fitsFace, opened: toolOf(tool, 'face')?.style, fits: clipFits, measured: fitsMeasured, apart }}
               onChange={keepPreview} onCancel={cancelFaceTool} onPreview={showFacePreview} onApply={commitFace} />}
             {model && repairStep && missingInput && <RepairForm bodies={model.bodies} faces={model.shape.faces} step={repairStep.name}
               missing={missingInput} more={moreMissing} busy={busy} selected={selected} body={repairBody} onBody={setRepairBody}
@@ -2677,7 +2698,7 @@ export function App() {
               {(modes.includes('xray') || jointView) && <ViewCorner views={views} onChange={setViews} xray={modes.includes('xray')}
                 joint={jointView && joint ? { mode: jointView.mode, onChange: (view) => updateTool(joint.type, () => ({ view })) } : undefined} />}
               {made && <PreviewBar state={made === 'ready' && joints && spotting?.noun === 'joint' && anyUnfit(joints, spotting.spots) ? 'error' : made} name={openToolName} busy={busy} onApply={() => setFinishing({})} onCancel={escapeTool}
-                apart={(clip && clipPicks.length === 2) || spotting?.history || (stackEdit && 'join' in stackEdit && 'clip' in stackEdit.join) ? apart : undefined} onApart={showApart}
+                apart={(clip && clipPicks.length === 2) || spotting?.history || (faceTool === 'fitted_part' && !editingFace) || (stackEdit && 'join' in stackEdit && 'clip' in stackEdit.join) ? apart : undefined} onApart={showApart}
                 xray={(jointView?.mode ?? views.all) === 'xray'}
                 onXray={() => joint && jointView ? updateTool(joint.type, () => ({ view: jointView.mode === 'xray' ? 'solid' : 'xray' })) : actions.toggleXray.run()} />}
             </div> : undefined}

@@ -208,6 +208,8 @@ PlaneFrame plane_frame(const Shape &face);
 CylinderData cylinder_data(const Shape &face);
 rust::Vec<CylinderData> cylinders(const Shape &shape);
 std::unique_ptr<Shapes> sub_faces(const Shape &shape);
+rust::Vec<double> outline_areas(const Shape &shape, uint32_t face);
+std::unique_ptr<Shape> outline_prism(const Shape &shape, uint32_t face, uint32_t ring, double grow, double from, double to);
 rust::Vec<SnapData> snap_data(const Shape &shape);
 rust::Vec<double> closest_point(const Shape &shape, rust::Slice<const double> point);
 rust::Vec<double> x_extent(const Shape &shape);

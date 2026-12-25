@@ -1,6 +1,7 @@
-import type { FaceOperation, HoleSettings, JointNote, ModelResult, RoundNote, TextSettings, Vec3 } from '@/shared/engine-protocol'
+import type { FaceOperation, FittedStyle, HoleSettings, JointNote, ModelResult, RoundNote, TextSettings, Vec3 } from '@/shared/engine-protocol'
 import type { Placing } from './JointPositions'
 import type { Spots } from './jointSpots'
+import { FittedPartPanel } from './FittedPartPanel'
 import { HolePanel, ThreadPanel, type RoundPlace } from './HolePanel'
 import { OffsetPlanePanel, ResizePanel, ShellPanel, VentPanel } from './OffsetPlanePanel'
 import { TextPanel } from './TextPanel'
@@ -9,7 +10,7 @@ import { TexturePanel } from './TexturePanel'
 /** The panel of the open face tool, new or a saved step History is editing. */
 export function FaceToolPanels({ tool, editing, busy, model, selected, holePosition, body, preset, saved, holeInitial, holeSpots,
   holeNote, placing, onHoleSpots, holeRound, holePlace, onHolePlace, onCylinder, holeTicked, onHoleTicked, textureFaces, text, onText, textOver,
-  onChange, onCancel, onPreview, onApply }: {
+  fitting, onChange, onCancel, onPreview, onApply }: {
   tool: FaceOperation['faceOperation']
   /** The saved step being edited, and its settings. */
   editing?: string
@@ -42,6 +43,8 @@ export function FaceToolPanels({ tool, editing, busy, model, selected, holePosit
   text: TextSettings
   onText: (settings: TextSettings) => void
   textOver: boolean
+  /** A lid, cap, base or plug: what fits the chosen face, the one asked for, this printer's fits, and the look apart. */
+  fitting: { offered?: FittedStyle[]; opened?: FittedStyle; fits?: Record<string, number>; measured?: boolean; apart: boolean }
   onChange: () => void
   onCancel: () => void
   onPreview: (operation: FaceOperation) => void
@@ -53,6 +56,10 @@ export function FaceToolPanels({ tool, editing, busy, model, selected, holePosit
       onCancel={onCancel}
       onPreview={(settings) => onPreview({ faceOperation: 'text', settings })}
       onApply={(settings) => onApply({ faceOperation: 'text', settings })} />}
+    {tool === 'fitted_part' && <FittedPartPanel key={editing ?? 'new'} busy={busy} picked={saved || selected !== undefined} at={String(selected)}
+      preset={preset} {...fitting} onChange={onChange} onCancel={onCancel}
+      onPreview={(settings) => onPreview({ faceOperation: 'fitted_part', settings })}
+      onApply={(settings) => onApply({ faceOperation: 'fitted_part', settings })} />}
     {tool === 'vent_cut' && <VentPanel key={editing ?? 'new'} busy={busy}
       planar={saved || (selected !== undefined && !!model?.shape.faces[selected]?.planar)}
       preset={preset} onChange={onChange} onCancel={onCancel}

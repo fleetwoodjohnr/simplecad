@@ -1930,3 +1930,13 @@ the app. Added with the installed 0.9.0 engine, so 0.9.0 opens and edits it:
   went from 25 s to 0.4 s; time it again after any change to `round_fits` or `contact_faces` in `connect.rs`.
 - A joint that can't go where the parts meet says why, and Place stays off until another is chosen.
 - By eye, in light and dark: the suggestion and the joints in Stack, and the smallest move in Align.
+
+## UX overhaul, phase 6: lids, caps, bases and plugs
+
+- `engine/scad/tests/fitted.rs`: each kind has its clearance all round and overlaps nothing, follows its part when that
+  changes size, is edited from History, and refuses a face or a depth it can't fit with the reason.
+- `fitted.spec.ts` at the three sizes: the face clicked decides what is offered first (rim: Lid, flat top: Cap,
+  underside: Base, hole or pocket: Plug). `clicks.spec.ts`: a lid takes 3 actions.
+- Zoom out until a rim is under 11 px wide: its middle must still select the rim, not the edge beside it. Run
+  `features.spec.ts`, `measure.spec.ts` and `body-operations.spec.ts` after any change to `edgeOver` in `Viewport.tsx`.
+- By eye, in light and dark: a lid and a cap in place, and pulled apart.

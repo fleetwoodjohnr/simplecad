@@ -347,6 +347,19 @@ export type JoinWith = { bodies: [number, number] } & ({ clip: ClipJointEdit['cl
 export interface JoinEdit { join: JoinWith; place?: StackEdit | LineUpEdit; /** A preview's look at the two parts pulled apart; never applied. */ apart?: boolean }
 /** How the parts chosen could go together, by display faces: a shaft in a hole, or where they already touch. */
 export type Fit = { moving: number; target: number } & ({ kind: 'round'; flip: boolean; offset: number } | { kind: 'touching'; round: boolean })
+/** A part made to fit the face it is drawn from: a cover, a stand, or a filling for a hole. */
+export const FITTED_STYLES = ['lid', 'cap', 'base', 'plug'] as const
+export type FittedStyle = typeof FITTED_STYLES[number]
+export interface FittedSettings {
+  style: FittedStyle
+  thickness: string
+  depth: string
+  wall: string
+  clearance: string
+  clearance_preset: ClipJointEdit['clipJoint']['inputs']['clearance_preset']
+  /** A preview's look at the two pulled apart; never applied. */
+  apart?: boolean
+}
 export interface TextSettings {
   text: string
   font_family: 'sans-serif' | 'serif' | 'monospace'
@@ -400,6 +413,7 @@ export interface HoleSettings extends Omit<ThreadSettings, 'length' | 'resize'> 
 }
 export type FaceOperation =
   | { faceOperation: 'offset_plane'; settings: { distance: string } }
+  | { faceOperation: 'fitted_part'; settings: FittedSettings }
   | { faceOperation: 'shell'; settings: { thickness: string } }
   /** Hexagonal vent holes through a flat face. */
   | { faceOperation: 'vent_cut'; settings: { across_flats: string; wall: string; margin: string } }
@@ -527,6 +541,8 @@ export type RendererCommand =
   | { op: 'switchFit'; revision: number; face: number; slideOnV?: boolean }
   /** The Hole steps that made the round hole whose wall this is. */
   | { op: 'holeSteps'; revision: number; face: number }
+  /** What could be made to fit a face, the likeliest first. */
+  | { op: 'fittedKinds'; revision: number; face: number }
   /** Whether Texture step `step` made the clicked face what it is (answered 'yes', or ''). */
   | { op: 'textureStep'; revision: number; face: number; step: string }
   | ({ op: 'applyTransform' | 'previewTransform'; revision: number } & TransformEdit)
@@ -573,7 +589,7 @@ export type RendererRequest = RendererCommand & { id: number }
 export interface EngineWarning { warning: 'autosave' | 'memory'; message: string }
 
 export type EngineResponse =
-  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | (number[] | null)[] | DeletePlan | SnapCandidate[] | Fit[] | HoleWall | Vec3 | [number, number] | number[] | SwitchFit | CopiedParts | null }
+  | { id: number; ok: true; result: ModelResult | DisplayShape | Uint8Array | Measurement[] | BodyHealth[] | string | SketchSolution | (boolean | null)[] | (number[] | null)[] | DeletePlan | SnapCandidate[] | Fit[] | FittedStyle[] | HoleWall | Vec3 | [number, number] | number[] | SwitchFit | CopiedParts | null }
   | { id: number; ok: false; error: string }
 
 export const MAX_BODIES = 10_000
@@ -883,6 +899,13 @@ function isFaceEdit(value: unknown): value is FaceEdit {
   if (typeof edit.face !== 'number' || !isIndex(edit.face) || edit.face > 0xffffffff ||
       !edit.settings || typeof edit.settings !== 'object') return false
   const short = (entry: unknown) => typeof entry === 'string' && entry.length <= 256
+  if (edit.faceOperation === 'fitted_part') {
+    const { style, thickness, depth, wall, clearance, clearance_preset: preset, apart } = edit.settings
+    return FITTED_STYLES.includes(style) && [thickness, depth, wall, clearance].every((entry) => short(entry) && !!entry.trim()) &&
+      ['snug', 'sliding', 'loose', 'press'].includes(preset) &&
+      // Only a preview is shown pulled apart.
+      (apart === undefined || (typeof apart === 'boolean' && (value as { op?: unknown }).op === 'previewFace'))
+  }
   if (edit.faceOperation === 'offset_plane') {
     return short(edit.settings.distance) && !!edit.settings.distance.trim()
   }
@@ -1033,7 +1056,7 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         m.op === 'undo' || m.op === 'redo' || m.op === 'reset' || m.op === 'save' || m.op === 'saved' ||
         (m.op === 'export' && isExportFormat(m.format)) ||
         (m.op === 'measure' && Array.isArray(m.picks) && m.picks.length <= MAX_BODIES && m.picks.every(isMeasurePick)) ||
-        (m.op === 'holeSteps' && isIndex(m.face) && (m.face as number) <= 0xffffffff) ||
+        ((m.op === 'holeSteps' || m.op === 'fittedKinds') && isIndex(m.face) && (m.face as number) <= 0xffffffff) ||
         (m.op === 'textureStep' && isIndex(m.face) && (m.face as number) <= 0xffffffff && isName(m.step)) ||
         (m.op === 'extents' && isBodyList(m.bodies)) ||
         (m.op === 'textFrame' && isIndex(m.face) && (m.face as number) <= 0xffffffff) ||

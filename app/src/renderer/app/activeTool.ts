@@ -1,6 +1,6 @@
 // The one tool open in the view, with what it was opened with; its picks (faces, edges, points) are kept apart.
 // Print Check, Fit & Clearance, the sketch editor, a repair and the dialogs are not tools: they can be open beside one.
-import type { FaceOperation, Transform, Vec3, ClipJointEdit, HINGE_TYPES } from '@/shared/engine-protocol'
+import type { FaceOperation, FittedStyle, Transform, Vec3, ClipJointEdit, HINGE_TYPES } from '@/shared/engine-protocol'
 import type { SketchSolidEdit } from '@/shared/sketch'
 import type { ViewMode } from '../viewport/display'
 import type { ArrangeRole } from './ArrangePanel'
@@ -39,7 +39,8 @@ export type ActiveTool =
   | { type: 'lineUp' }
   /** Create shape, or the saved shape History is editing. */
   | { type: 'shape'; editing?: string }
-  | { type: 'face'; op: FaceOperation['faceOperation']; editing?: string }
+  /** `style`: the fitted part asked for by name. */
+  | { type: 'face'; op: FaceOperation['faceOperation']; editing?: string; style?: FittedStyle }
   | { type: 'transform'; kind: Transform['kind'] }
   /** A body operation's panel; a Combine opened from the bar starts with its tools and operation. */
   | { type: 'body'; kind: BodyOperation; editing?: string; tools?: number[]; operation?: string }

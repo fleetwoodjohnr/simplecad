@@ -1153,10 +1153,27 @@ export function Viewport(props: Props) {
      * bounds, not one in front of it. Only while edges can be clicked. */
     const edgeOver = (x: number, y: number, face?: { point: Vector3 }) => {
       if (!current.current.onSelectEdge || current.current.shape !== displayed) return
-      const edge = edgeAt(x, y)
       const depth = camera.position.distanceTo(controls.target)
-      return edge && (!face || camera.position.distanceTo(new Vector3(...edge.point)) <= camera.position.distanceTo(face.point) + depth * 0.01)
-        ? edge : undefined
+      const inFront = (at: Vector2) => {
+        const edge = edgeAt(at.x, at.y)
+        return edge && (!face || camera.position.distanceTo(new Vector3(...edge.point)) <= camera.position.distanceTo(face.point) + depth * 0.01)
+          ? edge : undefined
+      }
+      const pointer = new Vector2(x, y)
+      const edge = inFront(pointer)
+      if (!edge || !face) return edge
+      // On a narrow face (a thin wall's rim) an edge has the outer quarter, and the face keeps the middle: with both
+      // edges' zones across it, no click would reach it.
+      const rect = canvas.getBoundingClientRect()
+      const fromPointer = (point: Vec3) => {
+        const at = new Vector3(...point).project(camera)
+        return new Vector2(rect.left + (at.x + 1) / 2 * rect.width, rect.top + (1 - at.y) / 2 * rect.height).sub(pointer)
+      }
+      const near = fromPointer(edge.point)
+      const off = near.length()
+      const opposite = off < 1 ? undefined : inFront(pointer.clone().addScaledVector(near, -6 / off))
+      const far = opposite && fromPointer(opposite.point)
+      return far && near.dot(far) < -0.7 * off * far.length() && off > (off + far.length()) / 4 ? undefined : edge
     }
     const pick = (e: PointerEvent) => {
       zoomDrag = undefined

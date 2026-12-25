@@ -2504,6 +2504,38 @@ impl Model {
         self.add_rebuilt_recipe(candidate, feature, "Section Replace", original, shown)
     }
 
+    /// A lid, cap, base or plug (`style` in `inputs`) made to fit the face picked on `body`: a part of its own, which
+    /// follows that face when it changes.
+    pub fn add_fitted_part(
+        &mut self,
+        (body, index): (&str, u32),
+        mut inputs: Value,
+        original: &[u8],
+        shown: &HashMap<String, crate::rebuild::Shape>,
+    ) -> Result<crate::rebuild::Report, String> {
+        let label = match inputs["style"].as_str() {
+            Some("lid") => "Lid",
+            Some("cap") => "Cap",
+            Some("base") => "Base",
+            Some("plug") => "Plug",
+            _ => return Err("Choose a lid, a cap, a base or a plug.".into()),
+        };
+        let (producer, object) = self.editable(body)?;
+        let shape = shown.get(&object).ok_or("Select a body with geometry.")?;
+        inputs["face"] = json!({ "__ref__": self.anchored_face_ref(body, &object, shape, index)? });
+        let mut candidate = self.clone();
+        let name = candidate.unique_name(label);
+        inputs["name"] = json!(name);
+        let id = new_feature_id();
+        let feature = json!({
+            "id": id, "type": "fitted_part", "name": name, "outputs": [name],
+            "output_ids": { &name: crate::graph::output_id(&id, &name) }, "inputs": inputs,
+            "bindings": { body: { "feature_id": producer, "object_id": object } },
+            "dropped": [], "suppressed": false,
+        });
+        self.add_rebuilt_recipe(candidate, feature, label, original, shown)
+    }
+
     /// Midplane, Plane at Angle, Plane through Points, Tangent Plane, Axis or Point, written as SimpleCAD 0.4
     /// writes them: the picked faces and edges by reference, each body bound by object ID, and the
     /// settings in `inputs` (expressions, or a Plane through Points' three `points`).
@@ -3763,6 +3795,14 @@ fn body_edit_fields(kind: &Value) -> Option<&'static [&'static str]> {
 fn face_edit_fields(kind: &Value) -> Option<&'static [&'static str]> {
     match kind.as_str()? {
         "offset_plane" => Some(&["distance"]),
+        "fitted_part" => Some(&[
+            "style",
+            "thickness",
+            "depth",
+            "wall",
+            "clearance",
+            "clearance_preset",
+        ]),
         "plane_at_angle" => Some(&["angle"]),
         "tangent_plane" => Some(&["around"]),
         "construction_point" => Some(&["x", "y", "z"]),

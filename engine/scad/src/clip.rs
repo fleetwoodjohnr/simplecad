@@ -386,7 +386,7 @@ fn dimensions(ctx: &Context<'_>, style: u8) -> Result<ClipSpec, StepError> {
 }
 
 /// `_fit_clearance`: a named fit is the printer's measured one; anything else is a length.
-fn fit_clearance(ctx: &Context<'_>, default: &str) -> Result<f64, StepError> {
+pub(crate) fn fit_clearance(ctx: &Context<'_>, default: &str) -> Result<f64, StepError> {
     let named = match ctx.input("clearance") {
         None => Some(default.to_string()),
         Some(Value::String(text)) => Some(text.to_ascii_lowercase()),

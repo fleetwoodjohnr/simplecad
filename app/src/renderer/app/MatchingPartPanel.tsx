@@ -17,9 +17,11 @@ interface Props {
   onPreviewThread: (settings: ThreadSettings) => void
   onChange: () => void
   onClose: () => void
+  /** A part that fits a face instead: a lid, cap, base or plug. */
+  onFitted: () => void
 }
 
-export function MatchingPartPanel({ threads, busy, onPreview, onApply, roundFace, at, onThread, onPreviewThread, onChange, onClose }: Props) {
+export function MatchingPartPanel({ threads, busy, onPreview, onApply, roundFace, at, onThread, onPreviewThread, onChange, onClose, onFitted }: Props) {
   const [source, setSource] = useState(threads.at(-1)?.id ?? '')
   /** Make a separate bolt or nut, or cut the matching thread into a round face of a part already made. */
   const [mode, setMode] = useState<'part' | 'thread'>(roundFace ? 'thread' : 'part')
@@ -68,6 +70,7 @@ export function MatchingPartPanel({ threads, busy, onPreview, onApply, roundFace
       <Segmented label="Make" value={mode} onChange={(next) => { setMode(next); onChange() }}
         options={[{ value: 'part', label: nut ? 'A nut' : 'A bolt' }, { value: 'thread', label: 'Thread a round face' }]} />
     </div>
+    <p className="text-text-2">Nothing threaded? <button type="button" className="underline" disabled={busy} onClick={onFitted}>Make a lid, cap, base or plug</button>.</p>
     {mode === 'thread' ? <>
       <p>{roundFace ? `Cuts a matching ${spec?.designation ?? ''} thread into the selected round face.` : 'Select the round face to thread, in the view or the face list.'}</p>
       <label className="flex items-center gap-2"><input type="checkbox" checked={resize} disabled={busy}

@@ -226,6 +226,20 @@ export async function command(page: Page, label: string) {
   })
 }
 
+/** The middle of the starter box's rim at its +X side, once it is shelled with 2 mm walls, and how wide it looks. */
+export async function rimAt(page: Page): Promise<{ point: [number, number]; width: number }> {
+  let sides: number[][] = []
+  await expect.poll(async () => {
+    const edges = JSON.parse((await page.locator('canvas').getAttribute('data-edge-anchors')) ?? '[]') as (number[] | null)[]
+    const now = [40, 38].flatMap((x) => edges.filter((edge) => edge?.slice(2).join() === `${x},15,20`) as number[][])
+    const still = now.length === 2 && now.join() === sides.join()
+    sides = now
+    return still
+  }, { intervals: [150] }).toBe(true)
+  const [outer, inner] = sides
+  return { point: [(outer[0] + inner[0]) / 2, (outer[1] + inner[1]) / 2], width: Math.hypot(outer[0] - inner[0], outer[1] - inner[1]) }
+}
+
 /** Where part `index` shows in the window: the view publishes a point on each part's top face on small models. */
 export async function partAt(page: Page, index: number): Promise<[number, number]> {
   const canvas = page.locator('canvas')

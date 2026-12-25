@@ -3,7 +3,7 @@
 // drag is 1, a drop-down list is 2, a typed value is 1, and Enter, Delete or Escape is 1. 0.6.0's target is 29 in all.
 import { writeFileSync } from 'node:fs'
 import type { Locator, Page } from '@playwright/test'
-import { addBox, edgePoints, expect, handleAt, launch, partAt, test } from './helpers'
+import { addBox, command, edgePoints, expect, handleAt, launch, partAt, rimAt, test } from './helpers'
 
 type Point = [number, number]
 const results: Record<string, { actions: number; target: number; path: string[] }> = {}
@@ -235,5 +235,22 @@ test('stack a part and peg it, in 5', { tag: '@viewport' }, async () => {
   await expect(page.getByRole('toolbar', { name: 'Preview' })).toHaveAttribute('data-state', 'ready')
   await c.key('Enter', 'Enter')
   await expect(steps).toHaveText(['Box', 'Box2', 'Move', 'Stack', 'Clip Joint'])
+  expect(c.result.actions).toBeLessThanOrEqual(c.result.target)
+})
+
+test('make a lid for an open box, in 3', { tag: '@viewport' }, async () => {
+  const { page, steps, bar } = await start()
+  await page.getByLabel('Planar face').selectOption({ label: 'Top · 1200 mm²' })
+  await command(page, 'Shell')
+  await expect(page.getByRole('toolbar', { name: 'Preview' })).toHaveAttribute('data-state', 'ready')
+  await page.keyboard.press('Enter')
+  await expect(steps).toHaveText(['Box', 'Shell'])
+  await page.keyboard.press('Escape')
+  const c = counter(page, 'Make a lid', 3)
+  await c.at((await rimAt(page)).point, 'the rim')
+  await c.click(bar.getByRole('button', { name: 'Lid', exact: true }), 'Lid')
+  await expect(page.getByRole('toolbar', { name: 'Preview' })).toHaveAttribute('data-state', 'ready')
+  await c.key('Enter', 'Enter')
+  await expect(steps).toHaveText(['Box', 'Shell', 'Lid'])
   expect(c.result.actions).toBeLessThanOrEqual(c.result.target)
 })

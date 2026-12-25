@@ -1319,6 +1319,35 @@ impl Project {
         Ok(self.rebuilt_model(model, report))
     }
 
+    /// A lid, cap, base or plug made to fit a face; `inputs` is its settings as JSON.
+    #[napi]
+    pub fn add_fitted_part(
+        &self,
+        part: BodyPart,
+        inputs: String,
+        shown: Vec<ShownBody>,
+    ) -> Result<OpenedProject> {
+        let inputs = serde_json::from_str(&inputs)
+            .map_err(|_| Error::from_reason("The settings could not be read."))?;
+        let mut model = self.model.clone();
+        let report = model
+            .add_fitted_part(
+                (&part.body, part.index),
+                inputs,
+                &self.original,
+                &self.shown_shapes(shown),
+            )
+            .map_err(Error::from_reason)?;
+        Ok(self.rebuilt_model(model, report))
+    }
+
+    /// What could be made to fit a face of `shape`, the likeliest first: lid, cap, base or plug.
+    #[napi]
+    pub fn fitted_kinds(&self, shape: &Shape, face: u32) -> Result<Vec<String>> {
+        let kinds = scad::fitted::kinds(&shape.inner, face).map_err(Error::from_reason)?;
+        Ok(kinds.into_iter().map(String::from).collect())
+    }
+
     /// The groups: each name with its members (bodies or other groups).
     #[napi]
     pub fn groups(&self) -> Vec<Group> {

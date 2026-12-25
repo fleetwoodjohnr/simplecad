@@ -3,7 +3,7 @@ import type { SketchPlane, SketchDraftEdit, SketchSolidEdit, SketchSolution } fr
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, TextNote, type AppearanceEdit, type RenameEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type SwitchFit, type Source, type StackEdit, type StackSettings, type StackStep, type JoinEdit, type JoinStep, type JoinWith, type Fit, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, TextNote, type AppearanceEdit, type RenameEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type SwitchFit, type Source, type StackEdit, type StackSettings, type StackStep, type JoinEdit, type JoinStep, type JoinWith, type Fit, type FittedStyle, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
 import { joinSizes } from './joinSizes'
 import { lineUpOffsets } from '../shared/lineUp'
 
@@ -115,6 +115,8 @@ export interface Project {
   place(moving: Shape, target: Shape, request: StackRequest): { project: Project; shape: Shape; note?: string | null }
   stackContact(parts: Shape[], target: Shape, targetFace: number, concentric: boolean): { part: number; face: number }
   connectFaces(first: Shape, second: Shape, threaded: boolean): number[] | null
+  addFittedPart(part: { body: string; index: number }, inputs: string, shown: { id?: string; name: string; shape: Shape }[]): State
+  fittedKinds(shape: Shape, face: number): FittedStyle[]
   roundFits(moving: Shape, target: Shape): { moving: number; target: number; flip: boolean; offset: number }[]
   copyParts(items: string[], shown: { id?: string; name: string; shape: Shape }[]): { data: Uint8Array; solid: string[] }
   addStack(request: StackRequest, also: string[], shown: { id?: string; name: string; shape: Shape }[]): State
@@ -595,6 +597,13 @@ export class EngineDocument {
   /** Which faces are holes (true), shafts (false) or not round (null): the bar offers a threaded pair from it. */
   /** The Hole steps that made the round hole whose wall is `face`: each is tried a little wider, and is the one when the
    * wall is replaced by a wider one on the same axis. Nothing if it isn't a hole's wall, or no Hole step made it. */
+  fittedKinds(revision: number, face: number): FittedStyle[] {
+    this.checkRevision(revision)
+    const pick = this.pick(face)
+    const shape = this.current.bodies[pick.body].shape
+    return shape ? this.current.project.fittedKinds(shape, pick.face) : []
+  }
+
   holeSteps(revision: number, face: number): HoleWall {
     this.checkRevision(revision)
     const pick = this.pick(face)
@@ -1024,6 +1033,7 @@ export class EngineDocument {
       switch (edit.faceOperation) {
         case 'offset_plane': return { ...pick, faceOperation: 'offset_plane', settings: edit.settings }
         case 'shell': return { ...pick, faceOperation: 'shell', settings: edit.settings }
+        case 'fitted_part': return { ...pick, faceOperation: 'fitted_part', settings: edit.settings }
         case 'resize_round': return { ...pick, faceOperation: 'resize_round', settings: edit.settings }
         case 'vent_cut': return { ...pick, faceOperation: 'vent_cut', settings: edit.settings }
         case 'text': return { ...pick, faceOperation: 'text', settings: edit.settings }
@@ -1381,6 +1391,9 @@ export class EngineDocument {
     } else if ('faceOperation' in step) {
       if (step.faceOperation === 'offset_plane') {
         return this.rebuiltState(project.addOffsetPlane(bodies[body].name, step.face, step.settings.distance, this.shapes(bodies)))
+      }
+      if (step.faceOperation === 'fitted_part') {
+        return this.rebuiltState(project.addFittedPart({ body: bodies[body].name, index: step.face }, JSON.stringify(step.settings), this.shapes(bodies)))
       }
       const hole = step.faceOperation === 'hole' ? step : undefined
       const target = hole?.untilBody === undefined ? undefined : bodies[hole.untilBody]

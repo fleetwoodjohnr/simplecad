@@ -2,7 +2,7 @@
 // window message, and again after every engine restart; and requests
 // in flight when the engine dies are rejected rather than left waiting forever.
 
-import type { AppearanceEdit, ArrangeEdit, BodyHealth, HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, JoinEdit, Fit, ModelImport, CopiedParts, LineUpEdit, SwitchFit } from '@/shared/engine-protocol'
+import type { AppearanceEdit, ArrangeEdit, BodyHealth, HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, JoinEdit, Fit, FittedStyle, ModelImport, CopiedParts, LineUpEdit, SwitchFit } from '@/shared/engine-protocol'
 
 import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '@/shared/sketch'
 import { combine, partsReceived, type PartDisplay } from '@/shared/display'
@@ -248,6 +248,9 @@ export const readSwitchFit = (revision: number, face: number, slideOnV?: boolean
   send<SwitchFit>({ op: 'switchFit', revision, face, slideOnV })
 export const roundFaces = (revision: number, faces: number[]) =>
   send<(boolean | null)[]>({ op: 'roundFaces', revision, faces })
+export const fittedKinds = (revision: number, face: number) =>
+  send<FittedStyle[]>({ op: 'fittedKinds', revision, face })
+
 export const holeSteps = (revision: number, face: number) =>
   send<HoleWall>({ op: 'holeSteps', revision, face })
 /** Whether Texture step `step` made face `face` what it is. */
