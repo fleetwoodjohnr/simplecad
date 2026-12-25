@@ -405,6 +405,8 @@ export function Viewport(props: Props) {
     let hoveredEdge: number | undefined
     let displayed: DisplayShape | undefined
     let frame = -1
+    /** Half the size of what the view was last framed for. */
+    let framed = 0
     let sideKey = -1
     let parallelNow = false
     let animation = 0
@@ -817,6 +819,7 @@ export function Viewport(props: Props) {
     sync.current = () => {
       const { shape, shown, selected, modes, placingBodies, transform: tool } = current.current
       const next = shown ?? shape
+      let outgrown = false
       if (displayed !== next) {
         hovered = undefined
         hover.visible = false
@@ -829,6 +832,15 @@ export function Viewport(props: Props) {
         body.geometry = next ? surfaceGeometry(next) : new BufferGeometry()
         edges.geometry = next ? edgeGeometry(next) : new BufferGeometry()
         displayed = next
+        // The first shape of an empty project is kept in sight as it is made: there is nothing else to look at yet.
+        if (shown && !shape?.ranges.length) {
+          const box = new Box3().setFromObject(body)
+          camera.updateMatrixWorld()
+          outgrown = box.getSize(new Vector3()).length() / 2 > framed && [0, 1, 2, 3, 4, 5, 6, 7].some((corner) => {
+            const at = new Vector3(corner & 1 ? box.max.x : box.min.x, corner & 2 ? box.max.y : box.min.y, corner & 4 ? box.max.z : box.min.z).project(camera)
+            return Math.max(Math.abs(at.x), Math.abs(at.y), at.z) > 1
+          })
+        }
       }
       const ghostBodies = shown ? placingBodies ?? (tool?.body === undefined ? undefined : [tool.body]) : undefined
       const roles = current.current.roles
@@ -1005,7 +1017,7 @@ export function Viewport(props: Props) {
         highlight.geometry.setDrawRange(first * 3, (shape.faceTriStart[selected + 1] - first) * 3)
         highlight.frustumCulled = false
       }
-      if (next && frame !== current.current.frame) {
+      if (next && (outgrown || frame !== current.current.frame)) {
         frame = current.current.frame
         const box = new Box3()
         // Fit view starts the parallel view over at its own width.
@@ -1013,7 +1025,7 @@ export function Viewport(props: Props) {
           camera.fov = PARALLEL_FOV
           camera.updateProjectionMatrix()
         }
-        const fit = current.current.fitBodies
+        const fit = outgrown ? undefined : current.current.fitBodies
         if (fit?.length && next) {
           const at = new Vector3()
           for (const range of next.ranges.filter(({ body: index }) => fit.includes(index))) {
@@ -1022,7 +1034,7 @@ export function Viewport(props: Props) {
         } else box.setFromObject(body)
         // An empty project is framed for a part of a few centimetres at the origin.
         if (box.isEmpty()) box.setFromCenterAndSize(new Vector3(20, 15, 10), new Vector3(40, 30, 20))
-        const radius = box.getSize(new Vector3()).length() / 2
+        const radius = framed = box.getSize(new Vector3()).length() / 2
         box.getCenter(controls.target)
         camera.position.copy(controls.target).addScaledVector(new Vector3(1, -1, 1).normalize(),
           radius / Math.sin((camera.fov * Math.PI) / 360) * 1.15)

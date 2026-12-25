@@ -2,7 +2,7 @@
 import { existsSync, mkdtempSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { addFirstBox, errors, expect, launch, test } from './helpers'
+import { addFirstBox, errors, expect, launch, pickShape, test } from './helpers'
 
 test('a new project is empty, takes a first shape, and saves and reopens either way @viewport', async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'scad-empty-'))
@@ -87,6 +87,28 @@ test('with nothing in the project, no tool fails and a restarted engine comes ba
   await expect(page.getByTestId('engine-connections')).toHaveText('2')
   await expect(status).toHaveText('Engine ready · 0 mm³')
   await addFirstBox(page)
+})
+
+test('a first shape too big for the view is framed as it is made, and one that fits leaves the view alone @viewport', async () => {
+  const { page } = await launch({ empty: true })
+  const canvas = page.locator('canvas')
+  const camera = () => canvas.getAttribute('data-camera')
+  const bar = page.getByRole('toolbar', { name: 'Preview' })
+  await page.getByRole('toolbar', { name: 'Modeling tools' }).getByRole('button', { name: 'Shape', exact: true }).click()
+  const form = page.getByRole('form', { name: 'Create shape' })
+  const before = await camera()
+  await pickShape(form, 'box')
+  await expect(bar).toHaveAttribute('data-state', 'ready')
+  expect(await camera()).toBe(before)
+  await form.getByLabel('Width', { exact: true }).fill('400 mm')
+  await expect.poll(camera).not.toBe(before)
+  await expect(bar).toHaveAttribute('data-state', 'ready')
+  const wide = await camera()
+  // Smaller again, it is still in sight.
+  await form.getByLabel('Width', { exact: true }).fill('300 mm')
+  await expect(bar).toHaveAttribute('data-state', 'ready')
+  expect(await camera()).toBe(wide)
+  await expect(errors(page)).toHaveCount(0)
 })
 
 test('in an empty project, nothing can be exported and every command that is offered runs without an error', async () => {

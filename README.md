@@ -11,8 +11,8 @@ and every dimension accepts an expression as readily as a number.
 |---|---|
 | **Make** | Boxes, cylinders and the other basic shapes without sketching; sketches with constraints for extrude, revolve, sweep and loft; 3D text; construction planes, axes and points; an accessory rail (Picatinny or Weaver) and slide-switch knob caps and guards that fit themselves to an imported switch's lever, with saved profiles for any shape |
 | **Change** | Click and drag to move or turn, with magnets that land flush and the distance there to retype; drag text across its face; push and pull faces; fillet, chamfer, shell, draft; split, combine, mirror, pattern, scale; face textures and vents; colour and opacity for each part; rename parts; replace a section |
-| **Place** | Stack & Place beside or on top, with either edge or the middle of the moving part on the place chosen, or lined up with a click; Arrange in rows, grids, circles and other patterns |
-| **Join** | Simple, counterbored, countersunk and threaded holes, dragged or typed into place on flat faces and round sides; printable threads and matching parts; clip joints and sliding rails; hinges |
+| **Place** | Stack & Place and Align open on the best fit between two parts and step through the others: a shaft in its hole, parts that touch, faces that match; Arrange in rows, grids, circles and other patterns |
+| **Join** | Pegs, snaps, tabs, dovetails, screws or a thread offered as soon as two parts meet; lids, caps, bases and plugs made to fit the part you click; simple, counterbored, countersunk and threaded holes; printable threads with their matching nuts and bolts; clip joints, sliding rails and hinges |
 | **Check** | A section view through the parts; each part's exact size and position, typed to change them; measure points, edges, faces and bodies (axis-to-axis hole distance, the distance between parallel faces, angles, radius); print checks; fit and clearance calibration; thread test gauges |
 | **Files** | `.scad3` projects with full editable history. Imports STEP, B-Rep, IGES, STL, OBJ, 3MF, glTF and OpenSCAD (needs OpenSCAD installed). Exports STEP, STL, OBJ and 3MF; sends to your slicer |
 | **Keeps your work** | Autosave and crash recovery; the geometry engine runs in its own process, so a failed operation does not take the window with it |
@@ -32,13 +32,28 @@ What changed in each version: [CHANGELOG.md](CHANGELOG.md).
    ![The Shape gallery](docs/shots/shapes.png)
 
 3. **Change it.** Click a face or edge and use the bar beside it: push or pull, round or bevel, add a hole.
-   Drag the arrows to move a part, or type the distance.
+   Drag the arrows to move a part, or type the distance. Every tool shows its result before it is made: press Enter,
+   click empty space or start another tool to keep it, or Escape to drop it.
 4. **Check it.** Use **Measure** and **Section view**, then **Print check** before printing.
 5. **Keep it.** `Ctrl+S` saves a `.scad3` project with its whole editable history.
 6. **Print it.** **Export…** writes STEP, STL, OBJ or 3MF, or use **Send to slicer**.
 
 Double-click a part to change how it was made. `Ctrl+Z` undoes, `Ctrl+K` searches every command and `?` lists
 the keyboard shortcuts.
+
+## Parts that fit each other
+
+- **A lid, cap, base or plug.** Click the rim of an open box, a flat top, an underside or a hole, and choose the piece
+  on the bar. It appears in place with your printer's clearance, and follows the part when that one changes size.
+
+  ![A lid for an open box, pulled apart to show the lip that goes inside](docs/shots/lid.png)
+
+- **Stack and join.** Choose two parts and press `S`. The best fit shows at once, and **Next fit** steps through the
+  others. Where the parts meet, point at a joint under **Join with** to see it on both. Placing and joining are one Undo.
+
+  ![Stack & Place: the fit it suggests, and the joints offered where the parts meet](docs/shots/stack_guides.png)
+
+- **A matching thread.** Click a threaded shaft or hole, then **Matching Part** for the nut or bolt that goes with it.
 
 ## Architectural shapes
 
@@ -121,10 +136,14 @@ A tool's settings open at the top of the inspector on the right; the button
 beside Section view in the top bar hides the inspector for a bigger view. A
 dimmed tool's tooltip says what it needs. Press ? for every keyboard shortcut.
 
+While a tool is open, the bar under the model says what is shown. **Apart** pulls the pieces away from each other,
+**X-ray** shows inside them, and **Apply** and **Cancel** finish.
+
 ![Three parts chosen: the bar leads with Arrange, and the inspector gives their size together](docs/shots/context_bar.png)
 ![An edge rounded by dragging its handle, the radius beside it](docs/shots/fillet_drag.png)
 ![Subtract: the cutter see-through red, the panel naming both parts](docs/shots/combine_roles.png)
-![Stack & Place in the inspector: Beside or On top, the target's six sides laid out flat, and where on the face and which point of the moving part, each as a 3 × 3 picture](docs/shots/stack_guides.png)
+![Text on a face, dragged by its letters, with its distances from the left and the bottom](docs/shots/text.png)
+![Command search: "glue" finds Join](docs/shots/search.png)
 ![Align in the inspector: picture buttons for each side and spacing](docs/shots/align.png)
 ![Section view: a switch guard cut through, moved with the slider in the view's corner or the handle on the cut](docs/shots/section.png)
 ![Connect: one gallery of joints, each with a picture and a sentence](docs/shots/connect.png)
@@ -153,13 +172,16 @@ dimmed tool's tooltip says what it needs. Press ? for every keyboard shortcut.
 | Split a part | Split on the bar, then drag the plane through it; the readout shows both halves |
 | Subtract, join, intersect | Click the part, Shift-click the other, then Subtract (or Join, Intersect). The kept part is tinted, the cutters drawn see-through red (green to join, blue to intersect), and the panel says which is which; Swap turns it round, and a click on another part adds it |
 | Thread a shaft into a hole | Click the shaft, Shift-click the hole on the other part, then Thread together. Matching Part on the bar threads a round face or drills a threaded hole that fits the thread |
-| Line parts up | Choose two or more parts (Ctrl-click), Align, then point at a button to preview and click to apply: left, centre, right and the rest along X, Y and Z, or spaced out evenly or by a set gap. Line up with all of them, or with the first or last chosen |
-| Stack parts | Choose the part (Ctrl-click for more), Stack & Place, click the face it goes on, or a part in the list for its top. The face set down is chosen for you; click another face of the moving part to use it instead. Drag it on that face (it catches flush and centred), with its distances from the face's edges shown |
+| Line parts up | Choose two or more parts (Ctrl-click), then Align (`A`). It opens on the smallest move that lines them up; point at any button to preview it and click to apply: left, centre, right and the rest along X, Y and Z, or spaced out evenly or by a set gap. Line up with all of them, or with the first or last chosen |
+| Stack parts | Choose both parts, then Stack & Place (`S`): the best fit shows, and Next fit steps through the others. Or choose one and click the face it goes on. Adjust has the side, the place and the gaps. Drag the part on that face (it catches flush and centred), with its distances from the face's edges shown. Join with adds the joint in the same Undo |
 | Measure | With nothing selected, Measure snaps to corners, centres and midpoints: click two points for the distance and ΔX, ΔY, ΔZ |
 | Arrange parts | Right-drag a box round them, Arrange, then click the face or the plate they go on |
-| Join two parts | Choose both (Ctrl-click) or click a face on each, then Connect and pick a joint: clips, hooks, pegs, rails, screws, hinges or a thread. Where the parts touch, the faces are found for you; both show see-through while you set it up. Drag the dots to move clips, pegs, screws or hooks, or type their positions; green fits, orange is thin, red won't fit |
-| Tools | Each opens as a short panel beside what you clicked and previews as you type. More… holds the rest of its settings. Enter applies, Esc cancels |
-| Every other tool | The ⋯ on the bar, or command search (`Ctrl+K`, or the search button) |
+| Join two parts | Choose both (Ctrl-click) or click a face on each, then Connect and pick a joint: clips, hooks, pegs, rails, screws, hinges or a thread. Where the parts touch, the faces are found for you; both show see-through while you set it up. Drag the dots to move clips, pegs, screws or hooks, or click the distances on the model (From left, From bottom) and type them; green fits, orange is thin, red won't fit |
+| Make a lid, cap, base or plug | Click the rim, the flat top, the underside or the hole it is for, then Lid, Cap, Base or Plug on the bar. Fit, thickness and how far it goes in are in its panel |
+| Put text on a face | Click the face, Text (`T`), type. Drag the letters to place them (they catch on the middle and the edges; Shift drags freely), and use the handles to turn and size them. Arrow keys nudge |
+| Tools | Each opens as a short panel and previews as you type. More… holds the rest of its settings. Enter, a click on empty space or another tool applies it; Esc cancels |
+| Keys for tools | `S` Stack & Place, `A` Align, `J` Join, `M` Move, `R` Rotate, `H` Hole, `T` Text, and `Shift+R` for the last tool again |
+| Every other tool | The ⋯ on the bar, or command search (`Ctrl+K`, or the search button). It also knows other words: "glue" finds Join, "hollow" finds Shell |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Shift+Z` |
 | Updates | SimpleCAD looks for a new release by itself once a day and offers to install it and restart (Settings → Updates turns that off; File → Check for updates any time) |
 | Fit the view | `F` |

@@ -190,11 +190,12 @@ test('Matching Part on a flat face saves a threaded Hole', async () => {
   await thread.getByLabel('Thread size').selectOption('M20')
   await thread.getByLabel('Threaded length').fill('10 mm')
   await thread.getByRole('button', { name: 'Apply' }).click()
-  await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread'])
+  // Cutting an M20 thread takes about a second, and several on a busy machine.
+  await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread'], { timeout: 15_000 })
   await faces.selectOption({ label: 'Box · Top · 1200 mm²' })
   await page.getByRole('toolbar', { name: 'Selection tools' }).getByRole('button', { name: 'Matching Part', exact: true }).click()
   await page.getByRole('form', { name: 'Hole' }).getByRole('button', { name: 'Apply' }).click()
-  await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread', 'Hole'])
+  await expect(steps).toHaveText(['Box', 'Cylinder', 'Thread', 'Hole'], { timeout: 15_000 })
   await saveAs(app, page, 'Threaded hole.scad3')
 })
 

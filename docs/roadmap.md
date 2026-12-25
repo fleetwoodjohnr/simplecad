@@ -1,36 +1,41 @@
-# Roadmap: SimpleCAD 0.10.0
+# Roadmap: SimpleCAD 0.13.0
 
-A Shapr3D-like finish (blue and cool greys, a gradient view, floating rail and inspector, new shape pictures), magnets
-that land flush and a distance to retype, Stack beside or on top with the moving part's own point, text dragged across
-its face, textures that show, and a knob cap and guard that fit themselves to an imported switch. Requirements and
-results are in [specs/test-plan.md](specs/test-plan.md). 0.9.0's phases are in its history (`0f5262a`).
+Parts that go together by themselves, previews everywhere, fewer clicks and a faster program, inside 0.10's frame (rail,
+inspector, slim top bar). What each phase was checked with, and the timings, are in
+[specs/test-plan.md](specs/test-plan.md) under "UX overhaul". 0.10.0's phases are in this file's history (`0cd59e4`).
 
 ## Standing decisions
 
-- Work is on branch `v0.10`, one commit per phase. Merging, pushing, release tags and publishing each need a new
+- Work is on branch `ux-overhaul`, one commit per phase. Merging, pushing, release tags and publishing each need a new
   request; a green `release.yml` dry run comes before any tag.
-- **Old projects open and edit in 0.10.0**, checked against a 0.9.0 record of every Desktop project. New work is saved
-  as step kinds 0.9.0 knows where it can be (Fit to a switch is a Knob cap or Switch guard and a Rotate).
+- **Old projects open and rebuild as they did**, checked against a 0.12.1 record of every Desktop project after each
+  phase that touches the engine. Stack, Align and joints save as the step kinds 0.12.1 knows; only a lid, cap, base or
+  plug adds one (`fitted_part`), which older versions refuse to open.
 - **A fix that changes what an existing step rebuilds to applies only to new steps**, chosen by a field the new
   step carries. Unmarked saved steps rebuild exactly as before.
 - User projects are only ever read; every save in a test goes to a scratch folder.
 - Accessible names are the window tests' contract: the rail keeps `toolbar "Modeling tools"` (with Undo and Redo), the
-  top bar is `toolbar "Project"`, and the open tool's panel is `region "Tool"` in the inspector.
+  top bar is `toolbar "Project"`, the open tool's panel is `region "Tool"`, and the bar under the model is
+  `toolbar "Preview"`.
+- Starting a tool, Enter and a click on empty space make what is shown; a tool with an error, or still building, is never
+  applied by itself. Delete, export and overwrite keep their own buttons.
 
 ## Phases
 
 | # | Phase | State |
 |---|---|---|
-| 1 | Magnets land flush (exact boxes, a 10 px catch); a move's distance stays to retype | done (`a639175`) |
-| 2 | Stack: Beside or On top, the moving part's point, line up with a click | done (`e36ef89`) |
-| 3 | Text dragged across its face | done (`26a3842`) |
-| 4 | Textures show in the Solid view; Face Texture only where it works | done (`954116b`) |
-| 5 | Knob cap and guard fit themselves to a switch's lever | done (`aff9a4e`) |
-| 6 | Atlas Box: a switch cap and guard for the UPS board, added with 0.9.0's engine (the user's file; no commit) | done |
-| 7 | Shapr3D look: tokens, gradient view, floating rail and inspector, drawn shape icons (not pictures), README shots | done |
-| 8 | Test plan, changelog, gate, old projects against 0.9.0; version 0.10.0, full suite, dry run | done |
+| 1 | Speed probe and a record of 0.12.1 to compare with | done (`0cd59e4`) |
+| 2 | App icon in the Simple Office family | done (`1107a7c`) |
+| 3 | Text, joints and holes placed by dragging; From left and From bottom | done (`eda8d31`) |
+| 4 | Every tool previews; one way to finish | done (`0dadc47`) |
+| 5 | Stack and Align suggest the fit, and offer the joint | done (`29b3f06`) |
+| 6 | Lids, caps, bases and plugs | done (`9dd64a8`) |
+| 7 | Fewer clicks: names, likeliest tool first, keys, search by other words | done (`55616f2`) |
+| 8 | Speed: the delete question, pointing, drawing, Undo on long histories | done (`d8ae5df`, `e29a0f4`) |
+| 9 | README and pictures, changelog, this file | done |
 
-## Not carried over from the Python app
+## Not started
 
-Extra sketch tools (polyline, centre rectangle, polygon, slot, point), suppressing a History step, lock and
-isolate, the import object picker, edit forms for some older step types, and diagnostic logging.
+- Lids, caps, bases and plugs on sides that are not straight over the depth of the lip or recess.
+- Extra sketch tools (polyline, centre rectangle, polygon, slot, point), suppressing a History step, lock and
+  isolate, the import object picker, and diagnostic logging, none of them carried over from the Python app.

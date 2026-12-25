@@ -592,7 +592,8 @@ export function App() {
 
   const cancelFaceTool = () => { closeTool('face'); clearPreview() }
   const cancelShapePanel = () => { closeTool('shape'); clearPreview() }
-  // A knob cap or guard fitted to a switch: the lever's end, measured, and whether the next click picks it.
+  // A knob cap or guard fitted to a switch: the lever's end, measured, and whether the next click picks it. The preview
+  // stands aside meanwhile: it would cover the lever.
   const [leverFit, setLeverFit] = useState<{ face: number; fit: SwitchFit }>()
   const [pickingLever, setPickingLever] = useState(false)
   useEffect(() => { if (!shapePanel) { setLeverFit(undefined); setPickingLever(false) } }, [shapePanel])
@@ -2721,7 +2722,7 @@ export function App() {
             hint={model && !model.bodies.length && !preview ? 'Add a shape, draw a sketch or import a model to begin.' : undefined}
             welcome={model && !model.bodies.length && !preview && fileName === 'Untitled' && idle && !toolOpen && !sketchEditor
               ? <StartScreen ready={ready} onShape={actions.shape.run} onOpen={open} onImport={importSolid} onRecent={openRecent} /> : undefined}
-            shape={model?.shape} shown={lettersAhead ? undefined : preview} letters={letters} dimensions={dimensions} selected={stackTool ? stackJoint ? undefined : preview?.contact ?? stackTool.contact : lettersAhead ? undefined : selected} frame={frame}
+            shape={model?.shape} shown={lettersAhead || pickingLever ? undefined : preview} letters={letters} dimensions={dimensions} selected={stackTool ? stackJoint ? undefined : preview?.contact ?? stackTool.contact : lettersAhead ? undefined : selected} frame={frame}
             modes={modes} looks={looks} look={look} parallel={preferences.parallel} showGrid={preferences.grid} mouse={effectiveMouse(preferences.mouse)}
             fitBodies={fitting && fitting.frame === frame ? fitting.bodies : undefined} xrayOpacity={views.opacity}
             corner={made || modes.includes('xray') || jointView || sectionView ? <div className="flex flex-wrap items-end gap-2 *:pointer-events-auto">

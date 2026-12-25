@@ -36,9 +36,9 @@ export const toolIcons: Partial<Record<BarTool, LucideIcon>> = {
 const button = 'flex size-8 [@media(min-height:641px)_and_(max-height:780px)]:size-6.5 [@media(max-height:640px)]:size-6 shrink-0 items-center justify-center rounded-lg text-text-2 transition-colors duration-100 hover:bg-hover hover:text-text ' +
   'disabled:pointer-events-none disabled:opacity-35 aria-pressed:bg-accent-soft aria-pressed:text-accent-ink'
 
-/** Named where the window is wide enough for it. */
+/** Named where the window is wide enough for it, a long name on two lines. */
 const wide = 'min-[1400px]:w-full min-[1400px]:justify-start min-[1400px]:gap-2.5 min-[1400px]:px-2'
-const name = 'hidden min-w-0 truncate text-xs min-[1400px]:inline'
+const name = 'hidden min-w-0 text-left text-xs leading-[13px] min-[1400px]:inline'
 
 /** The tooltip sits on a wrapper: a disabled button gets no pointer events, and its reason matters most then. */
 const Tipped = ({ label, shortcut, children, side = 'right', className }: { label: string; shortcut?: string; children: ReactNode; side?: 'right' | 'bottom'; className?: string }) =>

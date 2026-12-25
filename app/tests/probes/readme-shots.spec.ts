@@ -4,7 +4,7 @@
 import { copyFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import { command, viewAll, addBox, clearSelection, edgePoints, expect, handleAt, launch, partAt, pickShape, scratchDir, test } from '../e2e/helpers'
+import { command, viewAll, addBox, edgePoints, expect, handleAt, launch, partAt, pickShape, rimAt, scratchDir, test } from '../e2e/helpers'
 
 const out = process.env.SHOTS ?? scratchDir('scad-shots-')
 const shot = async (page: Page, name: string) => {
@@ -73,23 +73,71 @@ test('shapes: the Shape panel on the rail, with its profiles', async () => {
   await shot(page, 'shapes')
 })
 
-test('stack_guides: Stack & Place in the inspector, the side and the place as pictures', async () => {
+test('stack_guides: Stack & Place opens on the fit it suggests, with the joints under it', async () => {
   const { page } = await launch()
   await addBox(page, '60')
   await page.getByRole('button', { name: 'Fit view' }).click()
-  await clearSelection(page)
-  const [beside, onTop] = [await partAt(page, 1), await partAt(page, 0)]
-  await tool(page, 'Stack & Place')
-  await page.mouse.click(...beside)
-  await page.mouse.click(...onTop)
-  await expect(page.getByRole('region', { name: 'Tool' })).toContainText('Setting down')
+  await page.keyboard.press('Escape')
+  await page.mouse.click(...await partAt(page, 1))
+  await part(page, 'Box').click({ modifiers: ['ControlOrMeta'] })
+  await page.keyboard.press('s')
+  const bar = page.getByRole('toolbar', { name: 'Preview' })
+  await expect(bar).toHaveAttribute('data-state', 'ready')
+  await page.getByRole('region', { name: 'Tool' }).getByRole('button', { name: 'Peg & hole' }).click()
+  await expect(bar).toHaveAttribute('data-state', 'ready')
+  // The pegs are inside the parts until they are pulled apart.
+  await bar.getByRole('button', { name: 'Apart' }).click()
+  await page.waitForTimeout(800)
   await shot(page, 'stack_guides')
+})
+
+test('lid: a lid for an open box, pulled apart', async () => {
+  const { page } = await launch()
+  await page.getByLabel('Planar face').selectOption({ label: 'Top · 1200 mm²' })
+  await command(page, 'Shell')
+  const bar = page.getByRole('toolbar', { name: 'Preview' })
+  await expect(bar).toHaveAttribute('data-state', 'ready')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('list', { name: 'Model history' }).locator('li')).toHaveCount(2)
+  await page.mouse.click(...(await rimAt(page)).point)
+  await page.getByRole('toolbar', { name: 'Selection tools' }).getByRole('button', { name: 'Lid', exact: true }).click()
+  await expect(bar).toHaveAttribute('data-state', 'ready')
+  await bar.getByRole('button', { name: 'Apart' }).click()
+  await page.waitForTimeout(800)
+  await expect(bar).toHaveAttribute('data-state', 'ready')
+  await shot(page, 'lid')
+})
+
+test('text: letters dragged across a face, their distances on the model', async () => {
+  const { page } = await launch()
+  await page.getByLabel('Planar face').selectOption({ label: 'Top · 1200 mm²' })
+  await page.keyboard.press('t')
+  const form = page.getByRole('form', { name: 'Text settings' })
+  await form.getByLabel('Text to place').fill('CAD')
+  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown')
+  const [x, y] = await handleAt(page.getByRole('button', { name: 'Drag the text' }))
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 40, y + 12, { steps: 6 })
+  await page.mouse.up()
+  await page.waitForTimeout(800)
+  await shot(page, 'text')
+})
+
+test('search: a tool found by another word for it', async () => {
+  const { page } = await launch()
+  await addBox(page, '60')
+  await page.getByRole('button', { name: 'Fit view' }).click()
+  await page.keyboard.press('ControlOrMeta+k')
+  await page.getByLabel('Search commands').fill('glue')
+  await shot(page, 'search')
 })
 
 test('align: Align in the inspector with three parts chosen', async () => {
   const { page } = await launch()
   await addBox(page, '60')
   await addBox(page, '90')
+  await page.getByRole('button', { name: 'Fit view', exact: true }).click()
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Clear selection' }).click().catch(() => {})
   await tool(page, 'Align')
@@ -113,6 +161,7 @@ test('context_bar: three parts chosen, the bar for all of them', async () => {
   const { page } = await launch()
   await addBox(page, '60')
   await addBox(page, '90')
+  await page.getByRole('button', { name: 'Fit view', exact: true }).click()
   await page.keyboard.press('Escape')
   await part(page, 'Box').click()
   await part(page, 'Box2').click({ modifiers: ['ControlOrMeta'] })
@@ -123,6 +172,7 @@ test('context_bar: three parts chosen, the bar for all of them', async () => {
 test('connect: the joint gallery for two touching parts', async () => {
   const { page } = await launch()
   await addBox(page, '40')
+  await page.getByRole('button', { name: 'Fit view', exact: true }).click()
   await page.keyboard.press('Escape')
   await part(page, 'Box2').click()
   if (await part(page, 'Box2').getAttribute('aria-pressed') !== 'true') await part(page, 'Box2').click()
@@ -181,6 +231,7 @@ for (const kind of ['ornate_frame', 'scroll_corner', 'floral_corner', 'ornate_mo
     await pickShape(form, kind)
     if (kind === 'ornate_frame') {
       await form.locator('[data-kind="ornate_frame"]').evaluate((tile) => tile.scrollIntoView({ block: 'center' }))
+      await expect(page.getByRole('toolbar', { name: 'Preview' })).toHaveAttribute('data-state', 'ready', { timeout: 60_000 })
       await shot(page, 'architecture')
     }
     await form.getByRole('button', { name: 'Create', exact: true }).click()

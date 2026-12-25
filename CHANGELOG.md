@@ -3,6 +3,39 @@
 Each version's section is the GitHub release's notes, and what the in-app
 updater shows (`scripts/release_notes.py`).
 
+## 0.13.0 (not released yet)
+
+Parts that go together by themselves, previews everywhere, and fewer clicks to get there. Every project from earlier
+versions opens and rebuilds as it did. A project with a new lid, cap, base or plug in it needs 0.13.0 or later.
+
+- **Lids, caps, bases and plugs.** Click the rim of an open box, a flat top, an underside or a hole, and the piece that
+  fits it is made in place, with your printer's clearance. It follows when the part it fits changes size. The sides have
+  to be straight over the depth of the lip or recess; anything else is refused with the reason.
+- **Stack and Align suggest the fit.** Stack opens on the best way two parts go together: a shaft in its hole, parts
+  that already touch, or their best flat faces. **Next fit** shows the others. Align opens on the smallest move that
+  lines the parts up. A part dropped beside another offers to be seated on it.
+- **Join as you place.** When the parts meet, **Join with** offers pegs, a snap tab, a tab, a dovetail, a tongue and
+  groove, screws or a thread. Point at one to see it on both parts. The placement and the joint are one Undo.
+- **See it before it is made.** Every tool that makes or changes geometry, and every History edit, shows its exact
+  result first. The bar under the model pulls the pieces **Apart**, shows them in **X-ray**, and has **Apply** and
+  **Cancel**.
+- **One way to finish.** Enter, a click on empty space or starting another tool makes what is shown; Escape doesn't. A
+  tool showing an error, or still working, is never applied by itself.
+- **Text you can grab.** Drag text by its letters: they follow the pointer, catch on the face's middle and edges, and
+  have handles to turn and size them. Text edited from History has the same handles.
+- **Distances that say what they mean.** Joints and holes are placed **From left** and **From bottom** instead of U and
+  V, drawn on the model, and typed there.
+- **Fewer clicks.** The likeliest tool leads the bar beside what you clicked: Lid on an open rim, Join where parts
+  touch. Tools show their names where there is room, a new shape's size is ready to type, and command search finds
+  tools by other words ("glue" finds Join) with the ones you used last first. The first shape of a new project stays in
+  sight as you size it.
+- **Keys for the common tools.** S Stack, A Align, J Join, M Move, R Rotate, H Hole, T Text, and Shift+R for the last
+  tool again. A key you set yourself wins.
+- **Faster.** On a detailed project, deleting asks at once instead of after up to 24 seconds, and works out what each
+  choice does while you read. Undo in a 3,000-step history takes about half as long, pointing at a detailed model about a
+  tenth, and detailed parts are drawn in about half the time.
+- **A new icon,** in the Simple Office family.
+
 ## 0.12.1 (2026-12-13)
 
 The app itself is unchanged; this release updates the documentation.

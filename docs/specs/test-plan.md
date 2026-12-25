@@ -1979,3 +1979,14 @@ compare the columns, not the figures with other sections.
 - **Turning the view.** The app's own work is under 3 ms a frame on the board; the rest is drawing, done in software here.
   **Open:** time it on a machine with a graphics card.
 - `app/tests/probes/perf.spec.ts` times all of this in the window (`PERF_PROJECT`, `PERF_OUT`).
+
+## UX overhaul, phase 9: finish
+
+- `empty.spec.ts`: in an empty project, a first shape too big for the view is framed as it is made, and one that fits
+  leaves the view alone. With a part in the project the view never moves by itself.
+- In the rail, a name too long for one line takes two ("Stack & Place"). By eye, in a window 1,400 px wide or more.
+- `accessories.spec.ts`: while the lever's end is picked for a knob cap or guard, the shape's preview stands aside; it had
+  covered the lever since phase 4. Phase 7's window run left out 14 of the 38 spec files, so nothing caught it until now.
+  After a change to previews or to picking, run every spec file once at the default size.
+- README pictures: `SHOTS=<folder> npx playwright test -c tests/probes/readme-shots.config.mts`, then look at every one
+  before copying it to `docs/shots`.
