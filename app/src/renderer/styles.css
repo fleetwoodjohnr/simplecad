@@ -204,10 +204,12 @@ body {
     opacity: 0;
   }
 }
+/* A dialog is centred with `translate`, which adds to this `transform`: no more than a nudge, or it flies across the
+   window as it opens and a quick click misses its buttons. */
 @keyframes dialogIn {
   from {
     opacity: 0;
-    transform: translate(-50%, -48%) scale(0.97);
+    transform: translateY(2%) scale(0.97);
   }
 }
 @keyframes slideUp {

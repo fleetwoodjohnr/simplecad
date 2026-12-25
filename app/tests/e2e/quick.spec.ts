@@ -8,7 +8,7 @@ const tool = (page: Page) => page.getByRole('region', { name: 'Tool' })
 const rail = (page: Page) => page.getByRole('toolbar', { name: 'Modeling tools' })
 const shown = (page: Page) => expect(page.getByRole('toolbar', { name: 'Preview' })).toHaveAttribute('data-state', 'ready')
 
-test('a letter opens a tool, Shift+R opens the last one again, and neither acts while typing', async () => {
+test('a letter opens a tool, Shift+R opens the last one again, and neither acts while typing @viewport', async () => {
   const { page } = await launch()
   await addBox(page, '60')
   await page.locator('canvas').focus()
@@ -30,7 +30,7 @@ test('a letter opens a tool, Shift+R opens the last one again, and neither acts 
   await expect(errors(page)).toHaveCount(0)
 })
 
-test('search finds a tool by what it does, and leads with the ones last used', async () => {
+test('search finds a tool by what it does, and leads with the ones last used @viewport', async () => {
   const { page } = await launch()
   await addBox(page, '60')
   await page.locator('canvas').focus()
@@ -47,6 +47,25 @@ test('search finds a tool by what it does, and leads with the ones last used', a
   await search.getByLabel('Search commands').fill('hollow')
   await expect(search.getByRole('listitem')).toHaveCount(1)
   await expect(search.getByRole('button', { name: 'Shell', exact: true })).toBeVisible()
+})
+
+test('a dialog opens where it stays, so a quick click lands on its buttons', async () => {
+  const { page } = await launch()
+  await page.getByRole('button', { name: 'Command search' }).click()
+  const [first, last] = await page.getByRole('dialog', { name: 'Command search' }).evaluate((dialog: HTMLElement) => {
+    const middle = () => { const box = dialog.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2] }
+    // Its opening animation played again, held at its first moment and then ended.
+    dialog.style.animation = 'none'
+    dialog.getBoundingClientRect()
+    dialog.style.animation = ''
+    const [opening] = dialog.getAnimations()
+    opening.pause()
+    opening.currentTime = 0
+    const start = middle()
+    opening.finish()
+    return [start, middle()]
+  })
+  expect(Math.hypot(first[0] - last[0], first[1] - last[1])).toBeLessThan(20)
 })
 
 test('a shape: click its picture, type its size, press Enter', async () => {

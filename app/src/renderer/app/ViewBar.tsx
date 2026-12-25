@@ -36,8 +36,9 @@ export function ViewCorner({ views, onChange, xray, joint }: {
         <Segmented label="Joined parts" value={joint.mode} options={jointModes} onChange={joint.onChange} />
       </span>}
       {xray && <label className="flex h-7 items-center gap-1 px-1 text-text-2">
-        X-ray opacity
-        <input type="range" aria-label="X-ray opacity" className="w-24 accent-accent" min={0.05} max={0.9} step={0.05} value={views.opacity}
+        {/* In a small window the words would take a second line, over the joints being placed. */}
+        <span className="max-[1000px]:hidden">X-ray opacity</span>
+        <input type="range" aria-label="X-ray opacity" title="X-ray opacity" className="w-24 accent-accent" min={0.05} max={0.9} step={0.05} value={views.opacity}
           onChange={(event) => onChange({ ...views, opacity: Number(event.target.value) })} />
       </label>}
     </div>

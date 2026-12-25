@@ -34,6 +34,8 @@ versions opens and rebuilds as it did. A project with a new lid, cap, base or pl
 - **Faster.** On a detailed project, deleting asks at once instead of after up to 24 seconds, and works out what each
   choice does while you read. Undo in a 3,000-step history takes about half as long, pointing at a detailed model about a
   tenth, and detailed parts are drawn in about half the time.
+- **Small fixes.** Dialogs open in place instead of sliding across the window, so a quick click no longer misses. In a
+  small window, the bar under the model no longer covers the joint being placed.
 - **A new icon,** in the Simple Office family.
 
 ## 0.12.1 (2026-12-13)
