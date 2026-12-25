@@ -1,6 +1,6 @@
 // Turns an engine mesh into three.js geometry: one indexed surface for the faces, and line segments for the edges.
 
-import { Box3, BufferAttribute, BufferGeometry, Sphere, Vector3 } from 'three'
+import { Box3, BufferAttribute, BufferGeometry, LineSegments, Matrix4, Mesh, Ray, Sphere, Vector3, type Raycaster } from 'three'
 import type { MeshData, Vec3 } from '@/shared/engine-protocol'
 
 export function surfaceGeometry(mesh: MeshData): BufferGeometry {
@@ -36,6 +36,87 @@ export function edgeGeometry(mesh: MeshData, ranges = [[0, mesh.edgeStart.length
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new BufferAttribute(out, 3))
   return geometry
+}
+
+/** Whether a ray meets the box at `b` in `boxes` (its lowest x, y and z, then its highest), given `room` more all round. */
+function meetsBox(boxes: Float64Array, b: number, { origin: o, direction: d }: Ray, room: number) {
+  let [near, far] = [0, Infinity]
+  for (let axis = 0; axis < 3; axis++) {
+    const at = axis === 0 ? o.x : axis === 1 ? o.y : o.z
+    const along = axis === 0 ? d.x : axis === 1 ? d.y : d.z
+    const low = boxes[b + axis] - room - at, high = boxes[b + axis + 3] + room - at
+    if (along === 0) {
+      if (low > 0 || high < 0) return false
+      continue
+    }
+    const one = low / along, two = high / along
+    near = Math.max(near, Math.min(one, two))
+    far = Math.min(far, Math.max(one, two))
+    if (near > far) return false
+  }
+  return true
+}
+
+/** Has a ray test only the faces (or edges) whose boxes it meets: three.js tests every triangle of the model, and on a
+ * detailed one nearly all are in faces far from the pointer. `runs` gives where each face's triangles, or each edge's
+ * points, start; the boxes are made on the first ray after the object's geometry changes. */
+export function pickByRuns<T extends Mesh | LineSegments>(object: T, runs: () => ArrayLike<number> | undefined): T {
+  const whole = object.raycast
+  const lines = object instanceof LineSegments
+  // Boxes round blocks of runs too: faces that follow each other are mostly of one part.
+  const BLOCK = 64
+  let starts = new Uint32Array(), boxes = new Float64Array(), blocks = new Float64Array(), of: BufferGeometry | undefined
+  const measure = (geometry: BufferGeometry, from: ArrayLike<number>) => {
+    const { array: points } = geometry.getAttribute('position')
+    const index = geometry.index?.array
+    const count = Math.max(0, from.length - 1)
+    of = geometry
+    starts = new Uint32Array(count + 1)
+    // An edge of n points is n - 1 segments, two points each; a face's triangles are three each.
+    for (let run = 0; run < count; run++) {
+      const size = from[run + 1] - from[run]
+      starts[run + 1] = starts[run] + (lines ? Math.max(0, size - 1) * 2 : size * 3)
+    }
+    boxes = new Float64Array(count * 6).fill(Infinity)
+    blocks = new Float64Array(Math.ceil(count / BLOCK) * 6).fill(Infinity)
+    for (const all of [boxes, blocks]) for (let b = 3; b < all.length; b += 6) all.fill(-Infinity, b, b + 3)
+    for (let run = 0; run < count; run++) {
+      const [b, block] = [run * 6, Math.floor(run / BLOCK) * 6]
+      for (let at = starts[run]; at < starts[run + 1]; at++) {
+        const p = (index ? index[at] : at) * 3
+        for (let axis = 0; axis < 3; axis++) {
+          const value = points[p + axis]
+          if (value < boxes[b + axis]) boxes[b + axis] = value
+          if (value > boxes[b + axis + 3]) boxes[b + axis + 3] = value
+        }
+      }
+      for (let axis = 0; axis < 3; axis++) {
+        blocks[block + axis] = Math.min(blocks[block + axis], boxes[b + axis])
+        blocks[block + axis + 3] = Math.max(blocks[block + axis + 3], boxes[b + axis + 3])
+      }
+    }
+  }
+  const inverse = new Matrix4(), local = new Ray()
+  object.raycast = (raycaster: Raycaster, hits) => {
+    const geometry = object.geometry as BufferGeometry
+    const from = runs()
+    if (!from || !geometry.getAttribute('position')) return whole.call(object, raycaster, hits)
+    if (of !== geometry) measure(geometry, from)
+    local.copy(raycaster.ray).applyMatrix4(inverse.copy(object.matrixWorld).invert())
+    // Flat faces have flat boxes: a hair of room keeps rounding from missing them.
+    const room = lines ? raycaster.params.Line.threshold : 1e-6
+    const { start, count } = geometry.drawRange
+    for (let block = 0; block * 6 < blocks.length; block++) {
+      if (!meetsBox(blocks, block * 6, local, room)) continue
+      for (let run = block * BLOCK; run < Math.min(starts.length - 1, (block + 1) * BLOCK); run++) {
+        if (!meetsBox(boxes, run * 6, local, room)) continue
+        geometry.setDrawRange(starts[run], starts[run + 1] - starts[run])
+        whole.call(object, raycaster, hits)
+      }
+    }
+    geometry.setDrawRange(start, count)
+  }
+  return object
 }
 
 /** The triangle indices of these ranges of parts, one list. */

@@ -10,7 +10,10 @@
 #include <GeomConvert_BSplineSurfaceToBezierSurface.hxx>
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <limits>
+#include <mutex>
+#include <numeric>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -36,6 +39,9 @@
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepGProp.hxx>
+#include <BRepGProp_Domain.hxx>
+#include <BRepGProp_Face.hxx>
+#include <BRepGProp_Vinert.hxx>
 #include <BRepIntCurveSurface_Inter.hxx>
 #include <BRepLProp_SLProps.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
@@ -64,6 +70,7 @@
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <NCollection_List.hxx>
+#include <OSD_Parallel.hxx>
 #include <Poly_Connect.hxx>
 #include <Poly_Triangulation.hxx>
 #include <ShapeAnalysis_ShapeTolerance.hxx>
@@ -226,6 +233,23 @@ std::pair<gp_XYZ, gp_XYZ> corners(const TopoDS_Shape &shape) {
     return {gp_XYZ(0, 0, 0), gp_XYZ(0, 0, 0)};
   }
   return {box.CornerMin().XYZ(), box.CornerMax().XYZ()};
+}
+
+// `work(i)` for each i below `count`, on every core: for faces measured one by one, where each answer is its own.
+// The first failure is thrown again once all have stopped.
+template <typename Work> void each_at_once(int count, const Work &work) {
+  std::exception_ptr failed;
+  std::mutex guard;
+  // A handful is done sooner than it is handed out.
+  OSD_Parallel::For(0, count, [&](int i) {
+    try {
+      work(i);
+    } catch (...) {
+      const std::lock_guard<std::mutex> lock(guard);
+      if (!failed) failed = std::current_exception();
+    }
+  }, count < 16);
+  if (failed) std::rethrow_exception(failed);
 }
 
 bool display_mesh(const TopoDS_Shape &shape) {
@@ -576,10 +600,10 @@ rust::Vec<double> bounds(const Shape &shape) {
 rust::Vec<FaceData> faces(const Shape &shape) {
   ShapeMap map;
   TopExp::MapShapes(shape.shape, TopAbs_FACE, map);
-  rust::Vec<FaceData> out;
-  out.reserve(map.Extent());
-  for (int i = 1; i <= map.Extent(); ++i) {
-    const TopoDS_Face face = TopoDS::Face(map.FindKey(i));
+  // Imported boards have thousands of faces, and measuring them was most of the wait to see one.
+  std::vector<FaceData> found(map.Extent());
+  each_at_once(map.Extent(), [&](int i) {
+    const TopoDS_Face face = TopoDS::Face(map.FindKey(i + 1));
     FaceData data{};
     if (const auto plane = analyse_plane(face)) {
       data.planar = true;
@@ -597,8 +621,11 @@ rust::Vec<FaceData> faces(const Shape &shape) {
       data.center = {c.X(), c.Y(), c.Z()};
       data.area = props.Mass();
     }
-    out.push_back(data);
-  }
+    found[i] = data;
+  });
+  rust::Vec<FaceData> out;
+  out.reserve(found.size());
+  for (const FaceData &data : found) out.push_back(data);
   return out;
 }
 
@@ -1311,9 +1338,38 @@ rust::Vec<double> shape_location(const Shape &shape) {
 
 double volume(const Shape &shape) {
   if (display_mesh(shape.shape)) return 0.0;
-  GProp_GProps props;
-  BRepGProp::VolumeProperties(shape.shape, props);
-  return props.Mass();
+  // `BRepGProp::VolumeProperties` face by face: the same point to measure from, and the same order to add up in.
+  gp_XYZ middle(0, 0, 0);
+  int corners = 0;
+  for (TopExp_Explorer it(shape.shape, TopAbs_VERTEX); it.More(); it.Next(), ++corners) {
+    middle += BRep_Tool::Pnt(TopoDS::Vertex(it.Current())).XYZ();
+  }
+  if (corners > 0) middle /= corners;
+  std::vector<TopoDS_Face> faces;
+  for (TopExp_Explorer it(shape.shape, TopAbs_FACE); it.More(); it.Next()) faces.push_back(TopoDS::Face(it.Current()));
+  // It measures a face that is only a mesh another way, and may leave out one that bounds nothing.
+  if (std::any_of(faces.begin(), faces.end(), [](const TopoDS_Face &face) {
+        return display_mesh(face) || (face.Orientation() != TopAbs_FORWARD && face.Orientation() != TopAbs_REVERSED);
+      })) {
+    GProp_GProps props;
+    BRepGProp::VolumeProperties(shape.shape, props);
+    return props.Mass();
+  }
+  std::vector<double> parts(faces.size(), 0.0);
+  each_at_once(static_cast<int>(faces.size()), [&](int i) {
+    BRepGProp_Face face;
+    face.Load(faces[i]);
+    BRepGProp_Vinert part;
+    part.SetLocation(gp_Pnt(middle));
+    if (faces[i].NbChildren() == 0) {
+      part.Perform(face);
+    } else {
+      BRepGProp_Domain domain(faces[i]);
+      part.Perform(face, domain);
+    }
+    parts[i] = part.Mass();
+  });
+  return std::accumulate(parts.begin(), parts.end(), 0.0);
 }
 
 // `split_solid` and `SplitFeature` in legacy-python:simplecad/kernel/split.py.

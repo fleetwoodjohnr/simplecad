@@ -147,8 +147,8 @@ export const renameBody = (revision: number, name: string, to: string) =>
   send<ModelResult>({ op: 'rename', revision, rename: name, to }).then(accept)
 export const ungroup = (revision: number, name: string) =>
   send<ModelResult>({ op: 'ungroup', revision, ungroup: name }).then(accept)
-export const deletePlan = (revision: number, target: DeleteTarget) =>
-  send<DeletePlan | null>({ op: 'deletePlan', revision, ...target })
+export const deletePlan = (revision: number, target: DeleteTarget, choice?: DependentChoice) =>
+  send<DeletePlan | null>({ op: 'deletePlan', revision, ...target, ...(choice ? { choice } : {}) })
 export const remove = (revision: number, target: DeleteTarget, dependents: DependentChoice) =>
   send<ModelResult>('deleteStepId' in target
     ? { op: 'deleteStep', revision, ...target, dependents }

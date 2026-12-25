@@ -3,7 +3,7 @@ import type { SketchPlane, SketchDraftEdit, SketchSolidEdit, SketchSolution } fr
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, TextNote, type AppearanceEdit, type RenameEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type SwitchFit, type Source, type StackEdit, type StackSettings, type StackStep, type JoinEdit, type JoinStep, type JoinWith, type Fit, type FittedStyle, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, TextNote, type AppearanceEdit, type RenameEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeleteConsequences, DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type SwitchFit, type Source, type StackEdit, type StackSettings, type StackStep, type JoinEdit, type JoinStep, type JoinWith, type Fit, type FittedStyle, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
 import { joinSizes } from './joinSizes'
 import { lineUpOffsets } from '../shared/lineUp'
 
@@ -97,10 +97,11 @@ export interface Project {
   setAppearance(change: { names: string[]; color?: string; resetColor: boolean; opacity?: number; resetOpacity: boolean }): Project
   renameBody(old: string, to: string, shown: { id?: string; name: string; shape: Shape }[]): State
   deleteBodies(bodies: string[], group: string | undefined, shown: { id?: string; name: string; shape: Shape }[]): State
-  /** What deleting these bodies, or History step `step`, would do to the steps that use them, with each choice carried
-   * out (`deleted`, `kept`); null when no step does. */
-  deletePlan(bodies: string[], group: string | undefined, step: string | undefined,
-    shown: { id?: string; name: string; shape: Shape }[]): (DeletePlan & { deleted: State; kept?: State | null }) | null
+  /** The steps that use what goes, without a rebuild: empty where only a rebuild tells, null where nothing would rebuild. */
+  deleteUsers(bodies: string[], group: string | undefined, step: string | undefined): string[] | null
+  /** One choice carried out on a copy: who uses what goes, what the choice does, and the project after it. */
+  deleteChoice(bodies: string[], group: string | undefined, step: string | undefined, keep: boolean,
+    shown: { id?: string; name: string; shape: Shape }[]): { users: string[]; does: DeleteConsequences; after: State }
   /** Deletes, deleting the steps that use what goes too, or with `keep` keeping what they built. */
   deleteWith(bodies: string[], group: string | undefined, step: string | undefined, keep: boolean,
     shown: { id?: string; name: string; shape: Shape }[]): State
@@ -535,17 +536,19 @@ export class EngineDocument {
   }
 
   /** What deleting `target` would do to the steps that use it, or null when nothing does. Changes nothing. */
-  deletePlan(revision: number, target: DeleteTarget): DeletePlan | null {
+  deletePlan(revision: number, target: DeleteTarget, choice?: DependentChoice): DeletePlan | null {
     this.checkRevision(revision)
     const { bodies, project } = this.current
-    const found = 'deleteStepId' in target
-      ? project.deletePlan([], undefined, target.deleteStepId, this.shapes(bodies))
-      : project.deletePlan(this.bodyNames(bodies, target.deleteBodies), target.deleteGroup, undefined, this.shapes(bodies))
-    if (!found) return null
-    const { deleted, kept, ...plan } = found
-    // Taking either choice reuses its result: on a large project, working it out again takes seconds.
-    this.planned = ([['delete', deleted], ['keep', kept]] as const).flatMap(([dependents, state]) =>
-      state ? [{ step: deletion(target, dependents), state: this.rebuiltState(state) }] : [])
+    const [names, group, step] = 'deleteStepId' in target
+      ? [[], undefined, target.deleteStepId] : [this.bodyNames(bodies, target.deleteBodies), target.deleteGroup, undefined]
+    if (!choice) {
+      this.planned = []
+      const users = project.deleteUsers(names, group, step)
+      return users && { users }
+    }
+    const { after, ...plan } = project.deleteChoice(names, group, step, choice === 'keep', this.shapes(bodies))
+    // Taking the choice reuses its result: on a large project, working it out again takes seconds.
+    this.planned.push({ step: deletion(target, choice), state: this.rebuiltState(after) })
     return plan
   }
 

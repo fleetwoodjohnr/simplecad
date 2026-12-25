@@ -49,8 +49,19 @@ test('deleting a part another step uses asks first; Cancel, and keeping the othe
   const status = page.getByTestId('engine-status')
   const ask = page.getByRole('dialog', { name: 'Delete Cylinder?' })
 
+  // The question comes up before its choices are worked out, which takes seconds on a large project.
+  await page.evaluate(() => {
+    const seen = new MutationObserver(() => {
+      const dialog = document.querySelector('[role=dialog]')
+      if (!dialog) return
+      document.body.dataset.firstAsked = dialog.textContent ?? ''
+      seen.disconnect()
+    })
+    seen.observe(document.body, { childList: true, subtree: true })
+  })
   await partList(page).getByRole('button', { name: 'Delete Cylinder', exact: true }).click()
   await expect(ask).toContainText('Arrange uses what you are deleting.')
+  await expect(page.locator('body')).toHaveAttribute('data-first-asked', /Arrange uses what you are deleting.*Working out what else changes/)
   await expect(ask.getByRole('region', { name: 'Delete them too' })).toContainText('Also removes from History: Arrange.')
   await expect(ask.getByRole('region', { name: 'Keep their shapes' })).toContainText('Cylinder2 stays exactly as it is')
   // The question holds the keys: Delete asks nothing more, and Escape cancels.

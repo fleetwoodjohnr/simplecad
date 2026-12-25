@@ -462,17 +462,21 @@ impl From<scad::document::Consequences> for DeleteConsequences {
     }
 }
 
-/// The steps that use what is to be deleted, what deleting them too would do, and what keeping their shapes would
-/// (`keep`), or why that cannot be done (`keep_error`). `deleted` and `kept` are the project after each choice, so
-/// taking one rebuilds nothing again.
+/// The steps that use what is being deleted, what one choice does with them, and the project after it, so that taking
+/// the choice rebuilds nothing again.
 #[napi(object, object_from_js = false)]
-pub struct DeletePlan {
+pub struct DeleteChoice {
     pub users: Vec<String>,
-    pub delete: DeleteConsequences,
-    pub deleted: OpenedProject,
-    pub keep: Option<DeleteConsequences>,
-    pub kept: Option<OpenedProject>,
-    pub keep_error: Option<String>,
+    pub does: DeleteConsequences,
+    pub after: OpenedProject,
+}
+
+fn dependents(keep: bool) -> scad::document::Dependents {
+    if keep {
+        scad::document::Dependents::Keep
+    } else {
+        scad::document::Dependents::Delete
+    }
 }
 
 /// Bodies (with a group deleted with them), or one History step.
@@ -1228,47 +1232,47 @@ impl Project {
         Ok(self.rebuilt_model(model, report))
     }
 
-    /// What deleting these bodies, or History step `step`, would do to the steps that use them; none when no step
-    /// does. The project is not changed.
+    /// The steps that use these bodies, or History step `step`, found without a rebuild (`Model::delete_users`).
     #[napi]
-    pub fn delete_plan(
+    pub fn delete_users(
         &self,
         bodies: Vec<String>,
         group: Option<String>,
         step: Option<String>,
+    ) -> Result<Option<Vec<String>>> {
+        self.model
+            .delete_users(removal(&bodies, group.as_deref(), step.as_deref()))
+            .map_err(Error::from_reason)
+    }
+
+    /// What deleting these bodies, or History step `step`, would do with the steps that use them deleted too, or with
+    /// `keep` left as they built. The project is not changed.
+    #[napi]
+    pub fn delete_choice(
+        &self,
+        bodies: Vec<String>,
+        group: Option<String>,
+        step: Option<String>,
+        keep: bool,
         shown: Vec<ShownBody>,
-    ) -> Result<Option<DeletePlan>> {
-        let plan = self
+    ) -> Result<DeleteChoice> {
+        let (users, choice) = self
             .model
-            .delete_plan(
+            .delete_choice(
                 removal(&bodies, group.as_deref(), step.as_deref()),
+                dependents(keep),
                 &self.original,
                 &self.shown_shapes(shown),
             )
             .map_err(Error::from_reason)?;
-        Ok(plan.map(|plan| {
-            let (keep, kept, keep_error) = match plan.keep {
-                Some(Ok(choice)) => (
-                    Some(choice.does.into()),
-                    Some(self.rebuilt_model(choice.model, choice.report)),
-                    None,
-                ),
-                Some(Err(error)) => (None, None, Some(error)),
-                None => (None, None, None),
-            };
-            DeletePlan {
-                users: plan.users,
-                delete: plan.delete.does.into(),
-                deleted: self.rebuilt_model(plan.delete.model, plan.delete.report),
-                keep,
-                kept,
-                keep_error,
-            }
-        }))
+        Ok(DeleteChoice {
+            users,
+            does: choice.does.into(),
+            after: self.rebuilt_model(choice.model, choice.report),
+        })
     }
 
-    /// Deletes as `delete_plan` describes: the steps using what goes are deleted too, or with `keep` what they built
-    /// stays as it is (`Model::delete`).
+    /// Deletes as `delete_choice` describes (`Model::delete`).
     #[napi]
     pub fn delete_with(
         &self,
@@ -1279,15 +1283,10 @@ impl Project {
         shown: Vec<ShownBody>,
     ) -> Result<OpenedProject> {
         let mut model = self.model.clone();
-        let dependents = if keep {
-            scad::document::Dependents::Keep
-        } else {
-            scad::document::Dependents::Delete
-        };
         let report = model
             .delete(
                 removal(&bodies, group.as_deref(), step.as_deref()),
-                dependents,
+                dependents(keep),
                 &self.original,
                 &self.shown_shapes(shown),
             )

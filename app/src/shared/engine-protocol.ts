@@ -296,9 +296,9 @@ export interface DeleteStepEdit { deleteStepId: string; dependents: DependentCho
 export type DeleteTarget = { deleteBodies: number[]; deleteGroup?: string } | { deleteStepId: string }
 /** What one choice does besides the delete itself, by name. */
 export interface DeleteConsequences { steps: string[]; deleted: string[]; restored: string[]; changed: string[]; kept: string[] }
-/** The steps that use what is being deleted (`users`), and what each choice would do; `keepError`: why their shapes
- * cannot be kept. */
-export interface DeletePlan { users: string[]; delete: DeleteConsequences; keep?: DeleteConsequences; keepError?: string }
+/** The steps that use what is being deleted, found without a rebuild (none here when only a rebuild tells); asked about one
+ * choice, what that would do (`does`), which on a large project takes seconds. */
+export interface DeletePlan { users: string[]; does?: DeleteConsequences }
 /** Round or bevel edges of one body; `edges` index the display's edges across every shown body. */
 export interface EdgeFinishEdit { edgeFinish: 'fillet' | 'chamfer'; edges: number[]; value: string }
 export const BODY_OPERATIONS = ['mirror', 'rectangular_pattern', 'circular_pattern', 'scale', 'boolean', 'split', 'draft'] as const
@@ -566,7 +566,8 @@ export type RendererCommand =
   | ({ op: 'rename'; revision: number } & RenameEdit)
   | ({ op: 'deleteBodies'; revision: number } & DeleteEdit)
   | ({ op: 'deleteStep'; revision: number } & DeleteStepEdit)
-  | ({ op: 'deletePlan'; revision: number } & DeleteTarget)
+  /** Answered at once without a `choice`; with one, that choice is carried out on a copy, ready to apply. */
+  | ({ op: 'deletePlan'; revision: number; choice?: DependentChoice } & DeleteTarget)
   | ({ op: 'createShape' | 'previewShape'; revision: number } & ShapeEdit)
   | ({ op: 'applySketchDraft'; revision: number } & SketchDraftEdit)
   | ({ op: 'previewSketchSolid' | 'applySketchSolid'; revision: number } & SketchSolidEdit)
@@ -1079,7 +1080,7 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         ((m.op === 'applyClipJoint' || m.op === 'previewClipJoint') && isClipJoint(m)) ||
         ((m.op === 'applyThreadedConnection' || m.op === 'previewThreadedConnection') && isThreadedConnection(m)) ||
         (m.op === 'group' && isGroup(m)) || (m.op === 'plate' && isPlate(m)) || (m.op === 'threadGauges' && isThreadGauges(m)) || (m.op === 'moveBodies' && isMoveBodies(m)) || (m.op === 'health' && isIndex(m.revision)) || (m.op === 'ungroup' && isUngroup(m)) || (m.op === 'appearance' && isAppearance(m)) || (m.op === 'rename' && isRename(m)) || (m.op === 'deleteBodies' && isDelete(m)) || (m.op === 'deleteStep' && isDeleteStep(m)) ||
-        (m.op === 'deletePlan' && (isDelete(m) || isName((m as { deleteStepId?: unknown }).deleteStepId))) ||
+        (m.op === 'deletePlan' && (m.choice === undefined || isChoice(m.choice)) && (isDelete(m) || isName((m as { deleteStepId?: unknown }).deleteStepId))) ||
         ((m.op === 'applyConstruction' || m.op === 'previewConstruction') && isConstruction(m)) ||
         ((m.op === 'applyArrange' || m.op === 'previewArrange') && isArrange(m)) ||
         ((m.op === 'applySectionReplace' || m.op === 'previewSectionReplace') && isSectionReplace(m)) ||

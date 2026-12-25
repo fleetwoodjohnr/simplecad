@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { bodiesInRect, edgeGeometry, facePrism, surfaceGeometry } from '@/renderer/viewport/geometry'
+import { bodiesInRect, edgeGeometry, facePrism, pickByRuns, surfaceGeometry } from '@/renderer/viewport/geometry'
+import { LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import type { MeshData } from '@/shared/engine-protocol'
 
 // Two faces of one triangle each, and two edges: one straight (2 points), one bent (3 points).
@@ -78,5 +79,45 @@ describe('box select', () => {
     expect(bodiesInRect(shape, identity, 100, 100, { left: 45, top: 50, right: 55, bottom: 60 }, true)).toEqual([1])
     expect(bodiesInRect(shape, identity, 100, 100, { left: 0, top: 0, right: 60, bottom: 60 }, true)).toEqual([0, 1])
     expect(bodiesInRect(shape, identity, 100, 100, { left: 80, top: 0, right: 99, bottom: 20 }, true)).toEqual([])
+  })
+})
+
+describe('a ray through the model', () => {
+  /** 20 × 20 small squares facing different ways, two triangles each, with an edge of three points along each. */
+  const many = (() => {
+    const [positions, edgePoints]: number[][] = [[], []]
+    for (let i = 0; i < 400; i++) {
+      const [x, y, z] = [i % 20, Math.floor(i / 20), Math.sin(i) * 3]
+      const tilt = i % 3 ? 0 : 0.7
+      const corner = (a: number, b: number) => [x + a, y + b * (1 - tilt), z + b * tilt]
+      positions.push(...corner(0, 0), ...corner(0.9, 0), ...corner(0.9, 0.9), ...corner(0, 0), ...corner(0.9, 0.9), ...corner(0, 0.9))
+      edgePoints.push(...corner(0, 0), ...corner(0.5, 0), ...corner(0.9, 0))
+    }
+    const mesh: MeshData = {
+      positions: new Float32Array(positions), normals: new Float32Array(positions.length), indices: Uint32Array.from({ length: 2400 }, (_, i) => i),
+      faceTriStart: Uint32Array.from({ length: 401 }, (_, i) => i * 2), edgePoints: new Float32Array(edgePoints), edgeStart: Uint32Array.from({ length: 401 }, (_, i) => i * 3)
+    }
+    return mesh
+  })()
+
+  it('hits the same faces and edges when only the ones it could hit are tested', () => {
+    const bodies = [new Mesh(surfaceGeometry(many), new MeshBasicMaterial()), pickByRuns(new Mesh(surfaceGeometry(many), new MeshBasicMaterial()), () => many.faceTriStart)]
+    const edges = [new LineSegments(edgeGeometry(many), new LineBasicMaterial()), pickByRuns(new LineSegments(edgeGeometry(many), new LineBasicMaterial()), () => many.edgeStart)]
+    const ray = new Raycaster()
+    ray.params.Line.threshold = 0.1
+    let found = 0
+    for (let i = 0; i < 500; i++) {
+      const at = new Vector3(Math.abs(Math.sin(i * 1.7)) * 20, Math.abs(Math.cos(i * 2.3)) * 20, 20)
+      // Straight down for some: a ray along two axes' slabs.
+      const to = i % 5 ? new Vector3(Math.sin(i), Math.cos(i), -3).normalize() : new Vector3(0, 0, -1)
+      ray.set(at, to)
+      for (const pair of [bodies, edges]) {
+        const [plain, quick] = pair.map((object) => ray.intersectObject(object).map((hit) => [hit.faceIndex ?? hit.index, hit.distance]))
+        expect(quick).toEqual(plain)
+        found += plain.length
+      }
+      expect(bodies[1].geometry.drawRange).toEqual({ start: 0, count: Infinity })
+    }
+    expect(found).toBeGreaterThan(200)
   })
 })

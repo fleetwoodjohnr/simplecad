@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, PanelRightClose, PanelRightOpen, Search, SquareSplitHorizontal, Trash2, Ungroup, X } from 'lucide-react'
 import { FITTED_STYLES } from '@/shared/engine-protocol'
-import type { Fit, FittedStyle, JoinEdit, HoleWall, SwitchFit, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, ArrangeEdit, ConstructionEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, TextNote, TextSettings, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
+import type { Fit, FittedStyle, JoinEdit, HoleWall, SwitchFit, SnapCandidate, DeleteTarget, DependentChoice, ArrangeEdit, ConstructionEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, TextNote, TextSettings, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { cleanColour, displayLength, MOST_RECENT_COLOURS } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
 import { readTextFrame } from '../state/engine'
@@ -9,7 +9,7 @@ import { deletePlan, fittedKinds, holeSteps, isTextureOf, renameBody, setAppeara
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls, previewPace } from '../ui'
 import { ToolRail, UndoRedo, railTools } from './ToolRail'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
-import { DeleteDialog } from './DeleteDialog'
+import { DeleteDialog, type DeleteQuestion } from './DeleteDialog'
 import { PreviewBar, ProjectView, SectionBar, ViewCorner, ViewMenu, type Section } from './ViewBar'
 import { faceBeside, type SnapPoint } from '../viewport/snapping'
 import { defaultMode, effectiveModes, initialViews, viewLabels, viewMenuLabels, withParts } from '../viewport/display'
@@ -92,7 +92,7 @@ export function App() {
   /** Section view: not saved, and it changes no part. */
   const [sectionView, setSectionView] = useState<Section>()
   /** A delete waiting for the user to choose what happens to the steps that use what goes. */
-  const [deleteAsk, setDeleteAsk] = useState<{ what: string; target: DeleteTarget; plan: DeletePlan; revision: number }>()
+  const [deleteAsk, setDeleteAsk] = useState<{ what: string; target: DeleteTarget; revision: number } & DeleteQuestion>()
   const toggle = () => applyPreferences({ ...preferences, theme: dark ? 'light' : 'dark' })
   const [model, setModel] = useState<ModelResult>()
   const [preview, setPreview] = useState<DisplayShape>()
@@ -360,6 +360,15 @@ export function App() {
   const value = distance === '' ? NaN : Number(distance)
   const revision = model?.revision
   const asking = deleteAsk && deleteAsk.revision === revision ? deleteAsk : undefined
+  // The question shows at once; what each choice would do follows, one at a time, while it is open.
+  useEffect(() => {
+    const choice = !asking ? undefined : !asking.delete ? 'delete' : !asking.keep ? 'keep' : undefined
+    if (!asking || !choice) return
+    let active = true
+    const told = (found: DeleteQuestion['keep']) => { if (active) setDeleteAsk((now) => now && { ...now, [choice]: found }) }
+    void deletePlan(asking.revision, asking.target, choice).then((plan) => told(plan!.does), (failure: Error) => told(failure.message))
+    return () => { active = false }
+  }, [asking])
   const placement = useMemo<StackEdit | undefined>(() =>
     stackTool && stackTool.bodies.length && target !== undefined && !stackTool.stay
       ? { bodies: stackTool.bodies, ...(stackTool.contact === undefined ? {} : { moving: stackTool.contact }), target,
@@ -1239,12 +1248,15 @@ export function App() {
   /** Deletes `target` straight away when nothing else uses it, and otherwise asks first; `done` is said after. */
   const askOrDelete = async (what: string, target: DeleteTarget, done = '') => {
     if (revision === undefined) return undefined
-    // On a large project this takes a few seconds: both choices are carried out to say what each does.
-    setNotice(`Checking what uses ${what}…`)
-    const plan = await deletePlan(revision, target)
+    let plan = await deletePlan(revision, target)
+    if (plan && !plan.users.length) {
+      // Only a rebuild tells, which on a large project takes seconds.
+      setNotice(`Checking what uses ${what}…`)
+      plan = await deletePlan(revision, target, 'delete')
+    }
     if (!plan?.users.length) return remove(revision, target, 'delete').then((next) => { setNotice(done); return next })
     setNotice('')
-    setDeleteAsk({ what, target, plan, revision })
+    setDeleteAsk({ what, target, revision, users: plan.users, delete: plan.does })
     return undefined
   }
   /** Delete parts, a group or a History step; Undo brings it all back. When other steps use what goes, ask first. */
@@ -2979,7 +2991,7 @@ export function App() {
         {settingsOpen && <PreferencesDialog current={preferences} start={settingsOpen} onClose={() => setSettingsOpen(false)}
           onApply={(next) => { applyPreferences(next); setSettingsOpen(false) }} />}
         {searchOpen && <CommandSearch actions={offeredActions} shortcuts={shortcuts} recent={preferences.recentTools} close={() => setSearchOpen(false)} />}
-        {asking && <DeleteDialog what={asking.what} plan={asking.plan} onChoose={chooseDelete} onCancel={() => setDeleteAsk(undefined)} />}
+        {asking && <DeleteDialog what={asking.what} plan={asking} onChoose={chooseDelete} onCancel={() => setDeleteAsk(undefined)} />}
       </main>
     </TooltipProvider>
   )

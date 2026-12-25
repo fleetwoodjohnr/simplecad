@@ -10,7 +10,7 @@ import type { DisplayShape, SnapCandidate, Vec3, ViewFrame } from '@/shared/engi
 import { DEFAULT_PART_COLOUR, SELECTION_COLOUR, defaultMode, pickThrough, rangesIn, seeThrough, selectionColour, type PartLook, type ViewMode } from './display'
 import { isMac } from '../app/commands'
 import { clickActionFor, controlsAction, dragActionFor, effectiveMouse, mouseBindingOf, type MouseBindings } from '@/shared/controls'
-import { bodiesInRect, edgeGeometry, faceAtTriangle, facePrism, indexedGeometry, indicesOf, surfaceGeometry } from './geometry'
+import { bodiesInRect, edgeGeometry, faceAtTriangle, facePrism, indexedGeometry, indicesOf, pickByRuns, surfaceGeometry } from './geometry'
 import { crossings, kindLabel, nearRay, nearestSnap, onAxis, onGrid, partSnaps, type PartSnaps, type Segment, type SnapKind, type SnapPoint } from './snapping'
 import { viewportTransform, type TransformView } from './transform'
 
@@ -240,6 +240,8 @@ export function Viewport(props: Props) {
     }))
     const committed = new Mesh(new BufferGeometry(), body.material)
     let committedShape: DisplayShape | undefined
+    pickByRuns(body, () => displayed?.faceTriStart)
+    pickByRuns(committed, () => committedShape?.faceTriStart)
     /** The meshes of the solid parts that have a look of their own, one for each look. */
     let lookMeshes: Mesh[] = []
     const lookKey = (look?: PartLook) => look ? `${look.color ?? ''}|${look.opacity ?? 1}` : ''
@@ -288,7 +290,7 @@ export function Viewport(props: Props) {
         draw()
       }
     }
-    const edges = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0x292b30 }))
+    const edges = pickByRuns(new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0x292b30 })), () => displayed?.edgeStart)
     const chosen = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: SELECTION_COLOUR, depthTest: false }))
     chosen.renderOrder = 3
     let chosenKey = ''

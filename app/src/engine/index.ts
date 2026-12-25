@@ -188,7 +188,7 @@ async function onRenderer(channel: PortLike, data: unknown) {
       case 'readSketch': result = document.readSketch(req.revision, req.sketchId); break
       case 'snapPoints': result = document.snapPoints(req.revision, req.body); break
       case 'closestPoint': result = document.closestPoint(req.revision, req.face, req.edge, req.point); break
-      case 'deletePlan': result = document.deletePlan(req.revision, req); break
+      case 'deletePlan': result = document.deletePlan(req.revision, req, req.choice); break
       case 'solveSketch': result = document.solveSketch(req.revision, req.recipe); break
       case 'show': result = document.setVisible(req.body, req.visible, req.revision); break
       case 'save': result = new Uint8Array(document.save(req.revision)); break

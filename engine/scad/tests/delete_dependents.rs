@@ -135,6 +135,14 @@ impl Project {
             (self.model.document(), self.model.history_len("undo")),
             "asking changes nothing"
         );
+        // Asked without a rebuild: the same steps, or that only a rebuild tells.
+        let quick = self.model.delete_users(removal).unwrap();
+        assert_eq!(quick.is_some(), plan.is_some());
+        if let (Some(quick), Some(plan)) = (quick, &plan)
+            && !quick.is_empty()
+        {
+            assert_eq!(quick, plan.users);
+        }
         plan
     }
 }

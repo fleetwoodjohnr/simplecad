@@ -81,28 +81,40 @@ struct Taken {
 }
 
 impl Model {
-    /// The steps that use what `removal` takes, and what each choice would do. `None`: the delete rebuilds nothing,
-    /// so nothing can use it. A plan with no users has nothing to ask either, and its `delete` is ready to take.
-    /// This model is not changed.
+    /// The steps that use what `removal` takes, found without a rebuild, which takes seconds on a large project.
+    /// `None`: the delete rebuilds nothing, so nothing can use it. None named: steps that stay would run again, and
+    /// only running them (`delete_choice`) tells whether they still build.
+    pub fn delete_users(&self, removal: Removal<'_>) -> Result<Option<Vec<String>>, String> {
+        let before = Standing::of(self);
+        let taken = self.take(removal)?;
+        let unsound = taken.model.unsound(&before, &taken.gone);
+        if !unsound.is_empty() {
+            return Ok(Some(self.direct_users(
+                &unsound,
+                &taken.retired,
+                &taken.gone,
+            )));
+        }
+        let reruns = super::dependents(&taken.model.payload, &taken.changed)
+            .iter()
+            .any(|id| taken.model.recipe(id).is_ok());
+        Ok(reruns.then(Vec::new))
+    }
+
+    /// The steps that use what `removal` takes, and what each choice would do: `delete_users`, then `delete_choice`
+    /// for each. A plan with no users has nothing to ask, and its `delete` is ready to take. This model is not changed.
     pub fn delete_plan(
         &self,
         removal: Removal<'_>,
         original: &[u8],
         shown: &HashMap<String, Shape>,
     ) -> Result<Option<DeletePlan>, String> {
-        // Answered without a rebuild, which takes seconds on a large project, only when none is needed: no step
-        // that stays is without an input, or would run again. One that runs again can turn out not to build.
-        let before = Standing::of(self);
-        let taken = self.take(removal)?;
-        let reruns = super::dependents(&taken.model.payload, &taken.changed)
-            .iter()
-            .any(|id| taken.model.recipe(id).is_ok());
-        if !reruns && taken.model.unsound(&before, &taken.gone).is_empty() {
+        if self.delete_users(removal)?.is_none() {
             return Ok(None);
         }
-        let (users, delete) = self.try_delete(removal, Dependents::Delete, original, shown)?;
+        let (users, delete) = self.delete_choice(removal, Dependents::Delete, original, shown)?;
         let keep = (!users.is_empty()).then(|| {
-            self.try_delete(removal, Dependents::Keep, original, shown)
+            self.delete_choice(removal, Dependents::Keep, original, shown)
                 .map(|(_, choice)| choice)
         });
         Ok(Some(DeletePlan {
@@ -121,7 +133,7 @@ impl Model {
         original: &[u8],
         shown: &HashMap<String, Shape>,
     ) -> Result<Report, String> {
-        let (_, choice) = self.try_delete(removal, dependents, original, shown)?;
+        let (_, choice) = self.delete_choice(removal, dependents, original, shown)?;
         *self = choice.model;
         Ok(choice.report)
     }
@@ -173,7 +185,8 @@ impl Model {
         })
     }
 
-    fn try_delete(
+    /// The steps that use what `removal` takes, and one choice carried out on a copy of this model.
+    pub fn delete_choice(
         &self,
         removal: Removal<'_>,
         dependents: Dependents,
