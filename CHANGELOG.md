@@ -3,7 +3,7 @@
 Each version's section is the GitHub release's notes, and what the in-app
 updater shows (`scripts/release_notes.py`).
 
-## 0.13.0 (not released yet)
+## 0.13.0 (2026-12-25)
 
 Parts that go together by themselves, previews everywhere, and fewer clicks to get there. Every project from earlier
 versions opens and rebuilds as it did. A project with a new lid, cap, base or plug in it needs 0.13.0 or later.
