@@ -57,8 +57,9 @@ test('pointing previews, a click lines up as one Undo, and what is lined up alre
 
   await button(page, 'Left').click()
   await expect(history(page)).toHaveText(['Box', 'Box2', 'Move', 'Box3', 'Move2', 'Move3', 'Move4'])
-  // The panel stays open after a click, with the same parts, for the next alignment.
-  await expect(moves(page)).toContainText('Box, Box2 and Box3')
+  // The panel stays open after a click, with the same parts, and suggests the next alignment.
+  await expect(chosen(page)).toHaveText(['Box', 'Box2', 'Box3'])
+  await expect(panel(page).getByRole('form', { name: 'Suggested alignment' })).toContainText('Centres in Y')
   expect(await movedX(page, 'Move3')).toBe('-60')
   expect(await movedX(page, 'Move4')).toBe('-90')
   // Opening a step's settings from History closed Align. Again, on parts lined up already: nothing to do.

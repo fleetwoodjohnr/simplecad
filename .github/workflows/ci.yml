@@ -246,6 +246,11 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # Halves, side by side: all the tests take 16 minutes on a usual runner, and over 20 on a slow one.
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -265,11 +270,11 @@ jobs:
           mkdir -p release && tar -xzf linux-unpacked.tar.gz -C release
           sudo apt-get update
           sudo apt-get install -y xvfb libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libgl1-mesa-dri libegl1 libgles2
-          SCAD_PACKAGED="$PWD/release/linux-unpacked/simplecad" xvfb-run -a npx playwright test --fail-on-flaky-tests
+          SCAD_PACKAGED="$PWD/release/linux-unpacked/simplecad" xvfb-run -a npx playwright test --fail-on-flaky-tests --shard=${{ matrix.half }}/2
       - name: Save packaged Linux test failures
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: packaged-window-linux
+          name: packaged-window-linux-${{ matrix.half }}
           path: app/test-results
           if-no-files-found: ignore
