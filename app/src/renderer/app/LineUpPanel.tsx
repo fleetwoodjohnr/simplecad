@@ -68,7 +68,9 @@ export function LineUpPanel({ items, boxes, names, moved, meets, refused, orderK
       className="flex h-11 flex-col items-center justify-center gap-0.5 rounded-md border border-border bg-panel px-1 text-[11px] font-medium text-text-2 hover:border-accent hover:bg-accent-soft hover:text-accent-ink disabled:opacity-40 disabled:hover:border-border disabled:hover:bg-panel"
       // On a move, not on entering: the panel can open under a resting pointer, which previews nothing.
       onMouseMove={() => { if (pointed.current !== label) { pointed.current = label; onPreview(edit(ops)) } }} onFocus={() => onPreview(edit(ops))}
-      onMouseLeave={() => { pointed.current = undefined; rest() }} onBlur={() => rest()} onClick={() => onApply(edit(ops))}>
+      onMouseLeave={() => { pointed.current = undefined; rest() }} onBlur={() => rest()}
+      // Once it is made, the next suggestion shows, though the pointer is still here.
+      onClick={() => { pointed.current = undefined; onApply(edit(ops)) }}>
       <Picture className="size-5" strokeWidth={1.75} aria-hidden />{text}</button>
   )
   const staying = moved ? names.filter((_, i) => !items[i].some((body) => moved.includes(body))) : []

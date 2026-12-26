@@ -534,6 +534,8 @@ export function App() {
     previewPace.ms = paces.current[openKey] ?? 250
   }
   const livePreview = (run: () => Promise<DisplayShape>) => {
+    // Asked while a change is applied (a button it dims loses the focus), it is of the model before that change.
+    if (busyRef.current) return
     const state = live.current
     state.token++
     state.next = run

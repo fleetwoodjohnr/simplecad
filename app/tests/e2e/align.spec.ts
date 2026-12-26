@@ -79,6 +79,29 @@ test('pointing previews, a click lines up as one Undo, and what is lined up alre
   await expect(history(page).nth(6)).not.toHaveClass(undone)
 })
 
+test('the button clicked loses the focus while its alignment is made: no error, and the next one is suggested', { tag: '@viewport' }, async () => {
+  const { page } = await threeParts()
+  await choose(page, 'Box', 'Box2', 'Box3')
+  await command(page, 'Align')
+  await button(page, 'Left').hover()
+  await expect(moves(page)).toHaveText('Moves Box2 and Box3; Box stays put.')
+  // As a slow machine does it: the focus goes before the change is back. Any error is kept, however briefly it shows.
+  await button(page, 'Left').evaluate((left: HTMLElement) => {
+    const said = new Set<string>()
+    Object.assign(window, { said })
+    new MutationObserver(() => document.querySelectorAll('[role=alert]').forEach((alert) => said.add(alert.textContent ?? '')))
+      .observe(document.body, { subtree: true, childList: true, characterData: true })
+    left.focus()
+    left.click()
+    left.blur()
+  })
+  await expect(history(page)).toHaveCount(7)
+  await expect(panel(page).getByRole('form', { name: 'Suggested alignment' })).toContainText('Centres in Y')
+  await expect(moves(page)).toHaveText('Moves Box2 and Box3; Box stays put.')
+  await expect(page.locator('canvas')).toHaveAttribute('data-ghost', 'preview')
+  expect(await page.evaluate(() => [...(window as unknown as { said: Set<string> }).said])).toEqual([])
+})
+
 test('with the first chosen as the reference, it stays put', { tag: '@viewport' }, async () => {
   const { page } = await threeParts()
   await choose(page, 'Box2', 'Box')
