@@ -34,6 +34,12 @@ inspector, slim top bar). What each phase was checked with, and the timings, are
 | 8 | Speed: the delete question, pointing, drawing, Undo on long histories | done (`d8ae5df`, `e29a0f4`) |
 | 9 | README and pictures, changelog, this file | done |
 
+## Since 0.13.0, not released
+
+Drawer Organizer, on branch `drawer-organizer`. Every item is one of two kinds of part in the engine (`bin` and `holder`);
+what they are for is a list in `app/src/shared/organizer.ts`, so a new item is one line there. Left out: a one-piece
+insert, dragging bins in the 3D view itself, and dividers at uneven distances inside one bin.
+
 ## Not started
 
 - Lids, caps, bases and plugs on sides that are not straight over the depth of the lip or recess.

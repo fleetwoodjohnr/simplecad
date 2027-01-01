@@ -1990,3 +1990,19 @@ compare the columns, not the figures with other sections.
   After a change to previews or to picking, run every spec file once at the default size.
 - README pictures: `SHOTS=<folder> npx playwright test -c tests/probes/readme-shots.config.mts`, then look at every one
   before copying it to `docs/shots`.
+
+## Drawer Organizer
+
+- `organizer.rs`: each kind of part has the size, place and volume typed, and is one closed solid with every option on. A
+  Gridfinity foot seats in the baseplate's pocket and in another bin's lip without sharing volume with either, and pushed
+  0.1 mm further in any way it does. Baseplate pieces fit the bed and add up to the drawer. A bin with a hole drilled in it
+  stays that part while others are moved, added, renamed and deleted. `clipboard.rs`: one bin copied out of an organizer
+  has an organizer of its own, holding only that bin.
+- Pockets are cut without a boolean (`occt::sink_pockets`): a 7 × 9 cell baseplate in 0.25 s instead of 10 s in a debug
+  build. It trusts its caller that a pocket opens only through a flat face and touches nothing else, so a new kind of
+  pocket needs a test that its part is valid, closed and of the right volume.
+- `organizer.test.ts`: everything in the catalogue makes a part without problems in drawers 20, 50 and 90 mm high, in both
+  systems; finding room, catching on neighbours, resizing, growing, filling with a grid, and switching systems there and back.
+- `organizer.spec.ts`: a drawer typed in, filled, dragged, put right, made, opened from History and undone.
+- **Open:** print a battery holder and a Gridfinity bin with its baseplate. The pockets' 0.6 mm and the lip cut off at
+  0.6 mm thick are from others' designs, not from a print.

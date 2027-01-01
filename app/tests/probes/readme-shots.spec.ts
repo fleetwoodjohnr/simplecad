@@ -247,3 +247,21 @@ for (const kind of ['ornate_frame', 'scroll_corner', 'floral_corner', 'ornate_mo
     }
   })
 }
+
+test('organizer: a drawer laid out from above, beside its parts', async () => {
+  const { page } = await launch({ empty: true })
+  await page.getByRole('region', { name: 'Start' }).getByRole('button', { name: 'Drawer organizer' }).click()
+  const form = page.getByRole('form', { name: 'Drawer organizer' })
+  for (const [name, value] of [['width', '360'], ['depth', '240'], ['height', '60']]) {
+    await form.getByLabel(`Drawer ${name}`, { exact: true }).fill(value)
+    await form.getByLabel(`Drawer ${name}`, { exact: true }).press('Enter')
+  }
+  for (const [group, label] of [['Batteries', 'AA batteries'], ['Batteries', 'AAA batteries'], ['Desk', 'Sticky notes'], ['Desk', 'Pens'], ['Desk', 'Markers'],
+    ['Desk', 'Paper clips'], ['Desk', 'Binder clips'], ['Cards and USB', 'SD cards'], ['Cards and USB', 'USB sticks'], ['Small parts', 'Screws']]) {
+    await page.getByRole('toolbar', { name: 'Add to the drawer' }).getByRole('button', { name: group }).click()
+    await page.getByRole('menuitem', { name: label, exact: true }).click()
+  }
+  await expect(page.getByTestId('engine-status')).toHaveAttribute('data-preview', 'shown', { timeout: 60_000 })
+  await page.waitForTimeout(1500)
+  await shot(page, 'organizer')
+})

@@ -55,6 +55,21 @@ the keyboard shortcuts.
 
 - **A matching thread.** Click a threaded shaft or hole, then **Matching Part** for the nut or bolt that goes with it.
 
+## Drawer organizers
+
+![The Drawer Organizer: the plan from above, the parts in 3D, and the chosen part's settings](docs/shots/organizer.png)
+
+1. Choose **Drawer organizer** on the start screen, or **Create → More → Drawer Organizer**, and type the drawer's inside
+   width, depth and height.
+2. Pick **Exact fit** to use the whole drawer, or **Gridfinity** for 42 mm bins and a baseplate.
+3. Add things from the menus over the plan, or fill the drawer with a grid of bins. Batteries stand up if the drawer closes over them, and lie down if not.
+4. Drag a part to move it, or a side to resize it. Its panel has the exact size, compartments, scoop, finger notch, label
+   and pocket clearance. **Grow** takes up the free room around it.
+5. **Create** makes each bin its own part. Double-click one to open the plan again.
+
+Pockets are 0.6 mm wider than what goes in them. Print one holder first and change **Pocket clearance** if yours come out
+tight. Baseplates bigger than the print bed come in pieces; the bed's size is under **Walls and gaps**.
+
 ## Architectural shapes
 
 Open **Shape → Architectural** for an ornate picture frame, two corner appliqués, repeating straight molding
