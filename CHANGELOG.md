@@ -3,15 +3,18 @@
 Each version's section is the GitHub release's notes, and what the in-app
 updater shows (`scripts/release_notes.py`).
 
-## Unreleased
+## 0.14.0 (2027-01-01)
+
+Lay out a whole drawer and print the bins for it. Every project from earlier versions opens and rebuilds as it did. A
+project with a drawer organizer in it needs 0.14.0 or later.
 
 - **Drawer Organizer.** Type a drawer's inside size, then lay out what goes in it on a plan from above, with the parts
   in 3D beside it: bins for pens, clips, sticky notes, tools and cutlery, and holders for batteries, memory cards and
   USB sticks. Or start with a grid of bins that fills the drawer. Drag to move or resize, and parts catch on their
   neighbours and the drawer's sides. Anything that overlaps, sticks out or is too tall turns red and says why. **Exact
   fit** uses the whole drawer; **Gridfinity** makes 42 mm bins with feet, a stacking lip and magnet holes, and a
-  baseplate cut to fit your print bed. Each bin is a part of its own, and double-clicking one opens the plan again. A
-  project with an organizer in it needs this version or later.
+  baseplate cut to fit your print bed. Each bin is a part of its own, and double-clicking one opens the plan again.
+  Battery and card pockets are 0.6 mm wider than what goes in them; print one holder first to see how yours come out.
 - **Print check** measures each part by itself. Several parts that only fit the plate one at a time are no longer
   reported as too big.
 

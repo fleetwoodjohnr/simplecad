@@ -1,12 +1,12 @@
-# Roadmap: SimpleCAD 0.13.0
+# Roadmap: SimpleCAD 0.14.0
 
-Parts that go together by themselves, previews everywhere, fewer clicks and a faster program, inside 0.10's frame (rail,
+0.13.0: parts that go together by themselves, previews everywhere, fewer clicks and a faster program, inside 0.10's frame (rail,
 inspector, slim top bar). What each phase was checked with, and the timings, are in
 [specs/test-plan.md](specs/test-plan.md) under "UX overhaul". 0.10.0's phases are in this file's history (`0cd59e4`).
 
 ## Standing decisions
 
-- Work is on branch `ux-overhaul`, one commit per phase. Merging, pushing, release tags and publishing each need a new
+- Large work goes on a branch of its own, one commit per phase. Merging, pushing, release tags and publishing each need a new
   request; a green `release.yml` dry run comes before any tag.
 - **Old projects open and rebuild as they did**, checked against a 0.12.1 record of every Desktop project after each
   phase that touches the engine. Stack, Align and joints save as the step kinds 0.12.1 knows; only a lid, cap, base or
@@ -20,7 +20,7 @@ inspector, slim top bar). What each phase was checked with, and the timings, are
 - Starting a tool, Enter and a click on empty space make what is shown; a tool with an error, or still building, is never
   applied by itself. Delete, export and overwrite keep their own buttons.
 
-## Phases
+## Phases of 0.13.0
 
 | # | Phase | State |
 |---|---|---|
@@ -34,9 +34,9 @@ inspector, slim top bar). What each phase was checked with, and the timings, are
 | 8 | Speed: the delete question, pointing, drawing, Undo on long histories | done (`d8ae5df`, `e29a0f4`) |
 | 9 | README and pictures, changelog, this file | done |
 
-## Since 0.13.0, not released
+## 0.14.0
 
-Drawer Organizer, on branch `drawer-organizer`. Every item is one of two kinds of part in the engine (`bin` and `holder`);
+Drawer Organizer. Every item is one of two kinds of part in the engine (`bin` and `holder`);
 what they are for is a list in `app/src/shared/organizer.ts`, so a new item is one line there. Left out: a one-piece
 insert, dragging bins in the 3D view itself, and dividers at uneven distances inside one bin.
 
