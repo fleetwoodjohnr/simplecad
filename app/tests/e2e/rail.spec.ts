@@ -113,9 +113,9 @@ for (const state of states) {
     }
     expect(silent, 'tools that did nothing').toEqual([])
     expect(bare, 'panels without their actions row').toEqual([])
-    // All 17 on the rail and 34 in the More menus were tried or said why not.
+    // All 17 on the rail and 35 in the More menus were tried or said why not.
     console.log(`${state.name}: ${tried} opened, ${dimmed} dimmed with a reason`)
-    expect(tried + dimmed).toBe(51)
+    expect(tried + dimmed).toBe(52)
     await expect(errors(page)).toHaveCount(0)
   })
 }
