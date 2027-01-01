@@ -66,6 +66,32 @@ that has one. The format number stays 4.
 
 The sides the part fits must be straight over `depth`; a step on any other face fails with the reason.
 
+### Drawer organizers
+
+A `drawer_organizer` step holds a drawer and everything laid out in it, and makes one body for each item, then one for
+each piece of the baseplate. 0.13.0 and older refuse a file that has one. The format number stays 4. All lengths are
+numbers in mm, never expressions: the plan has to draw them.
+
+| Input | Meaning |
+|---|---|
+| `system` | `exact` (parts of any size) or `gridfinity` (whole 42 mm cells, 7 mm of height at a time) |
+| `width`, `depth`, `height` | The drawer's inside. Its front left corner is the model's origin. |
+| `clearance`, `gap` | Free all round the outside; the gap the plan leaves between neighbours, which the engine doesn't read |
+| `wall`, `floor`, `corner` | Of every part. Gridfinity has its own floor (7 mm) and corner radius (3.75 mm). |
+| `lip`, `magnets`, `baseplate`, `fill`, `bed_width`, `bed_depth` | Gridfinity only: a stacking lip, holes for 6 × 2 mm magnets, the baseplate, whether it fills the strip left round the cells, and the bed its pieces fit |
+| `items` | What is in the drawer, in the order of the step's outputs |
+
+An item has `id`, `label`, `kind`, `x`, `y`, `width`, `depth`, `height`, `columns` and `rows`. `x` and `y` count from the
+front left of the room left inside the clearance (in Gridfinity, of the cells, which stand in the middle of the drawer). In
+Gridfinity, places and sizes are multiples of 42 and heights of 7; the part itself is 0.5 mm smaller than its cells.
+
+- `bin`: `scoop`, `notch` and `ledge` (true or false), and `text` for the ledges, `|` between one compartment's and the next.
+- `holder`: `pocket` (`round` standing, `lying` front to back, `lying_across` side to side, or `rect`), `across` and `along`
+  (the thing's own size), `pocket_depth` and `clearance`. `tall` and `counted` are the plan's own notes.
+
+`id` is what keeps an item the same part. Output ids come from it, not from the name, so a renamed part, or one later
+steps use, follows its item through every edit. Baseplate pieces use `baseplate:1`, `baseplate:2` and so on.
+
 ## Rules
 
 - **Old projects must open.** Every earlier format opens and edits in the current version. Newer files need not open

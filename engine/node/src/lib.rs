@@ -1236,6 +1236,26 @@ impl Project {
         Ok(self.rebuilt_model(model, report))
     }
 
+    /// A drawer's organizer: `layout` is the whole of it as JSON (`scad::organizer`). `step_id`: the saved one it replaces.
+    #[napi]
+    pub fn lay_out_drawer(
+        &self,
+        step_id: Option<String>,
+        layout: String,
+        shown: Vec<ShownBody>,
+    ) -> Result<OpenedProject> {
+        let layout = serde_json::from_str(&layout)
+            .map_err(|_| Error::from_reason("The drawer's layout could not be read."))?;
+        let mut model = self.model.clone();
+        let shown = self.shown_shapes(shown);
+        let report = match step_id {
+            Some(step) => model.edit_organizer(&step, layout, &self.original, &shown),
+            None => model.add_organizer(layout, &self.original, &shown),
+        }
+        .map_err(Error::from_reason)?;
+        Ok(self.rebuilt_model(model, report))
+    }
+
     /// Delete the named bodies with the steps that make them, as SimpleCAD 0.4 deletes; `group`: a group deleted
     /// with them, its members being `bodies`.
     #[napi]

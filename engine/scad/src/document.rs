@@ -778,6 +778,9 @@ impl Model {
                         if f["type"] == "arrange" {
                             arrangement_picks(f, &mut settings);
                         }
+                        if f["type"] == "drawer_organizer" {
+                            settings.insert("layout".into(), organizer_layout(f).to_string());
+                        }
                         settings
                     }),
                     shape_settings: edit_values(f, shape_edit_fields(&f["type"])),
@@ -2588,6 +2591,71 @@ impl Model {
         self.add_rebuilt_recipe(candidate, feature, label, original, shown)
     }
 
+    /// A drawer's organizer: one step whose `layout` (`organizer.rs`) makes a part for each item in it.
+    pub fn add_organizer(
+        &mut self,
+        layout: Value,
+        original: &[u8],
+        shown: &HashMap<String, crate::rebuild::Shape>,
+    ) -> Result<crate::rebuild::Report, String> {
+        let mut candidate = self.clone();
+        let name = candidate.unique_name(ORGANIZER);
+        let mut feature = json!({
+            "id": new_feature_id(), "type": "drawer_organizer", "name": name, "outputs": [],
+            "output_ids": {}, "inputs": {}, "bindings": {}, "dropped": [], "suppressed": false,
+        });
+        candidate.lay_out(&mut feature, layout)?;
+        self.add_rebuilt_recipe(candidate, feature, ORGANIZER, original, shown)
+    }
+
+    /// An organizer edited from History: its layout replaced whole. An item that was there before stays the same part,
+    /// under the name it has now, so what was done to it since still applies; one left out is gone.
+    pub fn edit_organizer(
+        &mut self,
+        step_id: &str,
+        layout: Value,
+        original: &[u8],
+        shown: &HashMap<String, crate::rebuild::Shape>,
+    ) -> Result<crate::rebuild::Report, String> {
+        let (position, mut updated) = self.recipe(step_id)?;
+        if updated["type"] != "drawer_organizer" {
+            return Err("That step is not a drawer organizer.".into());
+        }
+        self.clone().lay_out(&mut updated, layout)?;
+        self.rebuild_recipe(position, updated, "Edit step", original, shown)
+    }
+
+    /// Gives organizer step `feature` a new layout: its parts' names and ids, one for each item, in order.
+    fn lay_out(&mut self, feature: &mut Value, layout: Value) -> Result<(), String> {
+        let id = feature["id"].as_str().unwrap_or_default().to_owned();
+        let known: HashMap<String, (Value, Value)> = organizer_parts(feature)
+            .into_iter()
+            .map(|(key, name)| {
+                let object = feature["output_ids"][&name].clone();
+                (key, (json!(name), object))
+            })
+            .collect();
+        let mut outputs = Vec::new();
+        let mut ids = Map::new();
+        for (key, label) in crate::organizer::parts(&layout)? {
+            let (name, object) = match known.get(&key) {
+                Some((name, object)) if object.is_string() => (name.clone(), object.clone()),
+                // By the item, not by its name: a part renamed since leaves its first name free for another.
+                _ => (
+                    json!(self.unique_name(&label)),
+                    json!(crate::graph::output_id(&id, &key)),
+                ),
+            };
+            ids.insert(name.as_str().unwrap_or_default().to_owned(), object);
+            outputs.push(name);
+        }
+        feature["outputs"] = Value::Array(outputs);
+        feature["output_ids"] = Value::Object(ids);
+        feature["inputs"] = layout;
+        feature["dropped"] = json!([]);
+        Ok(())
+    }
+
     /// Midplane, Plane at Angle, Plane through Points, Tangent Plane, Axis or Point, written as SimpleCAD 0.4
     /// writes them: the picked faces and edges by reference, each body bound by object ID, and the
     /// settings in `inputs` (expressions, or a Plane through Points' three `points`).
@@ -3628,6 +3696,47 @@ fn arrangement_picks(feature: &Value, settings: &mut HashMap<String, String>) {
     }
 }
 
+/// What an organizer step is called, and its one Undo.
+const ORGANIZER: &str = "Drawer Organizer";
+
+/// An organizer step's parts: what each is known by in the layout, and the name it has now.
+fn organizer_parts(feature: &Value) -> Vec<(String, String)> {
+    let names = feature["outputs"].as_array().into_iter().flatten();
+    let keys = crate::organizer::parts(&feature["inputs"]).unwrap_or_default();
+    keys.into_iter()
+        .zip(names)
+        .filter_map(|((key, _), name)| Some((key, name.as_str()?.to_owned())))
+        .collect()
+}
+
+/// An organizer's layout as the plan opens it: without the parts deleted since, and each item with its part's name.
+fn organizer_layout(feature: &Value) -> Value {
+    let mut layout = feature["inputs"].clone();
+    let names: HashMap<String, String> = organizer_parts(feature).into_iter().collect();
+    let dropped = feature["dropped"].as_array();
+    if let Some(items) = layout["items"].as_array_mut() {
+        items.retain_mut(|item| {
+            let Some(name) = item["id"].as_str().and_then(|id| names.get(id)) else {
+                return true;
+            };
+            item["name"] = json!(name);
+            !dropped.is_some_and(|dropped| dropped.iter().any(|gone| gone == name.as_str()))
+        });
+    }
+    if dropped.is_some_and(|dropped| {
+        let plates = names
+            .iter()
+            .filter(|(id, _)| id.starts_with(crate::organizer::PLATES));
+        let (gone, kept): (Vec<_>, Vec<_>) =
+            plates.partition(|(_, name)| dropped.iter().any(|gone| gone == name.as_str()));
+        // Its last piece deleted, the baseplate is off; with some of it left, the next edit brings back the rest.
+        kept.is_empty() && !gone.is_empty()
+    }) {
+        layout["baseplate"] = json!(false);
+    }
+    layout
+}
+
 /// `DependencyGraph.dependents`: `ids` and every step downstream of them.
 /// Hand-placed joint spots: up to 64 pairs of numbers on the target face, measured from its centre.
 fn read_anchors(value: &Value) -> Result<Vec<[f64; 2]>, String> {
@@ -3795,6 +3904,8 @@ fn body_edit_fields(kind: &Value) -> Option<&'static [&'static str]> {
             "move_normal",
         ],
         "section_replace" => &["u", "v", "boundary", "setback"],
+        // Edited whole, from the plan (`edit_organizer`).
+        "drawer_organizer" => &[],
         "threaded_connection" => &["designation", "clearance", "form", "length"],
         // Not the connector count, which decides the step's outputs.
         "clip_joint" => &[

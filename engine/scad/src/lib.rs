@@ -17,6 +17,7 @@ mod hole_places;
 pub mod iges;
 pub mod measure;
 pub mod mesh_import;
+pub mod organizer;
 mod ornament;
 pub mod params;
 mod profiles;

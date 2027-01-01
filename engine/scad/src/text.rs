@@ -235,14 +235,15 @@ pub(crate) fn build(ctx: &Context<'_>) -> Result<Shape, StepError> {
     Ok(Rc::new(result.shape))
 }
 
-/// Raised sans-serif `text` on the plane `face` of `body`, centred `offset` along the plane from its centre.
-pub(crate) fn raised_label(
+/// Sans-serif `text` on the plane `face` of `body`, `raised` or engraved, centred `offset` along the plane from its centre.
+pub(crate) fn label(
     body: &occt::Shape,
     face: &PlaneFrame,
     text: &str,
     height: f64,
     depth: f64,
     offset: [f64; 2],
+    raised: bool,
 ) -> Result<occt::UniquePtr<occt::Shape>, String> {
     let settings = TextSpec {
         height,
@@ -250,7 +251,7 @@ pub(crate) fn raised_label(
         offset_x: offset[0],
         offset_y: offset[1],
         rotation: 0.0,
-        raised: true,
+        raised,
         about_middle: true,
     };
     occt::face_text(

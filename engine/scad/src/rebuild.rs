@@ -612,6 +612,7 @@ pub const PORTED: &[&str] = &[
     "face_texture",
     "section_replace",
     "fitted_part",
+    "drawer_organizer",
     "clip_joint",
     "hinge",
     "draft",
@@ -1398,6 +1399,7 @@ fn execute(
                 name()?,
                 Rc::new(crate::fitted::build(ctx)?),
             )])),
+            "drawer_organizer" => crate::organizer::build(ctx),
             "clip_joint" => crate::clip::build(ctx),
             "hinge" => crate::hinge::build(ctx),
             "draft" | "mirror" | "rectangular_pattern" | "circular_pattern" | "path_pattern" => Ok(

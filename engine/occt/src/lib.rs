@@ -576,6 +576,13 @@ pub mod ffi {
         fn polygon_profile(points: &[f64], height: f64) -> Result<UniquePtr<Shape>>;
         fn oval(width: f64, depth: f64, height: f64) -> Result<UniquePtr<Shape>>;
         fn pill(width: f64, depth: f64, height: f64) -> Result<UniquePtr<Shape>>;
+        /// A solid through rounded rectangles centred on Z, each `[width, depth, corner radius, z]`, with straight
+        /// sides between them: a box with rounded corners from two alike, or a stepped foot from several.
+        fn rounded_loft(sections: &[f64]) -> Result<UniquePtr<Shape>>;
+        /// `block` with every tool cut from it, without a boolean: a hundred pockets in milliseconds. Each tool must open
+        /// through the inside of a level face of `block`, its own end flush with it, and touch nothing else of `block` or
+        /// of the other tools. One that opens nowhere is refused; whether the rest holds is the caller's to know.
+        fn sink_pockets(block: &Shape, tools: &Shapes) -> Result<UniquePtr<Shape>>;
         fn crescent(size: f64, height: f64, thickness: f64) -> Result<UniquePtr<Shape>>;
         /// A pipe: a cylinder with a concentric bore, cut as the Python app cuts it.
         fn make_tube(outer: f64, inner: f64, height: f64) -> Result<UniquePtr<Shape>>;

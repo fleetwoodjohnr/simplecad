@@ -159,6 +159,24 @@ impl Model {
                 .cloned(),
         );
 
+        // An organizer's other parts stay behind: left in its step, its plan would bring them back.
+        let (mut organizers, others): (Vec<_>, Vec<_>) = steps
+            .iter_mut()
+            .partition(|step| step["type"] == "drawer_organizer");
+        if !organizers.is_empty() {
+            let used = json!([bodies, others]).to_string();
+            for step in &mut organizers {
+                let left: Vec<Value> = step["output_ids"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter(|(_, id)| !id.as_str().is_some_and(|id| used.contains(id)))
+                    .map(|(name, _)| json!(name))
+                    .collect();
+                step["dropped"] = json!(left);
+            }
+        }
+
         let parameters = self.list("parameters");
         let mut used = BTreeSet::new();
         steps

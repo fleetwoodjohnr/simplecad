@@ -132,6 +132,8 @@ std::unique_ptr<Shape> make_tube(double outer, double inner, double height);
 std::unique_ptr<Shape> polygon_profile(rust::Slice<const double> points, double height);
 std::unique_ptr<Shape> oval(double width, double depth, double height);
 std::unique_ptr<Shape> pill(double width, double depth, double height);
+std::unique_ptr<Shape> rounded_loft(rust::Slice<const double> sections);
+std::unique_ptr<Shape> sink_pockets(const Shape &block, const Shapes &tools);
 std::unique_ptr<Shape> crescent(double size, double height, double thickness);
 std::unique_ptr<Shape> place(const Shape &shape, rust::Slice<const double> placement);
 std::unique_ptr<Shape> move_shape(const Shape &shape, rust::Slice<const double> move);

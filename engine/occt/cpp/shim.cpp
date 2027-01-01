@@ -48,6 +48,7 @@
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
@@ -79,6 +80,9 @@
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
+#include <TopoDS_Iterator.hxx>
+#include <TopoDS_Shell.hxx>
+#include <TopoDS_Solid.hxx>
 #include <TopoDS.hxx>
 #include <TopLoc_Location.hxx>
 #include <TopoDS_Compound.hxx>
@@ -1067,6 +1071,126 @@ std::unique_ptr<Shape> pill(double width, double depth, double height) {
   wire.Add(BRepBuilderAPI_MakeEdge(GC_MakeSegment(upper_right, upper_left).Value()).Edge());
   wire.Add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(upper_left, point(-run - radius, 0), lower_left).Value()).Edge());
   return extrude_profile(wire.Wire(), height, "pill");
+}
+
+// A rounded rectangle centred on Z. The corner radius is held inside the sides, so every one has the same eight edges
+// and a loft joins side to side and corner to corner.
+static TopoDS_Wire rounded_rectangle(double width, double depth, double radius, double z) {
+  const double half = std::min(width, depth) / 2;
+  if (!(half > 0.02)) {
+    throw std::runtime_error("These sizes leave nothing to build. Use larger ones.");
+  }
+  const double r = std::clamp(radius, 0.01, half - 0.01);
+  const double x = width / 2, y = depth / 2, d = r * (1 - std::sqrt(0.5));
+  const auto at = [z](double u, double v) { return gp_Pnt(u, v, z); };
+  BRepBuilderAPI_MakeWire wire;
+  const auto side = [&wire](const gp_Pnt &a, const gp_Pnt &b) {
+    wire.Add(BRepBuilderAPI_MakeEdge(GC_MakeSegment(a, b).Value()).Edge());
+  };
+  const auto corner = [&wire](const gp_Pnt &a, const gp_Pnt &through, const gp_Pnt &b) {
+    wire.Add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(a, through, b).Value()).Edge());
+  };
+  side(at(-x + r, -y), at(x - r, -y));
+  corner(at(x - r, -y), at(x - d, -y + d), at(x, -y + r));
+  side(at(x, -y + r), at(x, y - r));
+  corner(at(x, y - r), at(x - d, y - d), at(x - r, y));
+  side(at(x - r, y), at(-x + r, y));
+  corner(at(-x + r, y), at(-x + d, y - d), at(-x, y - r));
+  side(at(-x, y - r), at(-x, -y + r));
+  corner(at(-x, -y + r), at(-x + d, -y + d), at(-x + r, -y));
+  if (!wire.IsDone()) {
+    throw std::runtime_error("The rounded rectangle could not be built.");
+  }
+  return wire.Wire();
+}
+
+std::unique_ptr<Shape> rounded_loft(rust::Slice<const double> sections) {
+  if (sections.size() < 8 || sections.size() % 4 != 0) {
+    throw std::runtime_error("A rounded solid needs at least two sections.");
+  }
+  const auto wire = [&sections](size_t i) {
+    return rounded_rectangle(sections[i], sections[i + 1], sections[i + 2], sections[i + 3]);
+  };
+  // Straight up: a prism, whose sides are exact planes and cylinders.
+  if (sections.size() == 8 && std::equal(sections.begin(), sections.begin() + 3, sections.begin() + 4)) {
+    return extrude_profile(wire(0), sections[7] - sections[3], "rounded box");
+  }
+  BRepOffsetAPI_ThruSections loft(true, true);
+  // The sections match edge for edge already; letting OCCT match them by length would split their sides.
+  loft.CheckCompatibility(false);
+  for (size_t i = 0; i < sections.size(); i += 4) loft.AddWire(wire(i));
+  loft.Build();
+  if (!loft.IsDone()) {
+    throw std::runtime_error("The rounded solid could not be built.");
+  }
+  return owned(loft.Shape(), "rounded box");
+}
+
+std::unique_ptr<Shape> sink_pockets(const Shape &block, const Shapes &tools) {
+  // A level face, its height signed by the way it faces, and how far it reaches.
+  struct Level {
+    TopoDS_Face face;
+    bool up;
+    double z, x0, y0, x1, y1;
+    std::vector<TopoDS_Wire> holes;
+  };
+  const auto level = [](const TopoDS_Face &face) -> std::optional<Level> {
+    BRepAdaptor_Surface surface(face);
+    if (surface.GetType() != GeomAbs_Plane || std::abs(surface.Plane().Axis().Direction().Z()) < 1 - 1e-9) {
+      return std::nullopt;
+    }
+    const gp_Ax3 axes = surface.Plane().Position();
+    const bool up = (axes.XDirection().Crossed(axes.YDirection()).Z() > 0) == (face.Orientation() != TopAbs_REVERSED);
+    Bnd_Box box;
+    BRepBndLib::AddOptimal(face, box, false, false);
+    double x0, y0, z0, x1, y1, z1;
+    box.Get(x0, y0, z0, x1, y1, z1);
+    return Level{face, up, axes.Location().Z(), x0, y0, x1, y1, {}};
+  };
+  std::vector<Level> levels;
+  std::vector<TopoDS_Face> faces;
+  for (TopExp_Explorer each(block.shape, TopAbs_FACE); each.More(); each.Next()) {
+    const TopoDS_Face face = TopoDS::Face(each.Current());
+    if (const auto found = level(face)) levels.push_back(*found);
+    else faces.push_back(face);
+  }
+  constexpr double kNear = 1e-5;
+  for (const TopoDS_Shape &tool : tools.list) {
+    bool opens = false;
+    for (TopExp_Explorer each(tool, TopAbs_FACE); each.More(); each.Next()) {
+      const TopoDS_Face face = TopoDS::Face(each.Current());
+      const auto end = level(face);
+      const auto into = !end ? levels.end() : std::find_if(levels.begin(), levels.end(), [&](const Level &on) {
+        return on.up == end->up && std::abs(on.z - end->z) < kNear && on.x0 < end->x0 + kNear && on.y0 < end->y0 + kNear &&
+               on.x1 > end->x1 - kNear && on.y1 > end->y1 - kNear;
+      });
+      if (into == levels.end()) {
+        // The pocket's side or floor: the tool's own face, seen from the other side.
+        faces.push_back(TopoDS::Face(face.Reversed()));
+        continue;
+      }
+      opens = true;
+      for (TopoDS_Iterator wire(face); wire.More(); wire.Next()) into->holes.push_back(TopoDS::Wire(wire.Value().Reversed()));
+    }
+    if (!opens) {
+      throw std::runtime_error("A pocket doesn't open through a flat face.");
+    }
+  }
+  BRep_Builder builder;
+  TopoDS_Shell shell;
+  builder.MakeShell(shell);
+  for (const Level &each : levels) {
+    TopoDS_Face face = TopoDS::Face(each.face.EmptyCopied());
+    for (TopoDS_Iterator wire(each.face); wire.More(); wire.Next()) builder.Add(face, wire.Value());
+    for (const TopoDS_Wire &hole : each.holes) builder.Add(face, hole);
+    builder.Add(shell, face);
+  }
+  for (const TopoDS_Face &face : faces) builder.Add(shell, face);
+  shell.Closed(true);
+  TopoDS_Solid solid;
+  builder.MakeSolid(solid);
+  builder.Add(solid, shell);
+  return owned(solid, "pockets");
 }
 
 std::unique_ptr<Shape> crescent(double size, double height, double thickness) {

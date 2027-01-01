@@ -355,6 +355,51 @@ fn pasting_one_split_half_makes_an_independent_half_without_its_twin() {
 }
 
 #[test]
+fn one_bin_of_an_organizer_pastes_as_an_organizer_of_its_own() {
+    let mut doc = Doc::new();
+    let bin = |id: &str, x: f64| {
+        json!({ "id": id, "label": "Bin", "kind": "bin", "x": x, "y": 0.0, "width": 60.0, "depth": 40.0, "height": 30.0,
+            "columns": 1, "rows": 1 })
+    };
+    let layout = json!({ "system": "exact", "width": 200.0, "depth": 100.0, "height": 40.0, "clearance": 1.0, "gap": 0.5,
+        "wall": 1.2, "floor": 1.6, "corner": 4.0, "items": [bin("a", 0.0), bin("b", 60.5)] });
+    let report = doc
+        .model
+        .add_organizer(layout, &doc.original, &doc.shown)
+        .unwrap();
+    doc.took(&report);
+    let original = doc.state("Bin2");
+    let copied = doc.copy(&["Bin2"]);
+    assert_eq!(doc.paste(&copied, [0.0, 90.0, 0.0]).unwrap(), ["Bin3"]);
+    assert_eq!(doc.names(), ["Bin", "Bin2", "Bin3"]);
+    let pasted = doc.state("Bin3");
+    assert!(
+        close(pasted.0, original.0) && close(pasted.1[1] - original.1[1], 90.0),
+        "{pasted:?}"
+    );
+
+    // Opened in the plan, the copy's organizer has that one bin, and making it wider leaves the others alone.
+    let step = doc.step("drawer_organizer", "Bin3");
+    let steps = doc.model.steps();
+    let settings = steps.iter().find(|each| each.id == step).unwrap();
+    let mut layout: Value =
+        serde_json::from_str(&settings.face_settings.as_ref().unwrap()["layout"]).unwrap();
+    assert_eq!(layout["items"].as_array().unwrap().len(), 1);
+    assert_eq!(layout["items"][0]["name"], "Bin3");
+    layout["items"][0]["width"] = json!(80.0);
+    let report = doc
+        .model
+        .edit_organizer(&step, layout, &doc.original, &doc.shown)
+        .unwrap();
+    doc.took(&report);
+    assert_eq!(doc.names(), ["Bin", "Bin2", "Bin3"]);
+    assert_eq!(doc.state("Bin2"), original);
+    let wider = doc.state("Bin3").1;
+    assert!(close(wider[3] - wider[0], 80.0) && close(wider[1], pasted.1[1]));
+    doc.rebuilt_from_scratch();
+}
+
+#[test]
 fn a_copy_of_a_cut_and_rounded_part_stays_itself_after_saving_and_without_its_source() {
     let mut doc = Doc::new();
     doc.add(

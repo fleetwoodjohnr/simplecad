@@ -21,7 +21,7 @@ fn kernel(error: occt::Exception) -> StepError {
 
 type Solid = occt::UniquePtr<occt::Shape>;
 
-fn cut(body: &occt::Shape, tools: &[Solid]) -> Result<Solid, StepError> {
+pub(crate) fn cut(body: &occt::Shape, tools: &[Solid]) -> Result<Solid, StepError> {
     if tools.is_empty() {
         return occt::transform_shape(body, &occt::trsf_translation(&[0.0; 3]), true)
             .map_err(kernel);
@@ -44,7 +44,7 @@ fn join(body: &occt::Shape, tools: &[Solid]) -> Result<Solid, StepError> {
     occt::combine(0, body, &list, 0.0).map_err(kernel)
 }
 
-fn cuboid(low: [f64; 3], high: [f64; 3]) -> Result<Solid, StepError> {
+pub(crate) fn cuboid(low: [f64; 3], high: [f64; 3]) -> Result<Solid, StepError> {
     occt::make_box_between(&low, &high).map_err(kernel)
 }
 

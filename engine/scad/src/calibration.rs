@@ -119,9 +119,15 @@ pub fn test_print() -> Result<Vec<(String, occt::UniquePtr<occt::Shape>)>, Strin
         ];
         let offset = [along(frame.x_dir, world), along(frame.y_dir, world)];
         // A label the fonts cannot draw is a cosmetic loss, as in 0.4: the plate still prints.
-        if let Ok(marked) =
-            crate::text::raised_label(&plate, &frame, &format!("{clearance:.2}"), 4.0, 0.6, offset)
-        {
+        if let Ok(marked) = crate::text::label(
+            &plate,
+            &frame,
+            &format!("{clearance:.2}"),
+            4.0,
+            0.6,
+            offset,
+            true,
+        ) {
             plate = marked;
         }
     }
