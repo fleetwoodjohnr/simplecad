@@ -1,3 +1,4 @@
+import { isDrawer, type Drawer } from './organizer'
 import type { SketchDraftEdit, SketchPlane, SketchSolidEdit, SketchSolution } from './sketch'
 
 export interface MeshData {
@@ -174,6 +175,11 @@ export interface ArrangePatternSettings {
   radius?: string; start_angle?: string; face_center?: boolean
   inset_left?: string; inset_right?: string; inset_top?: string; inset_bottom?: string
   move_x: number; move_y: number; move_normal: number
+}
+/** A drawer's organizer, whole: a new one, or the History step it replaces. */
+export interface OrganizerEdit {
+  organizer: Drawer
+  editing?: string
 }
 export interface ArrangeEdit {
   /** The bodies, as shown; none when a History step is edited. */
@@ -455,7 +461,7 @@ export type StackStep = { moving: FacePick; target: FacePick; settings: StackSet
 export type JoinStep = { join: JoinWith; place?: StackStep | LineMovesStep }
 /** `hidden`: the bodies hidden when the step was made, by index. Faces and edges picked by their number on screen
  * are numbered over the bodies shown then. */
-export type Step = { hidden?: number[]; made?: string[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | JoinStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | AppearanceEdit | RenameEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | LineMovesStep | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
+export type Step = { hidden?: number[]; made?: string[] } & ((FacePick & (PullEdit | FaceEdit)) | StackStep | JoinStep | ShapeEdit | ImportRef | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | UngroupEdit | AppearanceEdit | RenameEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | OrganizerEdit | SectionReplaceEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | LineMovesStep | HingeEdit | ClipJointEdit | ThreadedConnectionEdit)
 
 export interface Checkpoint {
   /** The opened document's own ID: a kept base is only used for the session that wrote it. */
@@ -560,6 +566,7 @@ export type RendererCommand =
   | { op: 'calibrationModel' }
   | ({ op: 'applyConstruction' | 'previewConstruction'; revision: number } & ConstructionEdit)
   | ({ op: 'applyArrange' | 'previewArrange'; revision: number } & ArrangeEdit)
+  | ({ op: 'applyOrganizer' | 'previewOrganizer'; revision: number } & OrganizerEdit)
   | ({ op: 'applySectionReplace' | 'previewSectionReplace'; revision: number } & SectionReplaceEdit)
   | ({ op: 'ungroup'; revision: number } & UngroupEdit)
   | ({ op: 'appearance'; revision: number } & AppearanceEdit)
@@ -728,6 +735,11 @@ function isArrange(value: unknown): value is ArrangeEdit {
     (target === undefined || target === 'plate' || (isIndex(target) && target <= 0xffffffff)) && faces(contacts) && faces(edges)
 }
 
+const isOrganizer = (value: unknown): value is OrganizerEdit => {
+  const { organizer, editing } = (value ?? {}) as Partial<OrganizerEdit>
+  return isDrawer(organizer) && (editing === undefined || isName(editing))
+}
+
 function isConstruction(value: unknown): value is ConstructionEdit {
   if (!value || typeof value !== 'object') return false
   const { construction, faces, edges, inputs } = value as Partial<ConstructionEdit>
@@ -889,7 +901,7 @@ const isJoinStep = (value: unknown): value is JoinStep => {
 const isSize = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1e9
 
 function isStep(value: unknown): value is Step {
-  if (isLineMoves(value) || isShapeEdit(value) || isImportRef(value) || isReferenceRepair(value) || isKeep(value) || isSavedStep(value) || isTransformEdit(value) || isSketchDraft(value) || isSketchSolid(value) || isBodyOperation(value) || isEdgeFinish(value) || isGroup(value) || isPlate(value) || isThreadGauges(value) || isMoveBodies(value) || isHinge(value) || isClipJoint(value) || isThreadedConnection(value) || isUngroup(value) || isDelete(value) || isDeleteStep(value) || isConstruction(value) || isArrange(value) || isSectionReplace(value)) return true
+  if (isLineMoves(value) || isShapeEdit(value) || isImportRef(value) || isReferenceRepair(value) || isKeep(value) || isSavedStep(value) || isTransformEdit(value) || isSketchDraft(value) || isSketchSolid(value) || isBodyOperation(value) || isEdgeFinish(value) || isGroup(value) || isPlate(value) || isThreadGauges(value) || isMoveBodies(value) || isHinge(value) || isClipJoint(value) || isThreadedConnection(value) || isUngroup(value) || isDelete(value) || isDeleteStep(value) || isConstruction(value) || isArrange(value) || isOrganizer(value) || isSectionReplace(value)) return true
   if (isEdit(value) || isFaceEdit(value)) return isPick(value)
   return isJoinStep(value) || isStackStep(value)
 }
@@ -1083,6 +1095,7 @@ export function checkRendererRequest(data: unknown): RendererRequest {
         (m.op === 'deletePlan' && (m.choice === undefined || isChoice(m.choice)) && (isDelete(m) || isName((m as { deleteStepId?: unknown }).deleteStepId))) ||
         ((m.op === 'applyConstruction' || m.op === 'previewConstruction') && isConstruction(m)) ||
         ((m.op === 'applyArrange' || m.op === 'previewArrange') && isArrange(m)) ||
+        ((m.op === 'applyOrganizer' || m.op === 'previewOrganizer') && isOrganizer(m)) ||
         ((m.op === 'applySectionReplace' || m.op === 'previewSectionReplace') && isSectionReplace(m)) ||
         ((m.op === 'createShape' || m.op === 'previewShape') && isShapeEdit(m)) ||
         (m.op === 'readSketch' && isName(m.sketchId)) ||

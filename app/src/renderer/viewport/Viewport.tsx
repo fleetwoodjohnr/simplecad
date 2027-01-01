@@ -140,6 +140,8 @@ interface Props {
   pickedEdges?: number[]
   /** Closed rings drawn over the model: a face pattern's usable region. */
   outline?: Vec3[][]
+  /** The outline is part of what the view is framed for. */
+  fitOutline?: boolean
   /** Bodies of the displayed shape tinted red: those a face pattern could not fit. */
   marked?: number[]
   /** Handles dragged on the model: an edge's round, a split plane's. */
@@ -1032,12 +1034,14 @@ export function Viewport(props: Props) {
             for (let i = range.indices[0]; i < range.indices[1]; i++) box.expandByPoint(at.fromArray(next.positions, next.indices[i] * 3))
           }
         } else box.setFromObject(body)
+        if (current.current.fitOutline) for (const ring of current.current.outline ?? []) for (const point of ring) box.expandByPoint(new Vector3(...point))
         // An empty project is framed for a part of a few centimetres at the origin.
         if (box.isEmpty()) box.setFromCenterAndSize(new Vector3(20, 15, 10), new Vector3(40, 30, 20))
         const radius = framed = box.getSize(new Vector3()).length() / 2
         box.getCenter(controls.target)
         camera.position.copy(controls.target).addScaledVector(new Vector3(1, -1, 1).normalize(),
-          radius / Math.sin((camera.fov * Math.PI) / 360) * 1.15)
+          // By its narrower side: beside a drawer's plan it is taller than it is wide.
+          radius / Math.sin(Math.atan(Math.tan((camera.fov * Math.PI) / 360) * Math.min(1, el.clientWidth / (el.clientHeight || 1)))) * 1.15)
         controls.update()
       }
       // How the view looks: parallel or in perspective, from a standard side, with the grid or without it.

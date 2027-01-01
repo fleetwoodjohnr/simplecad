@@ -2,7 +2,7 @@
 // window message, and again after every engine restart; and requests
 // in flight when the engine dies are rejected rather than left waiting forever.
 
-import type { AppearanceEdit, ArrangeEdit, BodyHealth, HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, JoinEdit, Fit, FittedStyle, ModelImport, CopiedParts, LineUpEdit, SwitchFit } from '@/shared/engine-protocol'
+import type { AppearanceEdit, ArrangeEdit, OrganizerEdit, BodyHealth, HoleWall, SnapCandidate, DeletePlan, DeleteTarget, DependentChoice, KeepEdit, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, PlateEdit, Vec3, SectionReplaceEdit, BodyOperationEdit, ConstructionEdit, EdgeFinishEdit, Checkpoint, DisplayShape, EngineResponse, EngineWarning, ExportFormat, FaceEdit, MeasurePick, Measurement, ModelResult, PullEdit, ReferenceRepair, TransformEdit, RendererCommand, SavedStepEdit, ShapeEdit, StackEdit, JoinEdit, Fit, FittedStyle, ModelImport, CopiedParts, LineUpEdit, SwitchFit } from '@/shared/engine-protocol'
 
 import type { SketchDraftEdit, SketchSolidEdit, SketchSolution } from '@/shared/sketch'
 import { combine, partsReceived, type PartDisplay } from '@/shared/display'
@@ -118,6 +118,10 @@ export const previewSectionReplace = (revision: number, edit: SectionReplaceEdit
   send<DisplayShape>({ op: 'previewSectionReplace', revision, ...edit })
 export const applySectionReplace = (revision: number, edit: SectionReplaceEdit) =>
   send<ModelResult>({ op: 'applySectionReplace', revision, ...edit }).then(accept)
+export const previewOrganizer = (revision: number, edit: OrganizerEdit) =>
+  send<DisplayShape>({ op: 'previewOrganizer', revision, ...edit })
+export const applyOrganizer = (revision: number, edit: OrganizerEdit) =>
+  send<ModelResult>({ op: 'applyOrganizer', revision, ...edit }).then(accept)
 export const previewArrange = (revision: number, edit: ArrangeEdit) =>
   send<DisplayShape>({ op: 'previewArrange', revision, ...edit })
 export const applyArrange = (revision: number, edit: ArrangeEdit) =>

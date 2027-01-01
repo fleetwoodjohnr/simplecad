@@ -146,6 +146,7 @@ async function onRenderer(channel: PortLike, data: unknown) {
       case 'previewClipJoint':
       case 'previewThreadedConnection':
       case 'previewArrange':
+      case 'previewOrganizer':
       case 'previewSectionReplace':
       case 'previewConstruction':
       case 'previewSketchSolid':
@@ -168,6 +169,7 @@ async function onRenderer(channel: PortLike, data: unknown) {
       case 'applyThreadedConnection':
       case 'applyConstruction':
       case 'applyArrange':
+      case 'applyOrganizer':
       case 'applySectionReplace':
       case 'group':
       case 'plate':

@@ -3,7 +3,7 @@ import type { SketchPlane, SketchDraftEdit, SketchSolidEdit, SketchSolution } fr
 import { overhangFraction, overhangSeverity } from '../shared/printing'
 import { movedDisplay, relativePlacement } from './placement'
 import { combine, type PartDisplay } from '../shared/display'
-import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, TextNote, type AppearanceEdit, type RenameEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeleteConsequences, DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type SwitchFit, type Source, type StackEdit, type StackSettings, type StackStep, type JoinEdit, type JoinStep, type JoinWith, type Fit, type FittedStyle, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
+import { MAX_BODIES, MAX_PROJECT_BYTES, SLIDE_STYLES, type CopiedParts, type JointNote, type HoleWall, type RoundNote, TextNote, type AppearanceEdit, type RenameEdit, type BodyInfo, type BodyOperationEdit, type EdgeFinishEdit, type GroupEdit, type PlateEdit, type ThreadGaugeEdit, type MoveBodiesEdit, type HingeEdit, type ClipJointEdit, type ThreadedConnectionEdit, type ConstructionEdit, type ArrangeEdit, type OrganizerEdit, type ArrangementNote, type PlacementNote, type SectionReplaceEdit, type UngroupEdit, type DeleteEdit, type DeleteStepEdit, type DeleteTarget, type DeleteConsequences, DeletePlan, type DependentChoice, type SnapCandidate, type Checkpoint, type DisplayShape, type FaceEdit, type FaceInfo, type FaceOperation, type FacePick, type ImportRef, type ImportRequest, type ImportSource, type KeepEdit, type ModelResult, type MeasurePick, type PullEdit, type ReferenceRepair, type SavedStepEdit, type ShapeEdit, type SwitchFit, type Source, type StackEdit, type StackSettings, type StackStep, type JoinEdit, type JoinStep, type JoinWith, type Fit, type FittedStyle, type LineUpEdit, type LineMovesStep, type Step, type StepInfo, type Transform, type TransformEdit, type Vec3 } from '../shared/engine-protocol'
 import { joinSizes } from './joinSizes'
 import { lineUpOffsets } from '../shared/lineUp'
 
@@ -86,6 +86,7 @@ export interface Project {
   groups(): { name: string; members: string[] }[]
   addArrangement(bodies: string[], inputs: string, shown: { id?: string; name: string; shape: Shape }[]): State
   editArrangement(stepId: string, inputs: string, shown: { id?: string; name: string; shape: Shape }[]): State
+  layOutDrawer(stepId: string | null, layout: string, shown: { id?: string; name: string; shape: Shape }[]): State
   addSectionReplace(target: { body: string; index: number }, replacement: { body: string; index: number }, inputs: string,
     shown: { id?: string; name: string; shape: Shape }[]): State
   addConstruction(kind: string, faces: { body: string; index: number }[], edges: { body: string; index: number }[],
@@ -392,7 +393,7 @@ export class EngineDocument {
     return this.model()
   }
 
-  preview(edit: PullEdit | StackEdit | FaceEdit | SavedStepEdit | TransformEdit | SketchSolidEdit | ShapeEdit | BodyOperationEdit | EdgeFinishEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit | JoinEdit | ConstructionEdit, revision: number): DisplayShape {
+  preview(edit: PullEdit | StackEdit | FaceEdit | SavedStepEdit | TransformEdit | SketchSolidEdit | ShapeEdit | BodyOperationEdit | EdgeFinishEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | ArrangeEdit | OrganizerEdit | SectionReplaceEdit | LineUpEdit | JoinEdit | ConstructionEdit, revision: number): DisplayShape {
     this.checkRevision(revision)
     if ('lineUp' in edit) {
       const step = this.lineMoves(edit)
@@ -407,6 +408,7 @@ export class EngineDocument {
       'clipJoint' in edit ? this.rated(edit) :
       'threadedConnection' in edit ? { threadedConnection: edit.threadedConnection } :
       'arrange' in edit ? { ...edit, preview: true } as ArrangeEdit :
+      'organizer' in edit ? { organizer: edit.organizer, editing: edit.editing } :
       'sectionTarget' in edit ? { sectionTarget: edit.sectionTarget, sectionReplacement: edit.sectionReplacement, inputs: edit.inputs } :
       'editStepId' in edit ? this.rated(this.resolveStepSettings(edit)) :
       'construction' in edit ? { construction: edit.construction, faces: edit.faces, edges: edit.edges, inputs: edit.inputs } :
@@ -739,7 +741,7 @@ export class EngineDocument {
     return this.model()
   }
 
-  apply(edit: PullEdit | StackEdit | JoinEdit | FaceEdit | ShapeEdit | ImportRequest | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | UngroupEdit | AppearanceEdit | RenameEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | SectionReplaceEdit | LineUpEdit, revision: number): ModelResult {
+  apply(edit: PullEdit | StackEdit | JoinEdit | FaceEdit | ShapeEdit | ImportRequest | ReferenceRepair | KeepEdit | SavedStepEdit | TransformEdit | SketchDraftEdit | SketchSolidEdit | BodyOperationEdit | EdgeFinishEdit | GroupEdit | PlateEdit | ThreadGaugeEdit | MoveBodiesEdit | HingeEdit | ClipJointEdit | ThreadedConnectionEdit | UngroupEdit | AppearanceEdit | RenameEdit | DeleteEdit | DeleteStepEdit | ConstructionEdit | ArrangeEdit | OrganizerEdit | SectionReplaceEdit | LineUpEdit, revision: number): ModelResult {
     this.checkRevision(revision)
     if (('distance' in edit && edit.distance === 0) || ('editStepId' in edit && !Object.keys(edit.changes).length)) return this.model()
     const fork = this.inherited !== undefined
@@ -802,6 +804,8 @@ export class EngineDocument {
       step = { sectionTarget: edit.sectionTarget, sectionReplacement: edit.sectionReplacement, inputs: edit.inputs }
     } else if ('arrange' in edit) {
       step = { arrange: edit.arrange, inputs: edit.inputs, target: edit.target, contacts: edit.contacts, edges: edit.edges, editing: edit.editing }
+    } else if ('organizer' in edit) {
+      step = { organizer: edit.organizer, editing: edit.editing }
     } else if ('construction' in edit) {
       step = { construction: edit.construction, faces: edit.faces, edges: edit.edges, inputs: edit.inputs }
     } else if ('ungroup' in edit) {
@@ -1228,6 +1232,7 @@ export class EngineDocument {
       if (target.body === replacement.body) throw new Error('Pick the replacement on a different body from the target.')
       return this.rebuiltState(project.addSectionReplace(target, replacement, JSON.stringify(step.inputs), this.shapes(bodies)))
     }
+    if ('organizer' in step) return this.rebuiltState(project.layOutDrawer(step.editing ?? null, JSON.stringify(step.organizer), this.shapes(bodies)))
     if ('arrange' in step) {
       const names = step.arrange.map((index) => {
         if (!bodies[index]?.shape) throw new Error('Choose bodies with geometry to arrange.')

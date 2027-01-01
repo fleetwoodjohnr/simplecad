@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { LayoutDashboard } from 'lucide-react'
 import type { ShapeEdit, SwitchFit, Vec3 } from '@/shared/engine-protocol'
 import { PROFILE_NAME_LENGTH, type ShapeProfile } from '@/shared/preferences'
 import { Btn, cx, inputCls, useLivePreview, firstField, Segmented } from '../ui'
@@ -118,10 +119,12 @@ interface Props {
   onFitting?: (on: boolean) => void
   onSlide?: (onV: boolean) => void
   onClearFit?: () => void
+  /** Opens the Drawer Organizer in place of this. */
+  onOrganizer: () => void
 }
 
 export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfile, onApply, onPreview, onChange, onCancel,
-  fit, fitting, onFitting, onSlide, onClearFit }: Props) {
+  fit, fitting, onFitting, onSlide, onClearFit, onOrganizer }: Props) {
   const [kind, setKind] = useState(saved?.kind ?? 'box')
   const [edits, setEdits] = useState<Record<string, string>>({})
   const [profile, setProfile] = useState('')
@@ -220,6 +223,7 @@ export function ShapePanel({ busy, saved, profiles, onSaveProfile, onDeleteProfi
         </button>
       })])}
     </div>}
+    {!saved && <Btn type="button" size="sm" disabled={busy} onClick={onOrganizer}><LayoutDashboard className="size-4" aria-hidden />Drawer organizer…</Btn>}
     <div className="grid gap-1">
       <span className="text-text-2">Profile</span>
       <div className="flex gap-1">

@@ -5,7 +5,7 @@ import { addBox, expect, launch, test } from './helpers'
 
 /** A tool by its command search name, with the face or parts to choose first, if it needs them. */
 const tools: { name: string; face?: string; parts?: string[]; joint?: string }[] = [
-  { name: 'Shape' }, { name: 'Measure' }, { name: 'Move' }, { name: 'Rotate' }, { name: 'Scale' }, { name: 'Mirror' },
+  { name: 'Shape' }, { name: 'Drawer Organizer' }, { name: 'Measure' }, { name: 'Move' }, { name: 'Rotate' }, { name: 'Scale' }, { name: 'Mirror' },
   { name: 'Rectangular Pattern' }, { name: 'Circular Pattern' }, { name: 'Combine' }, { name: 'Split' }, { name: 'Draft' },
   { name: 'Fillet' }, { name: 'Chamfer' }, { name: 'Hinge' }, { name: 'Clip Joint' }, { name: 'Threaded Connection' },
   { name: 'Arrange' }, { name: 'Midplane' }, { name: 'Plane at Angle' }, { name: 'Axis' }, { name: 'Point' },

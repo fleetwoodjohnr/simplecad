@@ -8,27 +8,38 @@ export interface Finding { check: string; severity: 'ok' | 'note' | 'warning'; m
 
 const fixed = (value: number) => value.toFixed(1)
 
-/** The checks over every shown body's triangles. */
-export function printChecks(mesh: Pick<MeshData, 'positions' | 'indices'>, printer = defaultPrinter): Finding[] {
+/** The checks over every shown body's triangles. Each body (`ranges`) is measured against the printer by itself: they are
+ * printed one at a time if they don't all fit on the plate together. */
+export function printChecks(mesh: Pick<MeshData, 'positions' | 'indices'> & { ranges?: { body: number; indices: [number, number] }[] }, printer = defaultPrinter, names: string[] = []): Finding[] {
   const { positions, indices } = mesh
   if (!indices.length) return [{ check: 'empty', severity: 'note', message: 'There is nothing to print yet.' }]
-  const low = [Infinity, Infinity, Infinity]
-  const high = [-Infinity, -Infinity, -Infinity]
-  for (const index of indices) {
-    for (let axis = 0; axis < 3; axis++) {
-      const value = positions[index * 3 + axis]
-      low[axis] = Math.min(low[axis], value)
-      high[axis] = Math.max(high[axis], value)
+  const boxOf = (from: number, to: number) => {
+    const low = [Infinity, Infinity, Infinity]
+    const high = [-Infinity, -Infinity, -Infinity]
+    for (let at = from; at < to; at++) {
+      for (let axis = 0; axis < 3; axis++) {
+        const value = positions[indices[at] * 3 + axis]
+        low[axis] = Math.min(low[axis], value)
+        high[axis] = Math.max(high[axis], value)
+      }
     }
+    return { low, size: low.map((value, axis) => high[axis] - value) }
   }
-  const size = low.map((value, axis) => high[axis] - value)
+  const { low, size } = boxOf(0, indices.length)
   const findings: Finding[] = []
 
-  const over = size.flatMap((value, axis) => value > printer.size[axis] + 1e-6
+  const over = (box: number[]) => box.flatMap((value, axis) => value > printer.size[axis] + 1e-6
     ? [`${'XYZ'[axis]} is ${fixed(value)} mm, the plate allows ${printer.size[axis].toFixed(0)} mm`] : [])
-  findings.push(over.length
-    ? { check: 'build_volume', severity: 'warning', message: `This is bigger than the ${printer.name}'s build volume.`, hint: over.join('; ') }
-    : { check: 'build_volume', severity: 'ok', message: `Fits the ${printer.name}: ${size.map(fixed).join(' x ')} mm.` })
+  const parts = (mesh.ranges ?? []).filter((range) => range.indices[1] > range.indices[0])
+  const large = parts.length > 1 ? parts.flatMap((range) => {
+    const found = over(boxOf(range.indices[0], range.indices[1]).size)
+    return found.length ? [`${names[range.body] ?? 'One part'}: ${found.join('; ')}`] : []
+  }) : over(size)
+  findings.push(large.length
+    ? { check: 'build_volume', severity: 'warning', message: `${parts.length > 1 ? 'A part' : 'This'} is bigger than the ${printer.name}'s build volume.`, hint: large.join('. ') }
+    : over(size).length
+      ? { check: 'build_volume', severity: 'note', message: `Each part fits the ${printer.name}, but not all of them as they lie.`, hint: 'Your slicer arranges them over its plates.' }
+      : { check: 'build_volume', severity: 'ok', message: `Fits the ${printer.name}: ${size.map(fixed).join(' x ')} mm.` })
 
   const lowest = low[2]
   findings.push(lowest < -1e-3

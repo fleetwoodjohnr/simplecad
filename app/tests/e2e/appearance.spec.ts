@@ -3,9 +3,8 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { inflateRawSync } from 'node:zlib'
 import type { Page } from '@playwright/test'
-import { addBox, command, errors, expect, launch, test } from './helpers'
+import { addBox, command, errors, expect, launch, test, zipEntry } from './helpers'
 
 const status = (page: Page) => page.getByTestId('engine-status')
 const bodies = (page: Page) => page.getByRole('list', { name: 'Bodies', exact: true })
@@ -110,17 +109,6 @@ test('several chosen parts are coloured together, and a chosen part stays marked
   await expect.poll(async () => (await selection(page))[0]).toBe('3b82f6')
   await expect(errors(page)).toHaveCount(0)
 })
-
-/** One file of a zip written with its sizes in the local header, as the 3MF is. */
-function zipEntry(zip: Buffer, name: string): string {
-  for (let at = zip.indexOf('PK\x03\x04'); at >= 0; at = zip.indexOf('PK\x03\x04', at + 4)) {
-    const [method, compressed, length, extra] = [zip.readUInt16LE(at + 8), zip.readUInt32LE(at + 18), zip.readUInt16LE(at + 26), zip.readUInt16LE(at + 28)]
-    if (zip.toString('utf8', at + 30, at + 30 + length) !== name) continue
-    const data = zip.subarray(at + 30 + length + extra, at + 30 + length + extra + compressed)
-    return (method === 8 ? inflateRawSync(data) : data).toString('utf8')
-  }
-  throw new Error(`${name} is not in the file`)
-}
 
 test('a 3MF export carries each part\'s colour and opacity', { tag: '@viewport' }, async () => {
   const { app, page, panel } = await colourBox()

@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import {
   ChevronRight, ClipboardCheck, Cylinder, FileInput, FlipHorizontal2, Grid2x2, Redo2, Rotate3d,
   Ruler, Shapes, Undo2, Wind, TextCursorInput, ArrowDownUp, Replace, Axis3d, SeparatorHorizontal, Route,
-  RotateCcwSquare, Triangle, Dot, Tangent, DoorOpen, Nut, type LucideIcon
+  LayoutDashboard, RotateCcwSquare, Triangle, Dot, Tangent, DoorOpen, Nut, type LucideIcon
 } from 'lucide-react'
 import { Menu, MenuContent, MenuItem, MenuTrigger, Tip, cx } from '../ui'
 import { commands, formatShortcut, type CommandActions, type CommandId } from './commands'
@@ -14,7 +14,7 @@ import { icons, type BarTool } from './ContextBar'
 /** Each group's tools on the rail, and what its More menu holds. */
 const groups: { group: string; tools: CommandId[]; more: CommandId[] }[] = [
   { group: 'Create', tools: ['shape', 'sketch', 'importModel'],
-    more: ['extrude', 'revolve', 'sweep', 'loft', 'path_pattern', 'text', 'offsetPlane', 'midplane', 'planeAtAngle', 'planeThroughPoints', 'tangentPlane', 'axis', 'point'] },
+    more: ['organizer', 'extrude', 'revolve', 'sweep', 'loft', 'path_pattern', 'text', 'offsetPlane', 'midplane', 'planeAtAngle', 'planeThroughPoints', 'tangentPlane', 'axis', 'point'] },
   { group: 'Modify', tools: ['move', 'rotate', 'scale', 'hole', 'fillet', 'shell'],
     more: ['chamfer', 'split', 'pushPull', 'mirror', 'rectangularPattern', 'circularPattern', 'draft', 'thread', 'vent', 'faceTexture', 'sectionReplace', 'colour', 'rename'] },
   { group: 'Arrange', tools: ['stack', 'lineUp', 'arrange'], more: [] },
@@ -28,7 +28,7 @@ export const toolIcons: Partial<Record<BarTool, LucideIcon>> = {
   // Every More entry has a picture too, so the menus read as lists of tools rather than of words.
   vent: Wind, rename: TextCursorInput, pushPull: ArrowDownUp, sectionReplace: Replace, axis: Axis3d, midplane: SeparatorHorizontal,
   path_pattern: Route, planeAtAngle: RotateCcwSquare, planeThroughPoints: Triangle, point: Dot, tangentPlane: Tangent, hinge: DoorOpen,
-  threadedConnection: Nut
+  threadedConnection: Nut, organizer: LayoutDashboard
 }
 
 // 32 px; 26 on a window up to 780 px high, 24 up to 640: the whole rail fits 1024 × 700 and 800 × 600 without scrolling

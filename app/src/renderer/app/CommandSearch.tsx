@@ -12,7 +12,7 @@ export const searchable: BarTool[] = (Object.keys(commands) as CommandId[]).filt
 const words: Partial<Record<BarTool, string>> = {
   join: 'glue attach merge fuse union unite weld add', subtract: 'cut remove difference minus boolean carve', intersect: 'common overlap boolean',
   combine: 'boolean union merge', group: 'assembly together', stack: 'snap place put on top seat mate sit', lineUp: 'align line up center centre justify level',
-  arrange: 'plate layout pack nest grid', connect: 'joint peg pin dowel dovetail tab snap attach glue screw', clipJoint: 'snap tab dovetail peg finger',
+  arrange: 'plate layout pack nest grid', organizer: 'gridfinity bins box tray insert battery batteries holder pens cutlery divider storage', connect: 'joint peg pin dowel dovetail tab snap attach glue screw', clipJoint: 'snap tab dovetail peg finger',
   hinge: 'pivot door', threadedConnection: 'screw bolt nut attach', matchingPart: 'lid cap cover top base stand plug insert nut bolt fit',
   fillet: 'round radius edge smooth', chamfer: 'bevel edge angle', shell: 'hollow empty walls', hole: 'drill bore screw countersink', thread: 'screw tap bolt',
   pushPull: 'extrude pull push offset face', extrude: 'pull raise pad', revolve: 'lathe spin turn', sweep: 'pipe follow path', loft: 'blend transition',

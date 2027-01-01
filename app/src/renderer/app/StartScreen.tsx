@@ -1,14 +1,14 @@
 // The start screen (0.9): in an empty, unsaved project, the ways to begin and the last projects opened. It sits in the
 // view and blocks nothing: any tool or shortcut works around it.
 import { useEffect, useState } from 'react'
-import { FileInput, FolderOpen, Shapes, X } from 'lucide-react'
+import { FileInput, FolderOpen, LayoutDashboard, Shapes, X } from 'lucide-react'
 import type { RecentProject } from '@/shared/ipc-types'
 import { IconBtn, cx } from '../ui'
 
 const start = 'flex flex-col items-center gap-1.5 rounded-xl border border-border bg-panel px-3 py-3 text-xs font-medium hover:border-accent hover:bg-accent-soft disabled:pointer-events-none disabled:opacity-40'
 
-export function StartScreen({ ready, onShape, onOpen, onImport, onRecent }: {
-  ready: boolean; onShape: () => void; onOpen: () => void; onImport: () => void; onRecent: (file: string) => void
+export function StartScreen({ ready, onShape, onOrganizer, onOpen, onImport, onRecent }: {
+  ready: boolean; onShape: () => void; onOrganizer: () => void; onOpen: () => void; onImport: () => void; onRecent: (file: string) => void
 }) {
   const [recent, setRecent] = useState<RecentProject[]>()
   useEffect(() => { void window.simplecad.recentProjects().then(setRecent, () => setRecent([])) }, [])
@@ -16,8 +16,9 @@ export function StartScreen({ ready, onShape, onOpen, onImport, onRecent }: {
   return (
     <section aria-label="Start" className="w-[min(26rem,calc(100vw-2rem))] rounded-2xl border border-border bg-elev/95 p-4 shadow-lg backdrop-blur">
       <h2 className="mb-3 text-[15px] font-semibold">Start a project</h2>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2">
         <button type="button" className={start} disabled={!ready} onClick={onShape}><Shapes className="size-5 text-accent-ink" aria-hidden />New shape</button>
+        <button type="button" className={start} disabled={!ready} onClick={onOrganizer}><LayoutDashboard className="size-5 text-accent-ink" aria-hidden />Drawer organizer</button>
         <button type="button" className={start} disabled={!ready} onClick={onOpen}><FolderOpen className="size-5 text-accent-ink" aria-hidden />Open…</button>
         <button type="button" className={start} disabled={!ready} onClick={onImport}><FileInput className="size-5 text-accent-ink" aria-hidden />Import…</button>
       </div>

@@ -20,6 +20,17 @@ describe('print checks', () => {
     expect(findings[0].hint).toBe('X is 300.0 mm, the plate allows 256 mm')
   })
 
+  it('measures each part by itself: several that only fit one at a time are no warning', () => {
+    const one = box(200, 30, 20)
+    const two = (x: number) => ({
+      positions: Float32Array.from([...one.positions, ...one.positions.map((value, i) => i % 3 ? value : value * (x / 200) + 210)]),
+      indices: Uint32Array.from([...one.indices, ...one.indices.map((index) => index + 8)]),
+      ranges: [{ body: 0, indices: [0, 36] as [number, number] }, { body: 2, indices: [36, 72] as [number, number] }]
+    })
+    expect(printChecks(two(200))[0]).toMatchObject({ severity: 'note', message: expect.stringContaining('Each part fits') })
+    expect(printChecks(two(300), undefined, ['Left', '', 'Right'])[0]).toMatchObject({ severity: 'warning', hint: 'Right: X is 300.0 mm, the plate allows 256 mm' })
+  })
+
   it('counts the underside of a slab on a post as overhang, but not the post resting on the plate', () => {
     const post = box(10, 10, 20)
     const slab = box(40, 40, 5, 20)

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Ellipsis, Eye, EyeOff, Focus, Folder, PanelRightClose, PanelRightOpen, Search, SquareSplitHorizontal, Trash2, Ungroup, X } from 'lucide-react'
 import { FITTED_STYLES } from '@/shared/engine-protocol'
+import { defaultPrinter } from '@/shared/printing'
+import { isDrawer, itemFor, MAX_ITEMS, newDrawer, placed, problemsOf, turned, type Drawer, type DrawerItem } from '@/shared/organizer'
 import type { Fit, FittedStyle, JoinEdit, HoleWall, SwitchFit, SnapCandidate, DeleteTarget, DependentChoice, ArrangeEdit, ConstructionEdit, BodyHealth, ClipJointEdit, ThreadedConnectionEdit, HingeEdit, DisplayShape, FaceOperation, HoleSettings, MeasurePick, Measurement, ModelResult, StackEdit, StepInfo, TextNote, TextSettings, Transform, Vec3, ViewFrame, EngineWarning } from '@/shared/engine-protocol'
 import { cleanColour, displayLength, MOST_RECENT_COLOURS } from '@/shared/preferences'
 import { basePlanes, type SketchPlane, type SketchRecipe } from '@/shared/sketch'
 import { readTextFrame } from '../state/engine'
-import { deletePlan, fittedKinds, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, readExtents, previewSectionReplace, applyArrange, previewArrange, applyConstruction, previewConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSwitchFit, readSketch, applyFace, applyPull, applyStack, suggestFits, previewJoin, applyJoin, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
+import { deletePlan, fittedKinds, holeSteps, isTextureOf, renameBody, setAppearance, remove, copyParts, readClosestPoint, readSnapPoints, applySectionReplace, readExtents, previewSectionReplace, applyArrange, previewArrange, applyOrganizer, previewOrganizer, applyConstruction, previewConstruction, bodyHealth, groupBodies, placeOnPlate, reloadCalibration, calibrationModel, addThreadGauges, moveBodies, previewHinge, applyHinge, previewClipJoint, applyClipJoint, previewThreadedConnection, applyThreadedConnection, ungroup, applyBodyOperation, previewBodyOperation, applyEdgeFinish, previewEdgeFinish, roundFaces, applySketchDraft, applySketchSolid, previewSketchSolid, previewShape, readSwitchFit, readSketch, applyFace, applyPull, applyStack, suggestFits, previewJoin, applyJoin, previewLineUp, applyLineUp, connectFaces, applyTransform, cancelQueuedStackPreview, createShape, editSavedStep, exportModel, importModel, keepLastGood, measure, onEngineConnected, onEngineWarning, restartEngine, openSession, previewFace, previewPull, previewSavedStep, previewStack, previewTransform, repairInput, showBody, stepHistory } from '../state/engine'
 import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, TooltipProvider, inputCls, previewPace } from '../ui'
 import { ToolRail, UndoRedo, railTools } from './ToolRail'
 import { HistoryList, canEdit, keepLabel } from './HistoryList'
@@ -18,6 +20,8 @@ import { ContextBar, barLabel, selectionTools, type BarActions, type BarTool, ty
 import { BodyOperationPanel, bodyOperationLabels, type BodyOperation } from './BodyOperationPanel'
 import { EdgeFinishPanel } from './EdgeFinishPanel'
 import { ArrangePanel, type ArrangeRole } from './ArrangePanel'
+import { OrganizerPanel } from './OrganizerPanel'
+import { OrganizerPlan } from './OrganizerPlan'
 import { SectionReplacePanel } from './SectionReplacePanel'
 import { StepSettingsPanel } from './StepSettingsPanel'
 import type { Box as LineUpBox } from '@/shared/lineUp'
@@ -67,7 +71,7 @@ import { commands, COMMAND_IDS, DEFAULT_SHORTCUTS, type CommandActions, type Com
 import { effectiveMouse, effectiveShortcuts } from '@/shared/controls'
 
 /** The commands that open a tool: with another open, that one is finished first. */
-const startsTool = ['shape', 'arrange', 'stack', 'connect', 'lineUp', 'sketch', 'offsetPlane', 'shell', 'vent', 'extrude', 'revolve', 'sweep', 'loft',
+const startsTool = ['shape', 'organizer', 'arrange', 'stack', 'connect', 'lineUp', 'sketch', 'offsetPlane', 'shell', 'vent', 'extrude', 'revolve', 'sweep', 'loft',
   'path_pattern', 'hole', 'thread', 'matchingPart', 'measure', 'move', 'rotate', 'mirror', 'rectangularPattern', 'circularPattern', 'scale',
   'midplane', 'planeAtAngle', 'planeThroughPoints', 'tangentPlane', 'axis', 'point', 'fillet', 'chamfer', 'hinge', 'threadedConnection', 'clipJoint',
   'draft', 'sectionReplace', 'split', 'combine', 'text', 'faceTexture'] as const satisfies readonly CommandId[]
@@ -129,6 +133,7 @@ export function App() {
   const threadPair = tool?.type === 'threadPair'
   const construction = toolOf(tool, 'construction')
   const arrange = toolOf(tool, 'arrange')
+  const organizer = toolOf(tool, 'organizer')
   const section = toolOf(tool, 'section')
   const measureKind = toolOf(tool, 'measure')?.kind
   const sketchTool = toolOf(tool, 'sketchSolid')?.kind
@@ -748,6 +753,45 @@ export function App() {
     return request
   }
   const closeArrange = () => { closeTool('arrange'); clearPreview() }
+  /** A new organizer put away unmade: the next one opens with it. */
+  const putAway = useRef<Drawer>(undefined)
+  /** The part whose double-click opened a saved organizer, chosen in its plan. */
+  const openedFrom = useRef<string>(undefined)
+  const openOrganizer = () => { select(); setTool({ type: 'organizer', drawer: putAway.current ?? newDrawer, past: [], future: [] }) }
+  const closeOrganizer = () => {
+    if (organizer && !organizer.editing) putAway.current = organizer.drawer.items.length ? organizer.drawer : undefined
+    closeTool('organizer')
+    clearPreview()
+  }
+  const chooseItem = (chosen?: string) => updateTool('organizer', () => ({ chosen }))
+  /** The plan's layout changed, as one step of its own Undo. */
+  const layOut = (drawer: Drawer, chosen = organizer?.chosen) => {
+    updateTool('organizer', (open) => ({ drawer, chosen, past: [...open.past, open.drawer].slice(-200), future: [] }))
+    keepPreview()
+  }
+  const setItem = (item: DrawerItem) => organizer && layOut({ ...organizer.drawer, items: organizer.drawer.items.map((each) => each.id === item.id ? item : each) }, item.id)
+  const addItem = (item: DrawerItem) => {
+    if (!organizer) return
+    const next = organizer.drawer.items.length < MAX_ITEMS ? placed(organizer.drawer, item) : undefined
+    if (next) layOut(next, item.id)
+    else setNotice(`There is no free room in the drawer for ${item.label}. Move or shrink something first.`)
+  }
+  const stepLayout = (back: boolean) => {
+    updateTool('organizer', ({ drawer, past, future }) => back ? { drawer: past.at(-1)!, past: past.slice(0, -1), future: [drawer, ...future] }
+      : { drawer: future[0], past: [...past, drawer], future: future.slice(1) })
+    keepPreview()
+  }
+  const chosenItem = organizer?.drawer.items.find((item) => item.id === organizer.chosen)
+  const layoutProblems = useMemo(() => organizer ? problemsOf(organizer.drawer) : new Map<string, string>(), [organizer?.drawer])
+  /** The drawer's own edges, drawn round what is in it. */
+  const drawerLines = useMemo<Vec3[][] | undefined>(() => {
+    if (!organizer) return
+    const { width: w, depth: d, height: h } = organizer.drawer
+    const loop = (z: number): Vec3[] => [[0, 0, z], [w, 0, z], [w, d, z], [0, d, z], [0, 0, z]]
+    return [loop(0), loop(h), ...[[0, 0], [w, 0], [w, d], [0, d]].map(([x, y]): Vec3[] => [[x, y, 0], [x, y, h]])]
+  }, [organizer?.drawer.width, organizer?.drawer.depth, organizer?.drawer.height])
+  // The view shows the whole drawer as it is opened or given another size, and an empty project as it was once it is closed.
+  useEffect(() => { if (organizer || (model && !model.bodies.length)) setFrame((n) => n + 1) }, [drawerLines])
   const closeSection = () => { closeTool('section'); setSectionPicks([]); clearPreview() }
   /** Section Replace takes two faces in order: the replacement's, then the target's. */
   const pickSectionFace = (face: number) => {
@@ -1246,7 +1290,10 @@ export function App() {
       return
     }
     const step = model?.steps.find((entry) => entry.id === model.bodies[body]?.producer && !entry.undone)
-    if (step && canEdit(step)) editHistoryStep(step)
+    if (step && canEdit(step)) {
+      openedFrom.current = model?.bodies[body].name
+      editHistoryStep(step)
+    }
   }
   /** Deletes `target` straight away when nothing else uses it, and otherwise asks first; `done` is said after. */
   const askOrDelete = async (what: string, target: DeleteTarget, done = '') => {
@@ -1503,6 +1550,7 @@ export function App() {
     duplicate: { enabled: canDelete && targets.length > 0, hint: 'Select a body', run: () => duplicateBodies(targets) },
     paste: { enabled: canDelete, hint: 'Finish or cancel the open tool first', run: paste },
     shape: { enabled: canUseFaceTool, hint: waitHint, run: () => { select(); setTool({ type: 'shape' }) } },
+    organizer: { enabled: canUseFaceTool, hint: waitHint, run: openOrganizer },
     importModel: { enabled: ready, hint: 'Wait for the engine', run: () => importSolid() },
     // After whatever opened it (command search) has closed and let the focus go.
     pushPull: { enabled: canPullFace, hint: 'Select a face', run: () => requestAnimationFrame(() => distanceField.current?.focus()) },
@@ -1729,7 +1777,7 @@ export function App() {
   }, [sizing, revision, chosenBodies.join()])
   /** Which tool is open, for the rail's lit button and the inspector's header. */
   const activeTools: Partial<Record<CommandId, boolean>> = {
-    shape: shapePanel, lineUp, connect: tool?.type === 'connect',
+    shape: shapePanel, organizer: !!organizer, lineUp, connect: tool?.type === 'connect',
     join: combining && bodyTool.operation === 'join', subtract: combining && bodyTool.operation === 'cut', intersect: combining && bodyTool.operation === 'intersect', move: transformKind === 'move', rotate: transformKind === 'rotate', stack, arrange: !!arrange, sectionReplace: !!section, measure: !!measureKind, printCheck,
     hole: faceTool === 'hole', thread: faceTool === 'thread', text: faceTool === 'text', faceTexture: faceTool === 'face_texture', vent: faceTool === 'vent_cut',
     offsetPlane: faceTool === 'offset_plane', shell: faceTool === 'shell', matchingPart: matchingPart || faceTool === 'fitted_part', mirror: bodyTool?.kind === 'mirror',
@@ -1756,6 +1804,18 @@ export function App() {
         setFinishing({ then: id, sent: !made })
       } }
     }
+  }
+  // While the plan is open, the window's own keys and its Undo button work on the layout.
+  if (organizer) {
+    Object.assign(toolActions, {
+      undo: { enabled: ready && organizer.past.length > 0, run: () => stepLayout(true) },
+      redo: { enabled: ready && organizer.future.length > 0, run: () => stepLayout(false) },
+      ...(chosenItem ? {
+        rotate: { enabled: ready, run: () => setItem(turned(chosenItem)) },
+        delete: { enabled: ready, run: () => layOut({ ...organizer.drawer, items: organizer.drawer.items.filter((item) => item !== chosenItem) }, '') },
+        duplicate: { enabled: ready, run: () => addItem({ ...chosenItem, id: crypto.randomUUID(), name: undefined }) }
+      } : {})
+    })
   }
   useEffect(() => {
     if (!finishing || busy) return
@@ -2231,6 +2291,7 @@ export function App() {
     closeThreadPair()
     closeConstruction()
     closeArrange()
+    closeOrganizer()
     closeSection()
     closeMeasure()
     closeLineUp()
@@ -2241,7 +2302,7 @@ export function App() {
     setError('')
   }
   useShortcuts({ busy, sketchEditorOpen: !!sketchEditor, searchOpen, dialogOpen: !!settingsOpen || sheetOpen || !!asking, shortcuts,
-    escape: tool || missingInput ? escapeTool : undefined, actions: offeredActions })
+    escape: chosenItem ? () => chooseItem() : tool || missingInput ? escapeTool : undefined, actions: offeredActions })
 
 
   // As the rest of the Simple suite: look for a new release 10 s after start, then hourly; the main process lets one
@@ -2287,6 +2348,13 @@ export function App() {
       }
       if (step.kind === 'section_replace') {
         setTool({ type: 'section', editing: step.id })
+        return
+      }
+      if (step.kind === 'drawer_organizer') {
+        const drawer = JSON.parse(step.faceSettings?.layout ?? 'null') as unknown
+        if (!isDrawer(drawer)) return setError('This organizer was made by a newer SimpleCAD. Update to edit it.')
+        setTool({ type: 'organizer', editing: step.id, drawer, past: [], future: [], chosen: drawer.items.find((item) => item.name === openedFrom.current)?.id })
+        openedFrom.current = undefined
         return
       }
       if (step.kind === 'arrange') {
@@ -2458,7 +2526,7 @@ export function App() {
               onChange={keepPreview} onPreview={(body, transform) => livePreview(() => previewTransform(revision, { body, transform }))}
               onApply={(body, transform) => mutate(() => applyTransform(revision, { body, transform }))}
               onCancel={cancelTransform} />}
-            {model && printCheck && <PrintCheckPanel findings={[...printChecks(model.shape), ...healthChecks(health ?? [])]}
+            {model && printCheck && <PrintCheckPanel findings={[...printChecks(model.shape, undefined, model.bodies.map((body) => body.name)), ...healthChecks(health ?? [])]}
               busy={busy} onPlate={(how) => { if (revision !== undefined) mutate(() => placeOnPlate(revision, how)) }}
               onFit={() => setFitPanel(true)} onClose={() => setPrintCheck(false)} />}
             {fitPanel && <FitPanel busy={busy} onClose={() => setFitPanel(false)} onTestPrint={() => {
@@ -2508,6 +2576,18 @@ export function App() {
                 { sectionReplacement: sectionPicks[0], sectionTarget: sectionPicks[1], inputs }))}
               onPreviewEdit={(changes) => previewStep(section.editing!, changes)}
               onEdit={(changes) => mutate(() => editSavedStep(revision, { editStepId: section.editing!, changes }))} />}
+            {organizer && revision !== undefined && <OrganizerPanel key={organizer.editing ?? 'new'} drawer={organizer.drawer} chosen={chosenItem} problems={layoutProblems}
+              unit={unit} length={lengthText} busy={busy} editing={!!organizer.editing} bed={[defaultPrinter.size[0], defaultPrinter.size[1]]}
+              onChange={layOut} onItem={setItem} onTurn={toolActions.rotate.run} onDuplicate={toolActions.duplicate.run} onRemove={toolActions.delete.run}
+              onPreview={() => livePreview(() => previewOrganizer(revision, { organizer: organizer.drawer, editing: organizer.editing }))}
+              onHold={(why) => { if (why) { live.current.token++; live.current.next = undefined; setBuilding(false); setError(why) } else clearPreview() }}
+              onCancel={closeOrganizer}
+              onApply={() => mutate(async () => {
+                const next = await applyOrganizer(revision, { organizer: organizer.drawer, editing: organizer.editing })
+                putAway.current = undefined
+                closeTool('organizer')
+                return next
+              }, !organizer.editing)} />}
             {model && arrange && revision !== undefined && (() => {
               const preset = model.steps.find((step) => step.id === arrange.editing && !step.undone)?.faceSettings
               const saved = (key: string) => arrange.editing ? Number(preset?.[key]) || 0 : 0
@@ -2632,6 +2712,7 @@ export function App() {
               fit={leverFit?.fit} fitting={pickingLever} onFitting={setPickingLever}
               onSlide={(onV) => leverFit && fitLever(leverFit.face, onV)}
               onClearFit={() => { setLeverFit(undefined); clearPreview() }}
+              onOrganizer={() => { cancelShapePanel(); openOrganizer() }}
               onChange={keepPreview} onCancel={cancelShapePanel} />}
             {sketchTool && revision !== undefined && <SketchSolidPanel key={sketchTool} kind={sketchTool} sketches={sketches} bodies={patternBodies}
               busy={busy} onChange={keepPreview} onClose={closeSketchTool}
@@ -2720,10 +2801,15 @@ export function App() {
         )}
         <div className="workspace flex min-h-0 flex-1">
           <ToolRail actions={offeredActions} shortcuts={shortcuts} active={activeTools} recent={preferences.recentTools} onClose={escapeTool} />
+          {/* The view stays in its place whatever opens beside it: put up afresh, it would lose its graphics context. */}
+          <div className="flex min-h-0 min-w-0 flex-1 max-[1000px]:flex-col">
+          {organizer && <OrganizerPlan drawer={organizer.drawer} chosen={organizer.chosen} problems={layoutProblems} busy={busy}
+            length={lengthText} onChoose={chooseItem} onChange={setItem}
+            onAdd={(thing) => addItem(itemFor(thing, organizer.drawer, crypto.randomUUID()))} />}
           <Viewport
-            hint={model && !model.bodies.length && !preview ? 'Add a shape, draw a sketch or import a model to begin.' : undefined}
+            hint={model && !model.bodies.length && !preview && !organizer ? 'Add a shape, draw a sketch or import a model to begin.' : undefined}
             welcome={model && !model.bodies.length && !preview && fileName === 'Untitled' && idle && !toolOpen && !sketchEditor
-              ? <StartScreen ready={ready} onShape={actions.shape.run} onOpen={open} onImport={importSolid} onRecent={openRecent} /> : undefined}
+              ? <StartScreen ready={ready} onShape={actions.shape.run} onOrganizer={actions.organizer.run} onOpen={open} onImport={importSolid} onRecent={openRecent} /> : undefined}
             shape={model?.shape} shown={lettersAhead || pickingLever ? undefined : preview} letters={letters} dimensions={dimensions} selected={stackTool ? stackJoint ? undefined : preview?.contact ?? stackTool.contact : lettersAhead ? undefined : selected} frame={frame}
             modes={modes} looks={looks} look={look} parallel={preferences.parallel} showGrid={preferences.grid} mouse={effectiveMouse(preferences.mouse)}
             fitBodies={fitting && fitting.frame === frame ? fitting.bodies : undefined} xrayOpacity={views.opacity}
@@ -2747,7 +2833,7 @@ export function App() {
               toMm: (value) => value / displayLength(1, unit),
               onCommit: (transform) => mutate(() => applyTransform(revision, { body: transformBody, transform }))
             } : arrangeDrag ?? stackDrag ?? partsDrag}
-            outline={arrange ? preview?.arrangement?.boundary : stackGuides?.lines ?? datumLines ?? dimensionLines}
+            fitOutline={!!organizer} outline={arrange ? preview?.arrangement?.boundary : drawerLines ?? stackGuides?.lines ?? datumLines ?? dimensionLines}
             labels={stackGuides?.labels}
             marked={arrange ? preview?.arrangement?.marked : undefined}
             canPull={canPullFace}
@@ -2812,7 +2898,7 @@ export function App() {
             onFinish={ready && made && !pickingLever && arrange?.role !== 'target' ? () => { if (made !== 'error') setFinishing({}) } : undefined}
             onSelect={(face, point, adding) => {
               if (shapePanel && pickingLever && ready && face !== undefined) return fitLever(face)
-              if (!ready || shapePanel || sketchTool) return
+              if (!ready || shapePanel || sketchTool || organizer) return
               if (matchingPart) {
                 if (face !== undefined) { clearPreview(); setSelected(face) }
                 return
@@ -2876,6 +2962,7 @@ export function App() {
             onDragCancel={() => setDistance('')}
             onError={setViewportError}
           />
+          </div>
           {(inspectorShown || toolShowsError) && <aside aria-label="Model inspector" className="m-2 ml-0 flex min-h-0 w-72 shrink-0 flex-col gap-3 overflow-y-auto rounded-panel bg-panel p-3 shadow-panel">
             {(toolOpen || alignPanel) && <section aria-label="Tool" data-tool-panel="" className="grid shrink-0 gap-2 rounded-xl border border-border bg-panel-2 p-3 text-xs">
               <header className="-mt-1 flex items-center gap-2">
@@ -2947,7 +3034,7 @@ export function App() {
             </label>
             <div className="border-b border-border pb-2 pt-2 text-xs font-semibold">History</div>
             <HistoryList ref={historyList} steps={model?.steps ?? []} repairing={repairing}
-              editing={[editingFace, editingShape, bodyTool?.editing, edgeTool?.editing, construction?.editing, arrange?.editing, section?.editing, editingMove]}
+              editing={[editingFace, editingShape, bodyTool?.editing, edgeTool?.editing, construction?.editing, arrange?.editing, organizer?.editing, section?.editing, editingMove]}
               onEdit={editHistoryStep} onRepair={repairHistoryStep} onKeep={keepHistoryStep} onMenu={menuHistoryStep}
               onDelete={deleteHistoryStep} />
           </aside>}

@@ -1,6 +1,7 @@
 // The one tool open in the view, with what it was opened with; its picks (faces, edges, points) are kept apart.
 // Print Check, Fit & Clearance, the sketch editor, a repair and the dialogs are not tools: they can be open beside one.
 import type { FaceOperation, FittedStyle, Transform, Vec3, ClipJointEdit, HINGE_TYPES } from '@/shared/engine-protocol'
+import type { Drawer } from '@/shared/organizer'
 import type { SketchSolidEdit } from '@/shared/sketch'
 import type { ViewMode } from '../viewport/display'
 import type { ArrangeRole } from './ArrangePanel'
@@ -57,6 +58,9 @@ export type ActiveTool =
   | { type: 'connect'; bodies: number[]; faces?: number[] }
   | { type: 'construction'; kind: Construction; editing?: string; axisFrom: AxisFrom }
   | ({ type: 'arrange' } & ArrangeState)
+  /** A drawer's organizer: its layout, which is not in the model until it is made, and the layouts before and after it for
+   * the plan's own Undo; `chosen`: the item whose settings show. */
+  | { type: 'organizer'; drawer: Drawer; past: Drawer[]; future: Drawer[]; chosen?: string; editing?: string }
   /** Section Replace, or the saved step History is editing. */
   | { type: 'section'; editing?: string }
   | { type: 'measure'; kind: MeasureKind }
@@ -81,7 +85,7 @@ const among = (...types: ToolType[]) => (tool: ActiveTool | undefined) => !!tool
 /** Choosing nothing (a click on empty space, or another tool starting) closes the open tool, except these. */
 export const keptOnSelect = among('hinge', 'clip', 'draft', 'threadPair', 'lineUp')
 /** The tools a restarted engine leaves open. */
-export const keptOnRestart = among('sketchSolid', 'matchingPart', 'hinge', 'clip', 'draft', 'threadPair', 'stepSettings')
+export const keptOnRestart = among('sketchSolid', 'matchingPart', 'hinge', 'clip', 'draft', 'threadPair', 'stepSettings', 'organizer')
 /** Beside these the model is handled as with no tool open: parts are chosen, dragged and nudged (not deleted). */
 export const leavesIdle = among('draft', 'stepSettings')
 /** A typed pull waits while one of these is open. */

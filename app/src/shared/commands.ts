@@ -37,6 +37,7 @@ export const commands = {
   lineUp: { label: 'Align', shortcut: 'A' },
   connect: { label: 'Connect' },
   arrange: { label: 'Arrange' },
+  organizer: { label: 'Drawer Organizer' },
   measure: { label: 'Measure' },
   printCheck: { label: 'Print check' },
   fitClearance: { label: 'Fit & Clearance' },

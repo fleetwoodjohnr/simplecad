@@ -1,3 +1,4 @@
+import { inflateRawSync } from 'node:zlib'
 import { _electron as electron, expect, test as base, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { once } from 'node:events'
 import { copyFileSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
@@ -348,4 +349,15 @@ export async function placeSpot(positions: Locator, name: string, n: number, lef
     await field.press('Enter')
     await expect(field).toHaveValue(value)
   }
+}
+
+/** One file of a zip written with its sizes in the local header, as the 3MF is. */
+export function zipEntry(zip: Buffer, name: string): string {
+  for (let at = zip.indexOf('PK\x03\x04'); at >= 0; at = zip.indexOf('PK\x03\x04', at + 4)) {
+    const [method, compressed, length, extra] = [zip.readUInt16LE(at + 8), zip.readUInt32LE(at + 18), zip.readUInt16LE(at + 26), zip.readUInt16LE(at + 28)]
+    if (zip.toString('utf8', at + 30, at + 30 + length) !== name) continue
+    const data = zip.subarray(at + 30 + length + extra, at + 30 + length + extra + compressed)
+    return (method === 8 ? inflateRawSync(data) : data).toString('utf8')
+  }
+  throw new Error(`${name} is not in the file`)
 }

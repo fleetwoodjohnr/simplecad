@@ -10,7 +10,7 @@ const AXES = ['X', 'Y', 'Z'] as const
 const SIZES = ['Width', 'Depth', 'Height'] as const
 
 /** A number field that sets its value on Enter or leaving it, and shows the part's own again when the part changes. */
-function Edit({ label, name = label, mm, unit, disabled, onSet }: { label: string; name?: string; mm: number; unit: DisplayUnit; disabled?: boolean; onSet: (mm: number) => void }) {
+export function Edit({ label, name = label, mm, unit, disabled, onSet }: { label: string; name?: string; mm: number; unit: DisplayUnit; disabled?: boolean; onSet: (mm: number) => void }) {
   const shown = String(Math.round(displayLength(mm, unit) * 1000) / 1000)
   const [text, setText] = useState(shown)
   useEffect(() => setText(shown), [shown])
@@ -22,7 +22,11 @@ function Edit({ label, name = label, mm, unit, disabled, onSet }: { label: strin
   return <label className="grid gap-0.5 text-text-2">{label}
     <input aria-label={name} className={inputCls} value={text} disabled={disabled} inputMode="decimal"
       onChange={(event) => setText(event.target.value)} onBlur={commit}
-      onKeyDown={(event) => { if (event.key === 'Enter') commit(); if (event.key === 'Escape') setText(shown) }} />
+      onKeyDown={(event) => {
+        // In a form, Enter sets the value; it doesn't send the form with the one before.
+        if (event.key === 'Enter') { event.preventDefault(); commit() }
+        if (event.key === 'Escape') setText(shown)
+      }} />
   </label>
 }
 
